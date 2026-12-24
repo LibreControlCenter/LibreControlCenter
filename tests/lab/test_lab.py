@@ -106,7 +106,13 @@ def test_a_wifi_is_switched_on_the_spot(home):
     home.api("POST", "/changes", {"ops": [{"op": "put", "collection": "wlans", "key": "things", "value": {k: v for k, v in w.items() if k != "id"} | {"toggle": "things_wifi"}}], "message": "lab"})
     j = home.apply()
     assert j["state"] == "ok", j["log"][-1500:]
-    sent = lambda: any(x["ssid"] == "Demo-Things" for x in home.api("GET", "/live?now=1")["devices"]["gw"]["wifi"])   # noqa: E731
+
+    def sent():
+        end = time.time() + 60
+        while "wifi" not in (gw := home.api("GET", "/live?now=1")["devices"]["gw"]):          # busy after an apply, it can miss one question
+            assert time.time() < end, gw
+            time.sleep(2)
+        return any(x["ssid"] == "Demo-Things" for x in gw["wifi"])
 
     def switch(on):
         assert home.api("POST", "/wlans/things/switch", {"on": on}) == {"failed": {}}
