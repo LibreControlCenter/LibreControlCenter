@@ -1,0 +1,13 @@
+# Managed by LibreControlCenter.
+# The router is back: whoever remembers the one that stood in for it asks for
+# this one again.
+[ "$ACTION" = ifup ] && command -v arping > /dev/null || exit 0
+case "$DEVICE" in br-lan.*) ;; *) exit 0 ;; esac
+(
+	for pause in 1 4 10; do
+		sleep $pause
+		ip -o -4 addr show dev "$DEVICE" | awk '{ sub(/\/.*/, "", $4); print $4 }' | grep -v '^169\.254\.' | while read -r a; do
+			arping -U -c 1 -I "$DEVICE" "$a"
+		done
+	done
+) > /dev/null 2>&1 &

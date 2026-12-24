@@ -1,0 +1,23 @@
+name: Something does not work
+description: A fault in the controller, the page or on a device
+body:
+  - type: markdown
+    attributes:
+      value: >
+        If it lets somebody in or shows something it should not, please do not write it
+        here: use "Report a vulnerability" under "Security".
+  - type: textarea
+    id: what
+    attributes: {label: What did you do, what happened, and what should have happened?}
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: Version, description: "On the page under Settings, About"}
+    validations: {required: true}
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: >
+        "Settings", "Report for help" makes a file without names, addresses and passwords.
+        It is shown before you save it. Drop it here. Never send a site file or a backup.

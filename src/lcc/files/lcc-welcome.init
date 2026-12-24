@@ -1,0 +1,14 @@
+#!/bin/sh /etc/rc.common
+# Managed by LibreControlCenter.
+# After the firewall: whoever has a voucher that still runs is let in again.
+START=95
+USE_PROCD=1
+
+start_service() {
+	ucode -T /etc/lcc/welcome.uc restore
+	mkdir -p /var/run/lcc-welcome
+	procd_open_instance
+	procd_set_param command /usr/sbin/uhttpd -f -h /var/run/lcc-welcome -D -n 5 -N 60 -t 20 -T 10 -p 0.0.0.0:2080 -o / -O /etc/lcc/welcome.uc
+	procd_set_param respawn 3600 10 0
+	procd_close_instance
+}

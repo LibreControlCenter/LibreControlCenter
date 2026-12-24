@@ -1,0 +1,183 @@
+#!/bin/sh
+# Managed by LibreControlCenter.
+# What somebody who comes into each network now can do. A client with a MAC of
+# its own goes in over the same bridge as everybody else: it asks for an
+# address, looks a name up and goes to the internet through the firewall. The
+# router alone would not notice that nobody else gets that far.
+#
+#   lcc-check before <folder>   writes checks.before
+#   lcc-check after <folder>    writes checks.after, and fails, with the reason
+#                               in `why`, if something is gone that worked
+#                               before and that the new settings are meant to give
+#
+# <folder>/new/checks, a line each:
+#   at <interface of the bridge>     name <a name of our own>
+#   url <a page on the internet>     seconds <how long to wait until all is well>
+#   net <network> <vlan> <router> [dhcp] [dns] [internet]     what is meant to work
+# The result: <network> <what> ok|no|?      (? = could not be looked at), and for
+# each Wi-Fi: wifi_<id> air|join ok|no|?     (lcc-joins.uc)
+W=$2
+C="$W/new/checks"
+umask 077
+
+value() { sed -n "s/^$1 //p" "$C" | head -n 1; }
+say() { w="$1 $2"; shift 2; if "$@" > /dev/null 2>&1; then echo "$w ok"; else echo "$w no"; fi; }
+now() { cut -d. -f1 /proc/uptime; }
+
+# Any answer is the internet: a page, an error, a certificate for another
+# name. Only no connection is none.
+answers() { "$@"; case $? in 0 | 5 | 6 | 8) return 0 ;; *) return 1 ;; esac; }
+
+# The page, by its address: names are looked at on their own.
+page() {
+	url=$(value url); rest=${url#*://}; rest=${rest%%/*}; host=${rest%%:*}; port=${rest#"$host"}
+	case "$host" in
+	*[!0-9.]*) ip=$(nslookup "$host" 127.0.0.1 2>/dev/null | awk '/^Name:/ { n = 1 } n && /^Address/ { print $NF }' | grep -m 1 -E '^[0-9.]+$') ;;
+	*) ip=$host ;;
+	esac
+	[ ! "$ip" ] || echo "${url%%://*}://$ip$port/"
+}
+
+plug() { ubus call "network.interface.$by" "$1" "{\"name\":\"lcc$i\",\"vlan\":[\"$vlan:u*\"]}" > /dev/null 2>&1; }
+out() {
+	plug remove_device
+	ip link del "lcc$i"; ip netns del "$ns"
+	nft delete element inet lcc known "{ $mac }"
+} 2> /dev/null
+into() {
+	ip netns add "$ns" && ip link add "lcc$i" type veth peer name "lcc${i}c" && ip link set "lcc${i}c" netns "$ns" \
+		&& in_it ip link set "lcc${i}c" address "$mac" && in_it ip link set lo up && in_it ip link set "lcc${i}c" up && ip link set "lcc$i" up && plug add_device
+} 2> /dev/null
+in_it() { ip netns exec "$ns" "$@"; }
+
+# An address within 15 seconds. The client itself gives up after three
+# unanswered requests, however many tries it has, and a router is silent for
+# just as long while it makes sure that the address for somebody else is free.
+leased() {
+	till=$(($(now) + 15))
+	while left=$((till - $(now))); [ "$left" -gt 0 ]; do
+		in_it udhcpc -i "lcc${i}c" -n -q -t "$left" -T 1 -s "$lease.sh" && break
+		sleep 1
+	done
+	[ -s "$lease" ]
+}
+
+# look <n> <network> <vlan> <router> <what is meant to work>...
+look() {
+	i=$1 name=$2 vlan=$3 router=$4; shift 4; want=" $* "
+	ns="lcc-look$i" lease="$W/lease$i"
+	# Always the same one in the same network: it keeps its address, and one
+	# that is known is handed out at once, a new one after three seconds.
+	mac="02:6c:63:$(cut -d: -f5,6 /sys/class/net/br-lan/address):$(printf %02x "$i")"
+	# An access point has no interface of its own in most networks.
+	by=$at; if ubus -S list "network.interface.$name" > /dev/null; then by=$name; fi
+	rm -f "$lease"
+	trap out EXIT
+	out
+	if into; then
+		# Not one that has to wait for somebody's yes, or it would see nothing.
+		nft add element inet lcc known "{ $mac }" 2> /dev/null
+		# Only from the router of this network. A device that was only just set
+		# up knows no networks yet: there one ends up in the one it hangs on.
+		printf '#!/bin/sh\n[ "$1" != bound ] || [ "$serverid" != %s ] || echo "$ip/${mask:-24} $router" > %s\n' "$router" "$lease" > "$lease.sh"; chmod 700 "$lease.sh"
+		case "$want" in *" dhcp "*) say "$name" dhcp leased ;; esac
+	fi
+	if [ -s "$lease" ]; then
+		read -r ip way < "$lease"
+		in_it ip addr add "$ip" dev "lcc${i}c"; in_it ip route add default via "${way%% *}"
+	fi
+	for w in dhcp dns internet; do
+		case "$want" in *" $w "*) ;; *) continue ;; esac
+		if [ ! -s "$lease" ]; then
+			# Without an address there is nothing more to be seen.
+			[ "$w" = dhcp ] && [ -e "$lease.sh" ] || echo "$name $w ?"
+		elif [ "$w" = dns ]; then say "$name" dns in_it nslookup "$own" "$router"
+		elif [ "$w" = internet ]; then
+			if [ "$page" ]; then say "$name" internet answers in_it uclient-fetch -q -T 5 -O /dev/null "$page"; else echo "$name internet no"; fi
+		fi
+	done
+	rm -f "$lease" "$lease.sh"
+}
+
+# everything <file with the networks>
+everything() {
+	at=$(value at) own=$(value name) page=$(page) n=0
+	rm -f "$W"/look.*
+	if [ "$page" ]; then say router internet answers uclient-fetch -q -T 5 -O /dev/null "$page"; else echo "router internet no"; fi > "$W/look.0"
+	while read -r what rest; do
+		[ "$what" = net ] || continue
+		n=$((n + 1))
+		# shellcheck disable=SC2086
+		(look $n $rest) > "$W/look.$n" &
+	done < "$1"
+	wait
+	cat "$W"/look.*; rm -f "$W"/look.*
+}
+
+wifi() { [ ! -f "$W/new/lcc-joins.uc" ] || ucode "$W/new/lcc-joins.uc" "$@" 2> /dev/null; }
+
+# worse <what is now>
+# What worked before, is meant to, and does not now: in words, the cause first.
+worse() {
+	uci -q show wireless | sed -nE "s/^wireless\.(wifi_.+)_[256]g\.ssid='(.*)'$/\1 \2/p" > "$W/ssids"
+	awk 'FILENAME == ARGV[1] { n = $1; sub(/^[^ ]* /, ""); ssid[n] = $0; next }
+		FILENAME == ARGV[2] { was[$1 " " $2] = $3; next } $3 == "no" && was[$1 " " $2] == "ok" { bad[$2] = bad[$2] (bad[$2] ? ", " : "") ($1 in ssid ? ssid[$1] : $1); if ($1 == "router") r = 1 }
+		END {
+			if (bad["air"]) print "This Wi-Fi is not on the air any more: " bad["air"]
+			else if (bad["join"]) print "Nobody gets into this Wi-Fi any more: " bad["join"]
+			else if (r) print "The router does not reach the internet any more"
+			else if (bad["dhcp"]) print "Nobody gets an address any more in: " bad["dhcp"]
+			else if (bad["dns"]) print "Names are not found any more in: " bad["dns"]
+			else if (bad["internet"]) print "The internet is not reached any more from: " bad["internet"]
+		}' "$W/ssids" "$W/checks.before" "$1"
+}
+
+case "$1" in
+before)
+	# The networks as they are now, not as they are going to be.
+	before=$C; [ ! -s /etc/lcc-apply/checks ] || before=/etc/lcc-apply/checks
+	rm -f "$W/joins.tried" "$W/joins.sent"
+	logger -t lcc-check looking
+	# First: hostapd is busy for a while with every client that goes.
+	wifi before "$W" > "$W/checks.wifi"
+	# On a busy router something can come too late once: then it is asked again.
+	everything "$before" > "$W/checks.before"
+	if grep -q ' no$' "$W/checks.before"; then
+		everything "$before" > "$W/checks.again"
+		awk 'FILENAME == ARGV[1] { is[$1 " " $2] = $3; next } is[$1 " " $2] == "ok" { $3 = "ok" } { print }' "$W/checks.again" "$W/checks.before" > "$W/checks.both"
+		mv "$W/checks.both" "$W/checks.before"; rm -f "$W/checks.again"
+	fi
+	cat "$W/checks.wifi" >> "$W/checks.before" ;;
+after)
+	limit=$(value seconds); start=$(now); end=$((start + ${limit:-90}))
+	touched=0
+	if grep -qxE 'wireless|network' "$W/reload"; then touched=1; fi
+	if grep -qxE 'bridge|credentials|radius|service:usteer|uci:usteer' "$W/reload"; then touched=2; fi
+	well='' looks=0
+	while :; do
+		wifi after "$W" $(($(now) - start)) $touched > "$W/checks.wifi"
+		# While only somebody is waited for the rest is not looked at each
+		# time, but once more when they are back.
+		[ "$well" ] || { everything "$C" > "$W/checks.nets"; looks=$((looks + 1)); }
+		bad=$(worse "$W/checks.nets")
+		cat "$W/checks.nets" "$W/checks.wifi" > "$W/checks.after"
+		if [ ! "$bad" ]; then
+			bad=$(worse "$W/checks.wifi")
+			if [ ! "$bad" ] && ! grep -q ' wait$' "$W/checks.wifi"; then
+				[ "$well" ] || exit 0
+				well=
+				[ "$(now)" -ge "$end" ] || continue
+			else
+				well=1
+			fi
+		fi
+		# One look can take all the time there is, and a single answer that got
+		# lost is no reason to take everything back: it has to be so twice.
+		[ "$(now)" -lt "$end" ] || { [ ! "$well" ] && [ "$looks" -lt 2 ]; } || break
+		sleep 1
+	done
+	sed -i 's/ wait$/ ?/' "$W/checks.after"
+	[ "$bad" ] || exit 0
+	echo "$bad" > "$W/why"
+	exit 1 ;;
+esac

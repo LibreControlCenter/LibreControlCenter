@@ -1,0 +1,36 @@
+[project]
+name = "librecontrolcenter"
+dynamic = ["version"]
+description = "Open controller for OpenWrt networks"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.10",
+    "ruamel.yaml>=0.18",
+    "ansible-core>=2.18",
+    "cryptography>=43",
+]
+
+[project.optional-dependencies]
+server = ["fastapi>=0.115", "uvicorn>=0.30", "segno>=1.6"]
+test = ["pytest>=8", "httpx>=0.27"]
+
+[project.scripts]
+lcc = "lcc.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/lcc/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/examples", "/docs", "/tests", "/README.md", "/CHANGELOG.md", "/SECURITY.md", "/LICENSE", "/requirements.txt", "/requirements.yml"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lcc"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

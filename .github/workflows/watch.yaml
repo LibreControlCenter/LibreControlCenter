@@ -1,0 +1,40 @@
+# Every morning: is a fault known by now in something that is in the last
+# release? If so, one issue says which, and is kept up to date.
+name: watch
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+concurrency: watch
+jobs:
+  faults:
+    runs-on: ${{ vars.CHECKS_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # The list of a release if there is one, else what this commit would bring.
+          if gh release download --pattern sbom.json --dir . 2>/dev/null; then set -- --sbom sbom.json; else set --; fi
+          set +e
+          python3 tools/watch.py "$@" >found.md 2>error.txt
+          said=$?
+          set -e
+          cat found.md error.txt
+          # 0: nothing. 1 with a list: faults. Anything else went wrong itself.
+          [ "$said" = 0 ] || [ -s found.md ] || exit 1
+          title="Known faults in something we ship"
+          open=$(gh issue list --state open --search "in:title \"$title\"" --json number -q '.[0].number // empty')
+          if [ "$said" = 0 ]; then
+            [ -z "$open" ] || gh issue close "$open" --comment "Nothing is known any more: $(tail -n 1 found.md)"
+          elif [ -n "$open" ]; then
+            gh issue edit "$open" --body-file found.md
+          else
+            gh issue create --title "$title" --body-file found.md
+          fi

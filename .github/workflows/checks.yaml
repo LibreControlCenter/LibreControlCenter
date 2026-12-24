@@ -1,0 +1,43 @@
+# The quick checks for every pull request. The crawl, the image, the router's own
+# tools in a box (tests/box) and the virtual routers want more than a machine at
+# GitHub has: `tools/gate.sh` before a release runs all of it.
+name: checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  quick:
+    # The variable CHECKS_RUNNER names a runner of one's own.
+    runs-on: ${{ vars.CHECKS_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: What it needs
+        run: |
+          uv venv --quiet --python 3.13 "$RUNNER_TEMP/venv"
+          uv pip install --quiet --python "$RUNNER_TEMP/venv/bin/python" -r requirements.txt -r tests/requirements.txt
+          "$RUNNER_TEMP/venv/bin/playwright" install chromium
+          "$RUNNER_TEMP/venv/bin/ansible-galaxy" collection install -r requirements.yml
+          npm ci --prefix tools/page --silent --no-audit --no-fund
+      - name: What a machine of one's own has
+        run: |
+          sudo -n sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 || true
+          git config --global init.defaultBranch main
+      - name: Shell scripts
+        run: shellcheck -S warning -s dash src/lcc/files/lcc-apply && shellcheck -S warning tools/*.sh addon/*.sh
+      - name: Tests
+        env:
+          PYTHONPATH: src
+          PYTHONDONTWRITEBYTECODE: "1"
+          LCC_SLOW: "3"
+          WORKERS: ${{ vars.CHECKS_WORKERS || '2' }}
+        run: |
+          PATH="$RUNNER_TEMP/venv/bin:$PATH" python -m pytest -q -rs -p no:cacheprovider -n "$WORKERS" \
+            --ignore tests/lab --ignore tests/test_crawl.py tests

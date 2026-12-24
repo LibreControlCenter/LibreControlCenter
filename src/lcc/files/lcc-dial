@@ -1,0 +1,21 @@
+#!/bin/sh
+# Managed by LibreControlCenter.
+# WireGuard asks for the address behind a name once, when it starts. When the
+# other end gets another one, the line would be dead for good. So whoever has
+# not been heard for a while is looked up again.
+#
+# /etc/lcc/dial:  <interface> <public key> <name> <port>
+QUIET=150        # seconds; one that is alive is heard at least every two minutes
+
+heard() { wg show "$1" latest-handshakes 2>/dev/null | awk -v k="$2" '$1 == k { print $2 }'; }
+
+while :; do
+	sleep 20 & wait $!
+	while read -r dev key name port; do
+		case "$dev" in "#"*) continue ;; esac
+		last=$(heard "$dev" "$key")
+		# Nobody of that key: switched off, or the interface is only just coming.
+		[ "$last" ] && [ $(($(date +%s) - last)) -gt $QUIET ] || continue
+		wg set "$dev" peer "$key" endpoint "$name:$port" 2>/dev/null </dev/null
+	done < /etc/lcc/dial
+done

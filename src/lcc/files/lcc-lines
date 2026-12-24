@@ -1,0 +1,162 @@
+#!/bin/sh
+# Managed by LibreControlCenter.
+# Two lines to the internet: the first is used as long as somebody answers
+# through it, otherwise the second. netifd prefers the first by its metric, but
+# only notices when the line itself goes, not when it leads nowhere. Then the
+# other one gets a default route that comes before all of netifd's.
+#
+# What came in or went out over a line stays on it: its connections have a mark
+# (cut.sh), and the mark has a routing table with the default route of that
+# line. With `share`, new connections go to both while both answer; the one in
+# use is then for the rest: the router itself, and IPv6.
+#
+# /etc/lcc/lines:       probe <address>      line <network>     (the first one first)      share <percent of the second>
+# /var/run/lcc-lines.way: what cut.sh deals new connections to: wan, wan2 or both
+# /var/run/lcc-lines:   {"used": "wan", "lines": {"wan": true, "wan2": true}}
+C=/etc/lcc/lines STATE=/var/run/lcc-lines T=/var/run/lcc-lines.d WAY=/var/run/lcc-lines.way
+EVERY=5          # seconds between two looks
+BAD=3 GOOD=6     # looks in a row until a line counts as dead, and as alive again
+METRIC=1
+TABLE=800        # and one more for each line
+# shellcheck disable=SC1091
+. /lib/functions/network.sh
+
+lines=$(sed -n 's/^line //p' "$C") probes=$(sed -n 's/^probe //p' "$C")
+share=$(sed -n 's/^share //p' "$C") way=$(cat "$WAY" 2>/dev/null)
+first=${lines%%[!a-z0-9]*} used=$(jsonfilter -i "$STATE" -e '@.used' 2>/dev/null)
+mkdir -p "$T"
+
+# Its own default route, as netifd made it.
+route() { ip -4 route show default dev "$1" 2>/dev/null | grep -vE "metric $METRIC( |\$)" | head -n 1; }
+
+answers() {
+	# shellcheck disable=SC2154
+	network_get_device dev "$1" && [ "$(route "$dev")" ] || return 1
+	[ "$probes" ] || return 0
+	for a in $probes; do ping -c 1 -W 2 -I "$dev" "$a" >/dev/null 2>&1 && return 0; done
+	return 1
+}
+
+look() {
+	network_flush_cache
+	for l in $lines; do (answers "$l" && echo ok || echo no) > "$T/$l" & done
+	wait
+	for l in $lines; do
+		read -r is < "$T/$l"
+		eval "was=\$is_$l n=\$((\${n_$l:-0} + 1))"
+		if [ "$is" = "$was" ]; then n=0
+		elif [ -z "$was" ] || { [ "$is" = no ] && [ "$n" -ge $BAD ]; } || { [ "$is" = ok ] && [ "$n" -ge $GOOD ]; }; then
+			eval "is_$l=$is"; n=0
+		fi
+		eval "n_$l=$n"
+	done
+}
+
+# The first that answers. If none does, all stays as it is.
+pick() {
+	for l in $lines; do eval "[ \"\$is_$l\" = ok ]" && { echo "$l"; return; }; done
+	echo "${used:-$first}"
+}
+
+lead() {
+	[ "$used" != "$first" ] || { ip -4 route del default metric $METRIC 2>/dev/null; return; }
+	network_get_device dev "$used" || return
+	via=$(route "$dev" | sed -n 's/.*\(via [0-9.]*\).*/\1/p')
+	# shellcheck disable=SC2086
+	ip -4 route replace default $via dev "$dev" metric $METRIC
+}
+
+# The table of each line that answers: its own default route, the others' stay
+# empty. If none does, all stays as it is.
+tables() {
+	n=$TABLE
+	for l in $lines; do
+		n=$((n + 1))
+		eval "is=\$is_$l"
+		if [ "$is" = ok ] || [ "$l" = "$used" ]; then
+			network_get_device dev "$l" || continue
+			via=$(route "$dev" | sed -n 's/.*\(via [0-9.]*\).*/\1/p')
+			# shellcheck disable=SC2086
+			ip -4 route replace default $via dev "$dev" table $n
+		else
+			ip -4 route flush table $n 2>/dev/null
+		fi
+	done
+}
+
+both() { [ "$share" ] || return 1; for l in $lines; do eval "[ \"\$is_$l\" = ok ]" || return 1; done; }
+
+# Where new connections go. With both in use nothing that is open notices when
+# a line comes back; when one goes, only what ran over it has to start anew.
+deal() {
+	old=$way way=$used n=0
+	both && way=both
+	[ "$way" = "$old" ] || { echo "$way" > "$WAY"; [ -z "$share" ] || /etc/lcc/cut.sh split; }
+	[ "$share" ] || return
+	for l in $lines; do
+		n=$((n + 1))
+		eval "is=\$is_$l had=\$had_$l had_$l=\$is_$l"
+		# shellcheck disable=SC2154
+		[ "$is" = no ] && [ "$had" != no ] || continue
+		conntrack -D -m "$((n * 256))/768" >/dev/null 2>&1
+		logger -t lcc-lines "nobody answers through $l, everything goes over $used"
+	done
+}
+
+# What runs over the old line has its address and never comes through the new one.
+turn() {
+	[ "$share" ] || echo f > /proc/net/nf_conntrack
+	logger -t lcc-lines "$1"
+}
+
+# IPv6 is up on the line in use alone: the addresses the other one gave out lead nowhere.
+six() {
+	for l in $lines; do
+		on=$(ubus call "network.interface.${l}6" status 2>/dev/null | jsonfilter -e '@.autostart')
+		if [ "$l" = "$used" ]; then [ "$on" != false ] || ifup "${l}6"
+		else [ "$on" != true ] || ifdown "${l}6"; fi
+	done
+}
+
+tell() {
+	s=
+	for l in $lines; do eval "s=\"\$s\${s:+, }\\\"$l\\\": \$([ \"\$is_$l\" = ok ] && echo true || echo false)\""; done
+	s="{\"used\": \"$used\", \"lines\": {$s}}"
+	[ "$s" = "$(cat "$STATE" 2>/dev/null)" ] || { echo "$s" > "$STATE.new"; mv "$STATE.new" "$STATE"; }
+}
+
+end() {
+	was=$used used=$first
+	lead
+	[ "$was" = "$first" ] || turn "stops, back to $first"
+	six
+	rm -rf "$STATE" "$T"
+	# Started again with other settings, it goes on from here.
+	if ! grep -q '^share ' "$C" 2>/dev/null; then
+		rm -f "$WAY"
+		n=$TABLE
+		for l in $lines; do n=$((n + 1)); ip -4 route flush table $n 2>/dev/null; done
+	fi
+	exit 0
+}
+trap end TERM INT
+
+while :; do
+	look
+	now=$(pick)
+	if [ "$now" != "$used" ]; then
+		was=$used used=$now
+		lead
+		tables
+		deal
+		if [ "$was" ]; then
+			if [ "$used" = "$first" ]; then turn "$used answers again and is used"; else turn "nobody answers through $was, $used is used"; fi
+		elif [ "$used" != "$first" ]; then turn "nobody answers through $first, $used is used"; fi
+	fi
+	lead
+	tables
+	deal
+	six
+	tell
+	sleep $EVERY & wait $!
+done

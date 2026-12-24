@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "target": "es2023",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "types": [],
+    "strict": false,
+    "alwaysStrict": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "strictBindCallApply": true,
+    "strictFunctionTypes": true,
+    "noImplicitThis": true,
+    "noImplicitReturns": true,
+    "useUnknownInCatchVariables": true,
+    "strictNullChecks": true,
+    "skipLibCheck": true,
+    "rootDir": "../..",
+    "paths": { "preact": ["./node_modules/preact/src/index.d.ts"], "preact/hooks": ["./node_modules/preact/hooks/src/index.d.ts"], "htm": ["./node_modules/htm/dist/htm.d.ts"] }
+  },
+  "include": ["../../src/lcc/web/next/*.js"]
+}

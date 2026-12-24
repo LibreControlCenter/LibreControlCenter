@@ -1,0 +1,69 @@
+# First contact with a freshly flashed OpenWrt (no root password, lan on
+# 192.168.1.1, a PC on a cable): SSH keys and root password, SSH by key only,
+# and lan moved to the device's final address in the management network.
+# Anything but a router stops handing out addresses. Then it reboots; after that,
+# `lcc apply`.
+- name: Bootstrap
+  hosts: all
+  gather_facts: false
+  vars:
+    # A fresh device on a PC has no internet, and a gateway may have to dial for it first; apply fetches the rest.
+    openwrt_install_recommended_packages: false
+  pre_tasks:
+    - name: Always exactly one device
+      ansible.builtin.assert:
+        that: ansible_play_hosts_all | length == 1
+      run_once: true
+  roles:
+    - community.openwrt.init
+  tasks:
+    - name: SSH keys
+      community.openwrt.copy:
+        content: "{{ lcc_ssh_keys | join('\n') }}\n"
+        dest: /etc/dropbear/authorized_keys
+        mode: "0600"
+
+    - name: root password
+      community.openwrt.lineinfile:
+        path: /etc/shadow
+        regex: '^root:[^:]*:(.*)$'
+        line: 'root:{{ lcc_root_password_hash }}:\1'
+        backrefs: true
+      no_log: true
+
+    - name: SSH by key only, lan on its final address
+      community.openwrt.uci:
+        autocommit: true
+        operations:
+          - {command: set, key: dropbear.main.PasswordAuth, value: "off"}
+          - {command: set, key: dropbear.main.RootPasswordAuth, value: "off"}
+          - {command: set, key: network.lan.ipaddr, value: "{{ lcc_lan.address }}"}
+          - {command: set, key: network.lan.netmask, value: "{{ lcc_lan.netmask }}"}
+
+    - name: Access point or switch, its way out through the gateway
+      community.openwrt.uci:
+        autocommit: true
+        operations:
+          - {command: set, key: network.lan.gateway, value: "{{ lcc_lan.gateway }}"}
+          - {command: add_list, key: network.lan.dns, value: "{{ lcc_lan.gateway }}"}
+      when: not lcc_is_gateway
+
+    # The image for a switch has nothing that could hand them out.
+    - name: Whether it could hand out addresses
+      community.openwrt.stat:
+        path: /etc/config/dhcp
+      register: lcc_dhcp
+
+    - name: No DHCP server of its own
+      community.openwrt.uci:
+        autocommit: true
+        operations:
+          - {command: set, key: dhcp.lan.ignore, value: "1"}
+          - {command: set, key: dhcp.lan.dhcpv6, value: disabled}
+          - {command: set, key: dhcp.lan.ra, value: disabled}
+      when: not lcc_is_gateway and lcc_dhcp.stat.exists
+
+    - name: Reboot
+      community.openwrt.nohup:
+        command: reboot
+        delay: 2

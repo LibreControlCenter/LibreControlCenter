@@ -1,0 +1,84 @@
+#!/bin/sh
+# Managed by LibreControlCenter.
+# On an access point that takes over when the router is gone. It has the whole
+# state it would have as the router in /etc/lcc/spare. Taking over puts that in
+# place in memory only: /etc becomes a copy, and what is on the disk stays the
+# access point's. So a restart always leads back to the access point, and so
+# does the router as soon as it answers again.
+#
+#   stand.sh run     listen, take over, give back
+HEART=169.254.253.1            # the router alone has it, whoever has its other addresses
+OUTSIDE=169.254.253.5          # and this one at the modem
+PATIENCE=20                    # seconds of silence
+S=/etc/lcc/spare COPY=/tmp/lcc-stand ON=/var/run/lcc-stands-in
+
+say() { logger -t lcc-stand -p "daemon.${2:-warn}" "$1"; }
+up() { cut -d. -f1 /proc/uptime; }
+heard() { ping -c 1 -W 1 $HEART > /dev/null 2>&1; }
+# A change is just being put in place here, and that takes the cable away for a moment.
+busy() { [ -e /etc/lcc-apply/open ] || [ -e /etc/lcc-apply/undo ]; }
+starts() { ls "$1/rc.d" 2>/dev/null | sed -n 's/^S[0-9]*//p' | sort -u; }
+
+# Only the cable between us is gone: the router still answers at the modem. Two
+# of them with one login or one address there would take the line from each other.
+outside() {
+	command -v arping > /dev/null && p=$(cat $S/line 2>/dev/null) && ip link set "$p" up 2>/dev/null || return 1
+	arping -D -c 3 -w 4 -I "$p" $OUTSIDE 2>/dev/null | grep -q 'reply from'
+}
+
+# Who has an address of the router's asks for this one now.
+tell() {
+	command -v arping > /dev/null || return 0
+	ip -o -4 addr show | awk '$2 ~ /^br-lan\./ { sub(/\/.*/, "", $4); print $2, $4 }' | while read -r dev a; do
+		case "$a" in 169.254.*) ;; *) arping -U -c 2 -I "$dev" "$a" > /dev/null 2>&1 & ;; esac
+	done
+	wait
+}
+
+take() {
+	say "The router does not answer. Taking over."
+	rm -rf $COPY && mkdir $COPY && cp -a /etc/. $COPY/ && cp -a $S/files/etc/. $COPY/ || { say "There was no room to take over" err; rm -rf $COPY; return 1; }
+	chown -R 0:0 $COPY/config $COPY/lcc
+	mount --bind $COPY /etc || { say "Taking over failed" err; rm -rf $COPY; return 1; }
+	date +%s > $ON
+	# shellcheck disable=SC2046 # words
+	sh $S/reload $(cat $S/take)
+	tell
+	say "This is the router now."
+}
+
+back() {
+	say "The router is there again. Giving back."
+	starts /etc > /tmp/lcc-stand.now
+	umount -l /etc
+	starts /etc > /tmp/lcc-stand.was
+	# What only a router has running.
+	grep -vxFf /tmp/lcc-stand.was /tmp/lcc-stand.now | while read -r s; do
+		[ ! -x "$COPY/init.d/$s" ] || "$COPY/init.d/$s" stop
+	done > /dev/null 2>&1
+	nft delete table inet lcc 2>/dev/null
+	rm -f /tmp/lcc-stand.now /tmp/lcc-stand.was $ON
+	# shellcheck disable=SC2046 # words
+	sh $S/reload $(cat $S/back)
+	rm -rf $COPY
+	say "This is an access point again."
+}
+
+[ "$1" = run ] || { sed -n '3,10s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+silent=0 told=
+# All of them start at once after a power cut, and the router may be the slowest.
+[ "$(up)" -gt 300 ] || silent=-100
+while :; do
+	if heard; then
+		silent=0 told=
+		[ ! -e $ON ] || back
+	elif [ ! -e $ON ] && ! busy; then
+		silent=$((silent + 1))
+		[ $silent -lt $PATIENCE ] || {
+			silent=0
+			if ! outside; then take; told=
+			elif [ -z "$told" ]; then told=1; say "The router does not answer here, but it does at the modem: the cable between us is out. Not taking over."; fi
+		}
+	fi
+	sleep 1
+done

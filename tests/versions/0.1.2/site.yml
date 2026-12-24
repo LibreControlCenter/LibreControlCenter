@@ -1,0 +1,97 @@
+# A made-up site to show the format and to test against. Not a real network.
+name: demo
+management_network: lan
+system:
+  timezone: CET-1CEST,M3.5.0,M10.5.0/3
+  zonename: Europe/Berlin
+dns:
+  domain: lan
+networks:
+  - name: lan
+    vlan: 10
+    address: 192.168.10.1/24
+    ip6assign: 64
+    zone: {input: ACCEPT, output: ACCEPT, forward: ACCEPT}
+  - name: things
+    vlan: 20
+    address: 192.168.20.1/24
+    dhcp: {start: 100, limit: 100, leasetime: 12h, options: ['42,192.168.20.1']}
+  - name: visitors
+    vlan: 30
+    address: 192.168.30.1/24
+    ip6assign: 64
+    dhcp: {start: 100, limit: 150, leasetime: 2h}
+clients:
+  - {name: nas, mac: "02:00:00:00:00:10", network: lan, host: 10}
+  - {name: printer, mac: "02:00:00:00:00:20", network: lan, host: 20}
+  - {name: thermostat, mac: "02:00:00:00:00:30", network: things, host: 30}
+wifi:
+  country: DE
+  radios:
+    2g: {channel: 1, htmode: HE20}
+    5g: {channel: 36, htmode: HE80}
+  wlans:
+    - {id: main, ssid: Demo, network: lan, bands: [2g, 5g], key: !secret wifi_main, fast_roaming: true}
+    - {id: things, ssid: Demo-Things, network: things, bands: [2g], encryption: psk2+ccmp, key: !secret wifi_things, 
+        hidden: true, ieee80211w: 0}
+    - {id: visitors, ssid: Demo-Visitors, network: visitors, bands: [2g, 5g], key: !secret wifi_visitors, isolate: true, 
+        toggle: visitors_wifi, initially_disabled: true}
+firewall:
+  forwardings:
+    - {src: lan, dest: wan}
+    - {src: lan, dest: things}
+    - {src: visitors, dest: wan}
+  rules:
+    - {id: things_dhcp, name: Allow-things-DHCP, src: things, proto: udp, dest_port: 67, family: ipv4, target: ACCEPT}
+    - {id: things_dns, name: Allow-things-DNS, src: things, proto: [tcp, udp], dest_port: 53, target: ACCEPT}
+    - {id: visitors_dhcp, name: Allow-visitors-DHCP, src: visitors, proto: udp, dest_port: 67, family: ipv4, target: 
+        ACCEPT}
+    - {id: visitors_dns, name: Allow-visitors-DNS, src: visitors, proto: [tcp, udp], dest_port: 53, target: ACCEPT}
+    - {id: visitors_print, name: Allow-visitors-Printer, src: visitors, dest: lan, dest_ip: ['@printer'], proto: [tcp], 
+        dest_port: 631, target: ACCEPT}
+    - {id: thermostat_wan, name: Allow-Thermostat-Internet, src: things, dest: wan, src_mac: ['@thermostat'], target: 
+        ACCEPT}
+    - {id: things_drop_wan, name: Things-Drop-WAN, src: things, dest: wan, log: 'things-wan-drop: ', log_limit: 
+        10/minute, target: REJECT}
+  redirects:
+    - {id: dns_visitors, name: Force-DNS-visitors, src: visitors, src_dport: 53, proto: [tcp, udp], target: DNAT}
+threat_blocking:
+  enabled: true
+  feeds: [cinsscore, feodo]
+mdns_reflector: [lan, things]
+integrations:
+  homeassistant:
+    client: nas
+    mqtt_user: router
+    mqtt_password: !secret mqtt_password
+    topic_prefix: demo
+    report_unknown: [lan, things]
+    counters:
+      - {topic: things_wan_drops, rule: things_drop_wan}
+    rpcd_password_hash: !secret rpcd_password_hash
+access:
+  ssh_keys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDemoDemoDemoDemoDemoDemoDemoDemoDemoDemoDemo demo"]
+  root_password_hash: !secret root_password_hash
+packages:
+  gateway: {install: [wpad-mbedtls, dnsmasq-full], remove: [wpad-basic-mbedtls, dnsmasq]}
+  ap: {install: [wpad-mbedtls], remove: [wpad-basic-mbedtls, dnsmasq, odhcpd-ipv6only]}
+devices:
+  - name: gw
+    role: gateway
+    hostname: demo-gw
+    address: 192.168.10.1
+    ports:
+      lan1: lan
+      lan2: things
+      lan3: {untagged: lan, tagged: [things, visitors]}
+    wan:
+      port: wan
+      sqm: {enabled: true, download_kbit: 95000, upload_kbit: 38000, overhead: 34}
+  - name: ap-hall
+    role: ap
+    address: 192.168.10.2
+    ports:
+      lan: {untagged: lan, tagged: [things, visitors]}
+    radios:
+      2g: {path: platform/soc/18000000.wifi}
+      5g: {path: platform/soc/18000000.wifi+1}

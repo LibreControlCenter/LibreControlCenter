@@ -1,0 +1,79 @@
+#!/bin/sh
+# Commands over MQTT. Only these, strictly checked:
+#   <prefix>/all/set/<toggle>             ON | OFF   (every device: a WLAN switch,
+#                                                     e.g. guest_wifi; see bridge.json)
+#   <prefix>/<host>/set/block/<12 hex>    ON | OFF   (gateway only: block a MAC)
+# They are sent retained, so after a restart the last state comes back.
+CONF=/etc/lcc/bridge.json
+PREFIX=$(jsonfilter -i $CONF -e '@.prefix')
+HOST=$(jsonfilter -i $CONF -e '@.host')
+P="$PREFIX/$HOST"
+BLOCKFILE=/etc/lcc/blocked-macs
+
+# With a time limit, or no command would be heard while the broker is away.
+pub() {
+	mosquitto_pub -q 1 -r -t "$P/$1" -m "$2" &
+	p=$!
+	(sleep 10; kill $p) 2>/dev/null &
+	wait $p
+}
+
+toggle() {
+	case "$2" in
+	ON) want=0 ;;
+	OFF) want=1 ;;
+	*) logger -t lcc-command "$1: invalid: $2"; return ;;
+	esac
+	changed=0
+	for sec in $(jsonfilter -i $CONF -e "@.toggles[@.name='$1'].sections[*]"); do
+		uci -q get wireless."$sec" >/dev/null || continue
+		if [ "$(uci -q get wireless."$sec".disabled)" != "$want" ]; then
+			uci set wireless."$sec".disabled="$want"
+			changed=1
+		fi
+	done
+	if [ $changed = 1 ]; then
+		uci commit wireless
+		wifi reload
+	fi
+	pub "state/$1" "$2"
+}
+
+block() {
+	id=$(echo "$1" | tr 'A-F' 'a-f')
+	case "$id" in
+	[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+	*) logger -t lcc-command "block: invalid MAC: $1"; return ;;
+	esac
+	mac=$(echo "$id" | sed 's/../&:/g; s/:$//')
+	case "$2" in
+	ON)
+		grep -qx "$mac" $BLOCKFILE 2>/dev/null || echo "$mac" >> $BLOCKFILE
+		nft add element inet fw4 ha_blocked "{ $mac }" 2>/dev/null
+		;;
+	OFF)
+		sed -i "/^$mac\$/d" $BLOCKFILE
+		nft delete element inet fw4 ha_blocked "{ $mac }" 2>/dev/null
+		;;
+	*) logger -t lcc-command "block: invalid: $2"; return ;;
+	esac
+	pub "state/block/$id" "$2"
+}
+
+TOPICS=""
+for t in $(jsonfilter -i $CONF -e '@.toggles[*].name'); do
+	case "$t" in *[!a-z0-9_]*) continue ;; esac
+	TOPICS="$TOPICS -t $PREFIX/all/set/$t"
+done
+[ "$(jsonfilter -i $CONF -e '@.blocking')" = true ] && TOPICS="$TOPICS -t $P/set/block/+"
+[ -n "$TOPICS" ] || exec sleep 2147483647
+
+# shellcheck disable=SC2086
+mosquitto_sub -q 1 -v $TOPICS \
+	--will-topic "$P/commands" --will-payload offline --will-retain |
+while read -r topic payload; do
+	case "$topic" in
+	"$PREFIX/all/set/"*) toggle "${topic##*/}" "$payload" ;;
+	"$P/set/block/"*) block "${topic##*/}" "$payload" ;;
+	esac
+done

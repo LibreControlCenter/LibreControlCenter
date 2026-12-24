@@ -1,0 +1,210 @@
+# What is new
+
+Every release, the newest first. "Before you update" names what somebody has to
+know or do. Coming from any release since 0.3.0 is tried with its databases and
+sites; the way back is in `docs/operating.md`, "A new version".
+
+## 0.5.5 (2026-12-24)
+
+Before you update: the project and its images are at `LibreControlCenter` on GitHub now.
+Whoever wrote the old image name into a file has to change it there.
+
+- The first page of 0.1 is gone. The address of the controller leads to the page as before.
+- When the history on the git server was written anew, the controller follows by itself,
+  as long as what it has is in there. It asked for a choice until now, and that would
+  have brought the old history back.
+- A description that cannot be read is refused in English or German, whichever the page speaks.
+
+## 0.5.4 (2026-12-24)
+
+- New under "Settings", "Report for help": a file for whoever helps with a fault. It has the
+  settings, the last applies and events, and in place of every name, address and
+  password a word like `text-3`. Only what is known to be harmless is shown as it is.
+- A device that somebody has taken over could fill the controller's memory by answering
+  without end. What a device says has a limit now, 32 MB.
+- A firewall rule with the name of something the controller writes itself (`lan_iot`) made
+  the router unable to read its firewall, and the apply went back without saying why. It is
+  refused before now, with the name.
+
+## 0.5.2 (2026-12-24)
+
+What a stranger without an account or a password could do, found by reading that code again:
+
+- A device was told to Home Assistant as home when it asked to join the Wi-Fi, before
+  its password was looked at. Now only who is let in counts. An apply brings this
+  to the devices.
+- The second controller did not count wrong passwords, so somebody could try as many as
+  they liked there.
+- After five wrong codes of the second factor there was a minute of rest, always the same.
+  Each pause is twice as long as the one before now, up to an hour.
+- With IPv6 all addresses of one connection count as one when wrong passwords are counted.
+- What is sent has a limit in size, crowds at the login no longer hold up everybody
+  else, failed logins fill the record with 500 lines an hour at most, and a company login that
+  does not answer is asked once in ten seconds.
+- A token cannot make other tokens any more: one that was stolen could live on in them
+  after it was ended.
+
+## 0.5.1 (2026-12-24)
+
+- The page is there sooner on a small computer: what is read from a site's files is
+  kept until they change. Before, one page read them eight times.
+- A page opened at the moment a device was asked about itself could fail, and a power
+  cut then could leave half a file. It is written in one go now.
+- With a short time for an apply (`deadman_seconds`) the check after it could take changes
+  back for one answer that got lost. A network has to look broken twice now.
+
+## 0.5.0 (2026-12-24)
+
+New:
+
+- A site from nothing: name it, put the new router on the cable, and the page
+  (or `lcc new`) sets it up. An empty controller asks for its first one.
+- `lcc start FOLDER`: one command makes the keys, a certificate, the first account and
+  daily backups, and starts the controller; and a container for it (`deploy/`).
+- A renewed certificate is used without a restart.
+- Switches as devices of their own, beside the gateway and access points.
+- Networks of any size, from a /30 to a /8.
+- The internet line can be dialled (PPPoE) and carry a VLAN tag, and a second
+  line takes over when the first is down, with its own IPv6 and speed limits,
+  or is used beside it for a share of the new connections. What comes in over a
+  line is answered over it.
+- Passwords for the logins on the devices are typed as they are, instead of as a hash.
+- The record of changes is in German too on a page in German; what is stored stays English.
+- A new router is set up without internet, and brings up the line it is to have
+  when it needs packages before the first apply.
+- Several sites: one can follow another in some of its parts, but for single
+  settings that stay its own, and changes or firmware go out in waves, or at a set time.
+- Signing in with the company's own login (OpenID Connect), with rights that
+  follow the groups there, tried with Keycloak. A second factor for accounts with a password, or a passkey:
+  the phone or computer signs in with a finger, a face or its PIN.
+- A second controller that keeps a copy of everything and can take over.
+- A page for a stolen access point: everything it knew becomes new in one go.
+- The network on paper, to save or print.
+- Alerts by mail, figures for Prometheus, a health check, and the API described
+  (`docs/api.md`), and every setting of a site (`docs/settings.md`).
+- A DHCP server that is not ours is found and told, and so is a Wi-Fi whose
+  network the port in front of the access point does not carry. A foreign DHCP
+  server can also be stopped, not only told.
+- Protection against loops (STP), per device.
+- A login at a port (802.1X): whoever plugs in a cable signs in like in the Wi-Fi, and
+  lands in the network that belongs to them. What cannot sign in gets a network of
+  its own, or none.
+- Several cables between two devices as one (LACP), at a port under "Together with".
+- Dynamic DNS: public names that follow the address of the line, at 90 providers or
+  one of your own.
+- Two sites connected over the internet (WireGuard), written at both ends in one
+  go, or one site with a router somebody else looks after.
+- Out through a VPN provider: a client, a group or a whole network, with the file
+  the provider gives you. While it is down they have no internet.
+- Peers of the VPN can be renamed, and show when they were last there.
+- Limits for a client or for a group together: how fast, and how many minutes a
+  day. More time for today is one tap.
+- A second person who has to agree before changes go onto the devices, for every
+  change or for what goes beyond everyday ones, per site.
+- All that is known about a client can be saved as a file or deleted, when somebody
+  was there need not be kept, and `docs/privacy.md` says what is kept and for how long.
+- Access points without a cable, linked by radio (802.11s) with all networks over
+  the one link. A new key or channel goes to all of them in the same moment, or to none.
+- An access point with a cable of its own to the modem can take over while the router
+  does not answer, and gives back when it is there again.
+- Priority while the line is full: calls and meetings first, and clients, groups or
+  networks that go first or last. Needs traffic shaping with the queue cake.
+- A page before the internet, per network: terms to accept or a voucher to type in,
+  in English or German. Vouchers are made and taken back on the page.
+- Known attacks: the router compares the beginning of every connection to and from the
+  internet with a free list (Snort), and tells or cuts off. Needs about 25 MB of storage
+  and 80 MB of free memory on the router. Encrypted traffic stays closed to it.
+- The page in German, chosen per browser under "Appearance", with what the server answers
+  when something cannot be. Mails and
+  messages are in the language chosen under "What is told". The search takes sentences in both.
+- The page says what its squares, colours and dots mean, puts the rows of a network and
+  a client in groups, and shows a new firmware as something that can wait.
+- With a keyboard or a screen reader: every control has a name, the focus goes into what
+  opened and back to where it was, and what happened is said.
+- A firewall rule that lets somebody in to SSH from another network is enough: the
+  device then listens there too.
+- `docs/using.md`: how to look after a network with the page.
+- `tools/load.py` measures how much one controller carries; 40 sites with 400 devices
+  and 12,000 clients need about a quarter of one processor core and 1 GB, the SSH
+  connections included.
+- `lcc older` prepares the way back to an earlier version.
+
+- A new device's SSH key is remembered while it is set up over the cable, and not
+  taken from whoever answers first at its address.
+
+Security, all found by us and in every version before this one:
+
+- Somebody who may do everything on one site could run a program on the controller:
+  Ansible, which sets up a new device, took what stands in the site for its own
+  templates. Text is text now.
+- They could also call a device `../../other/…` and reach the files of another site.
+  Names of devices and sites, and the hosts of devices, are limited to what they can be.
+- With everyday rights, a line break in the name of a client became a line of its own
+  in the settings of the router's DNS server.
+- A login called `DEFAULT` stood for everybody at the RADIUS server.
+- Checks of names and addresses let a line break at the end pass.
+- A port could be called anything, also what breaks the script it stands in on the
+  device. Now it is a name the kernel allows, and a site has up to 100 networks.
+
+Fixed:
+
+- Two sites with the same name inside mixed up their alerts and logs.
+- The image came with system packages that were weeks old, 39 known faults in them.
+  It brings the newest ones now, and no release goes out with a fault that is known
+  (`tools/watch.py`).
+- The check after an apply took an address from somebody else's DHCP server for
+  one of the router's own.
+- On a poor connection the check after an apply could take one try to join a Wi-Fi for
+  several that were refused, and took back changes that were fine.
+- The check after an apply gave up on an address after three seconds when the router was
+  busy with somebody else's just then. That made applies slower, and could take back
+  changes that were fine. It asks for the whole 15 seconds now.
+- Failed logins, attacks and foreign DHCP servers at a device whose clock is wrong
+  were not told. Now they are, and the overview says that the clock is wrong.
+- With several sites the lists showed a site's short name instead of the one it
+  was given on the page.
+- MQTT and the RADIUS server could not be removed on the page, and a site's title
+  not be emptied. Connecting MQTT on the page was refused.
+- A page that was loaded while git wrote a site's file got a server error.
+- A new VPN peer whose name looked like another one's (`Anna-phone`, `Anna phone`)
+  took its password away.
+- A wrong password somewhere on the page closed the whole page.
+- On the overview a serious notice could be hidden behind harmless ones.
+
+Before you update:
+
+- The name of a client is letters, digits, `-`, `_` and `.` now, as in the DNS. A site
+  with another one does not open until it has a new name; what it is to be called on
+  the page is its title.
+- Otherwise nothing has to be changed. The first apply afterwards writes a few of the
+  controller's own files on each device anew.
+- The record of who did what is kept for two years, before it was for ever. Another
+  time is set under "Data retention".
+- `accounts.db` gets new columns, and an older version does not open it any more.
+  `lcc older 0.4.3` takes it back; the copy from before is beside it too
+  (`accounts.db.v1`).
+
+## 0.4.3 (2026-12-23)
+
+- Under Home Assistant, a session that ended says so instead of asking for a
+  token.
+
+## 0.4.2 (2026-12-23)
+
+- Each network has the colour of its cable, wherever it is shown.
+
+## 0.4.1 (2026-12-23)
+
+- An update of the page also reaches a browser that keeps files without asking.
+
+## 0.4.0 (2026-12-23)
+
+- The page in a new look: a menu, lists instead of cards, made for a phone.
+- What the firewall refused and the devices' own logs, kept and searchable, and
+  sent on to a log server if there is one.
+- Failed logins, access points that use the name of one's own Wi-Fi, and changes
+  past the controller are noticed.
+- `lcc backup` puts everything into one encrypted file, and the controller says
+  when that stops.
+- An apply on the first try of a day no longer waits, and names are away for a
+  second at most.

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Managed by LibreControlCenter.
+# The time came from a time server: from now on the clock counts (lcc-hours.uc).
+case "$ACTION" in stratum | step) ;; *) exit 0 ;; esac
+[ "${stratum:-16}" -lt 16 ] || exit 0
+new=; [ -e /var/run/lcc-clock ] || new=1
+echo "$(cut -d. -f1 /proc/uptime) $(date +%s)" > /var/run/lcc-clock
+[ ! "$new" ] || [ ! -f /etc/lcc/hours.uc ] || ucode /etc/lcc/hours.uc watch

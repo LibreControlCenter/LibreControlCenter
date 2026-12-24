@@ -1,0 +1,12 @@
+#!/bin/sh /etc/rc.common
+# Managed by LibreControlCenter.
+START=21
+USE_PROCD=1
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /bin/sh /etc/lcc/lines.sh
+	procd_set_param term_timeout 15
+	procd_set_param respawn 3600 10 0
+	procd_close_instance
+}

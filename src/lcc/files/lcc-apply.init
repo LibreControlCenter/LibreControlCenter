@@ -1,0 +1,12 @@
+#!/bin/sh /etc/rc.common
+# Managed by LibreControlCenter.
+# Before everything else: an apply that was cut off is taken back.
+START=01
+
+boot() {
+	[ ! -x /etc/lcc-apply/run ] || /etc/lcc-apply/run boot
+}
+
+start() {
+	:
+}

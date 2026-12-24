@@ -1,0 +1,175 @@
+"""The devices' own logs, kept here: what the firewall refused, and the rest.
+
+A device has its log in memory: a restart empties it, and a busy hour pushes
+the last one out. Every poll brings the lines that are new. The firewall's
+become rows of their own, with names instead of addresses where the client is
+known; the same thing over and over is one row with a count.
+"""
+
+from __future__ import annotations
+
+import re
+import threading
+import time
+from typing import Any
+
+from fastapi import FastAPI
+
+from . import attacks
+from .load import load_site
+from .model import Site
+from .store import Store
+
+LIMIT = "10/second"                       # lines per zone and rule: a scan must not fill the log
+PACKET = re.compile(r"^(?:kernel: )?(?:\[\s*\d+\.\d+\] )?(?P<why>.*?)\s*IN=(?P<in>\S*) OUT=(?P<out>\S*) (?:MAC=(?P<mac>\S*) )?"
+                    r"SRC=(?P<src>\S+) DST=(?P<dst>\S+) .*?PROTO=(?P<proto>\S+)(?: SPT=(?P<sport>\d+) DPT=(?P<dport>\d+))?")
+ZONE = re.compile(r"^(reject|drop) (\S+) (in|out|forward):$")
+BANIP = re.compile(r"^banIP/([\w.-]+)/(\w+)(?:/([\w.-]+))?:$")
+OWN = {"lcc banned:": ("Banned device", "drop"), "lcc waiting:": ("Waiting to be let in", "drop"),
+       "lcc paused:": ("Paused", "reject"), "lcc time used up:": ("Time used up", "reject"),
+       "lcc ha blocked:": ("Blocked by Home Assistant", "reject"), "lcc foreign DHCP:": ("Foreign DHCP server", "drop")}
+PROTO = {"1": "icmp", "2": "igmp", "58": "icmpv6"}
+# Somebody at the door of a device who did not get in: dropbear and LuCI.
+WRONG = re.compile(r"^(?:dropbear\[\d+\]: (?:Bad password attempt|Login attempt|Exit before auth)|luci: failed login).*?from <?([0-9a-fA-F.:]+?)(?::\d+)?>?(?::? |$)")
+MANY, WITHIN, AGAIN = 5, 600, 3600
+
+
+def packet(site: Site, text: str) -> dict | None:
+    """A line of the firewall as its parts, or None for any other line."""
+    m = PACKET.match(text)
+    if not m:
+        return None
+    why, raw = m["why"], (m["mac"] or "").split(":")
+    rules = {_prefix(r): r for r in [*site.firewall.redirects, *site.firewall.rules]}
+    rule, act = "", "drop"
+    if z := ZONE.match(why):
+        act = z[1]
+    elif b := BANIP.match(why):
+        rule, act = "Threat blocking" + (f", {b[3]}" if b[3] else ""), b[2]
+    elif why in OWN:
+        rule, act = OWN[why]
+    elif r := rules.get(why):
+        rule, act = r.id, str(r.options.get("target") or "accept").lower()
+    elif why.startswith("dns_tls_"):
+        rule, act = "DNS over TLS", "reject"
+    else:
+        rule = why.rstrip(": ")
+    return {"why": why, "rule": rule, "act": act, "from": _net(site, m["in"]), "to": _net(site, m["out"]) or "router",
+            "src": m["src"], "sport": int(m["sport"] or 0), "dst": m["dst"], "dport": int(m["dport"] or 0),
+            "proto": PROTO.get(m["proto"], m["proto"].lower()), "mac": ":".join(raw[6:12]).lower() if len(raw) >= 12 else ""}
+
+
+def _prefix(r: Any) -> str:
+    """What fw4 writes before a line of this rule: its own words, its name for
+    a plain "yes", or what render.py gives one that refuses."""
+    log = r.options.get("log")
+    if isinstance(log, str) and log.lower() not in ("", "0", "1", "true", "yes", "on", "false", "no", "off"):
+        return log.strip()
+    return f"{r.options.get('name') or r.id if log else r.id}:"
+
+
+def _net(site: Site, iface: str) -> str:
+    if not iface:
+        return ""
+    for n in site.networks:
+        if iface == f"br-lan.{n.vlan}":
+            return n.name
+    if any(iface in d.ways for d in site.devices):
+        return "wan"
+    return iface
+
+
+class Logs:
+    def __init__(self) -> None:
+        self._wrong: dict[tuple[str, str, str], list[float]] = {}
+        self._told: dict[tuple[str, str, str], float] = {}
+        self._attacks = attacks.Told()
+        self._lock = threading.Lock()
+
+    def take(self, site: Site, store: Store, device: str, got: dict, clients: list[dict], uptime: float | None, now: float) -> list[dict]:
+        """What one poll brought from one device. Returns events: who tried to get in."""
+        by_ip = {c["ip"]: c for c in clients if c.get("ip")}
+        by_mac = {c["mac"]: c for c in clients}
+        name = lambda c: (c or {}).get("name") or (c or {}).get("hostname") or ""      # noqa: E731
+        lines, packets, events, last = [], [], [], None
+        # A device whose clock is wrong would write into another time, and nothing would be told any more.
+        off = now - got["clock"] if got.get("clock") else 0
+        off = off if abs(off) > 30 else 0
+        if got.get("missed"):
+            lines.append((int(now), device, 4, "lcc", f"{got['missed']} lines are missing: the log was full before they were read"))
+        for at, priority, text in got.get("lines") or []:
+            at = min(float(at) + off, now)
+            if at < now - (uptime or 0) - 3600:              # from before the device knew the time
+                at = now - (uptime or 0)
+            p = packet(site, text)
+            if p:
+                # A rule writes its line and the zone writes the same packet again.
+                same = (text.partition("IN=")[2], p["why"].startswith(("reject ", "drop ")))
+                if last and same[1] and last == same[0]:
+                    continue
+                last = same[0]
+                p |= {"who": name(by_mac.get(p["mac"]) or by_ip.get(p["src"])), "whom": name(by_ip.get(p["dst"])), "line": text[:500]}
+                packets.append((int(at), device, p))
+                if p["why"] == "lcc foreign DHCP:" and at > now - WITHIN and (e := self._stopped(site, store, device, p, now)):
+                    events.append(e)
+                continue
+            what, _, rest = text.partition(": ")
+            lines.append((int(at), device, priority & 7, *((re.sub(r"\[\d+\]$", "", what), rest) if rest and " " not in what else ("", text))))
+            if (w := WRONG.match(text)) and at > now - WITHIN and (e := self._door(site, store, device, w[1], now)):
+                events.append(e)
+            if (a := attacks.finding(text)) and at > now - WITHIN and (e := self._attacks.tell(site, store, a, by_ip, now)):
+                events.append(e)
+        store.log(lines, packets)
+        return events
+
+    def _stopped(self, site: Site, store: Store, device: str, p: dict, now: float) -> dict | None:
+        """Somebody else's DHCP server, which the guard keeps away from everybody (render.guard_nft)."""
+        key = (site.id, "dhcp", p["mac"] or p["src"])
+        with self._lock:
+            if self._told.get(key, 0) > now - AGAIN:
+                return None
+            self._told = {k: v for k, v in self._told.items() if v > now - AGAIN} | {key: now}
+        who = ", ".join(x for x in (p["src"], p["who"] or p["mac"]) if x)
+        return store.event("dhcp", f"Somebody else wanted to hand out addresses and was stopped at {device}, {p['from']}: {who}", "bad", p["mac"] or device, now, ip=p["src"])
+
+    def _door(self, site: Site, store: Store, device: str, ip: str, now: float) -> dict | None:
+        key = (site.id, device, ip)
+        with self._lock:
+            tries = self._wrong[key] = [t for t in self._wrong.get(key, []) if t > now - WITHIN] + [now]
+            if len(self._wrong) > 5000:
+                self._wrong = {k: v for k, v in self._wrong.items() if v[-1] > now - WITHIN}
+            if len(tries) < MANY or self._told.get(key, 0) > now - AGAIN:
+                return None
+            self._told = {k: v for k, v in self._told.items() if v > now - AGAIN} | {key: now}
+        return store.event("login", f"Failed logins at {device} from {ip}", "bad", device, now, ip=ip)
+
+
+def add(app: FastAPI, ctl: Any) -> None:
+    def site_of(site: str) -> Site:
+        return load_site(ctl.site_dir(site), ctl.cfg.vault_password_file)
+
+    @app.get("/api/sites/{site}/log/firewall")
+    def firewall(site: str, q: str = "", network: str = "", action: str = "", seconds: int = 86400,
+                 since: int | None = None, until: int | None = None, limit: int = 200, offset: int = 0,
+                 net: str = "", dest: str = "", who: str = "", rule: str = "", dport: int = 0, key: int = 0) -> dict:
+        """The newest first, and how many there were over the time, for a graph."""
+        s, now = site_of(site), int(time.time())
+        until = until or now + 1
+        since = since or until - max(60, min(seconds, 1100 * 86400))
+        out = ctl.store(site).packets(since, until, q, network, action, max(1, min(limit, 1000)), max(0, offset),
+                                      {k: v for k, v in {"net": net, "dest": dest, "who": who, "rule": rule, "dport": dport, "key": key}.items() if v})
+        titles = {r.id: str(r.options.get("name") or r.id) for r in [*s.firewall.redirects, *s.firewall.rules]}
+        for r in out["rows"]:
+            r["id"], r["rule"] = (r["rule"], titles[r["rule"]]) if r["rule"] in titles else (None, r["rule"])
+        out["rules"] = [[r, titles.get(r, r), n] for r, n in out["rules"]]
+        return out | {"on": s.firewall.log, "days": s.history.log_days, "since": since, "until": until}
+
+    @app.get("/api/sites/{site}/log/devices")
+    def devices(site: str, q: str = "", device: str = "", level: int = 7, seconds: int = 86400, limit: int = 200, offset: int = 0,
+                source: str = "", since: int | None = None, until: int | None = None) -> dict:
+        s = site_of(site)
+        until = until or int(time.time()) + 1
+        since = since or until - max(60, min(seconds, 1100 * 86400))
+        store = ctl.store(site)
+        rows = store.lines(since, q, device, level, max(1, min(limit, 1000)), max(0, offset), source, until)
+        return store.tally(since, until, q, device, level, source) | {"rows": rows, "days": s.history.log_days, "since": since, "until": until}

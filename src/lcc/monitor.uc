@@ -1,0 +1,409 @@
+'use strict';
+// What a device is doing right now, as one line of JSON. LibreControlCenter
+// sends this script over SSH on every poll; nothing is installed for it.
+// Uses only what a stock OpenWrt has: ucode with fs and ubus, sysfs, procfs.
+
+import * as fs from 'fs';
+import * as ubus from 'ubus';
+
+const conn = ubus.connect();
+// What the controller wants to know besides: {"probe": [addresses]}
+const want = json(ARGV[0] ?? '{}');
+
+function read(path) {
+	let s = fs.readfile(path);
+	return s == null ? null : trim(s);
+}
+
+function num(path) {
+	let s = read(path);
+	return s == null || s == '' ? null : +s;
+}
+
+function band(freq) {        // the same split as lcc-bridge
+	return freq > 5900 ? '6g' : (freq > 4000 ? '5g' : '2g');
+}
+
+// The output of a command, or null.
+function output(cmd) {
+	let p = fs.popen(cmd, 'r');
+	let s = p?.read('all');
+	p?.close();
+	return s;
+}
+
+// A clock that nobody has set since the start may be behind. The controller
+// knows the time; Wi-Fis with hours go by it (lcc-hours.uc).
+if (want.now && !fs.access('/var/run/lcc-clock')) {
+	if (time() < want.now - 60)
+		system(['date', '-s', `@${want.now}`], 5000);
+	fs.writefile('/var/run/lcc-clock', `${int(fs.readfile('/proc/uptime'))} ${time()}\n`);
+}
+
+let out = { time: time() };
+
+// Its log since the line the controller has already. A number that fell means
+// the log began anew. Lines about the controller's own visits stay out.
+if (want.log != null) {
+	let all = conn.call('log', 'read', { lines: 3000, stream: false, oneshot: true })?.log ?? [];
+	let me = split(getenv('SSH_CONNECTION') ?? '', ' ')[0], known = want.log;
+	let end = length(all) ? all[length(all) - 1].id : known;
+	if (end < known)
+		known = -1;
+	out.log = { last: end, lines: [], missed: known >= 0 && length(all) && all[0].id > known + 1 ? all[0].id - known - 1 : 0 };
+	for (let l in all) {
+		if (l.id <= known || (me && match(l.msg, /^dropbear\[[0-9]+\]: (Child connection|Pubkey auth succeeded|Exit \()/) && index(l.msg, me + ':') >= 0))
+			continue;
+		push(out.log.lines, [ l.time / 1000, l.priority, substr(l.msg, 0, 600) ]);
+	}
+}
+
+let si = conn.call('system', 'info') ?? {};
+out.system = {
+	uptime: si.uptime,
+	load: map(si.load ?? [], (l) => l / 65536.0),
+	memory: { total: si.memory?.total, available: si.memory?.available },
+	// KiB, as df counts: what is left for packages, and for /tmp in memory.
+	storage: { total: si.root?.total, free: si.root?.avail ?? si.root?.free },
+	tmp: { total: si.tmp?.total, free: si.tmp?.avail ?? si.tmp?.free },
+	connections: { count: num('/proc/sys/net/netfilter/nf_conntrack_count'), max: num('/proc/sys/net/netfilter/nf_conntrack_max') },
+};
+
+// CPU time in ticks since the start: busy and all, over every core.
+let cpu = split(trim(split(read('/proc/stat') ?? 'cpu 0', '\n')[0]), /\s+/);
+let all = 0;
+for (let i = 1; i <= 8 && i < length(cpu); i++)
+	all += +cpu[i];
+out.system.cpu = { busy: all - (+cpu[4] || 0) - (+cpu[5] || 0), all };
+
+// The hottest sensor, in degrees.
+for (let z in fs.glob('/sys/class/thermal/thermal_zone*/temp') ?? []) {
+	let t = num(z);
+	if (t != null && t > 0 && t / 1000.0 > (out.system.temperature ?? 0))
+		out.system.temperature = t / 1000.0;
+}
+
+// Memory (KiB) and CPU ticks per program. Kernel threads have no memory.
+out.programs = {};
+for (let d in fs.lsdir('/proc') ?? []) {
+	if (!match(d, /^[0-9]+$/))
+		continue;
+	let st = fs.readfile(`/proc/${d}/stat`);
+	let end = st ? rindex(st, ')') : -1;
+	if (end < 0)
+		continue;                 // it ended while we were reading
+	let name = substr(st, index(st, '(') + 1, end - index(st, '(') - 1);
+	let f = split(trim(substr(st, end + 1)), ' ');
+	let rss = +f[21] * 4;
+	if (!rss)
+		continue;
+	let e = out.programs[name] ??= { memory: 0, ticks: 0, count: 0 };
+	e.memory += rss;
+	e.ticks += +f[11] + +f[12];
+	e.count++;
+}
+
+// Every network device with its counters.
+out.netdevs = {};
+for (let name in fs.lsdir('/sys/class/net') ?? []) {
+	if (name == 'lo')
+		continue;
+	let d = `/sys/class/net/${name}`;
+	out.netdevs[name] = {
+		up: read(`${d}/operstate`) == 'up',
+		carrier: num(`${d}/carrier`) == 1,
+		speed: num(`${d}/speed`),
+		rx: num(`${d}/statistics/rx_bytes`),
+		tx: num(`${d}/statistics/tx_bytes`),
+		physical: fs.access(`${d}/device`) && !fs.access(`${d}/phy80211`) && !fs.access(`${d}/dsa`),     // no radio, and not what a switch hangs on
+		mac: read(`${d}/address`),
+	};
+}
+
+const CHIP = 60;               // somewhere in the last five minutes
+
+// Bridge forwarding tables: which MAC was seen on which port. The kernel's
+// struct __fdb_entry, 16 bytes each (sysfs, so no `bridge` binary needed).
+out.fdb = {};
+for (let br in fs.lsdir('/sys/class/net') ?? []) {
+	let ports = fs.lsdir(`/sys/class/net/${br}/brif`);
+	if (!ports)
+		continue;
+	let byno = {};
+	for (let p in ports)
+		byno[num(`/sys/class/net/${br}/brif/${p}/port_no`)] = p;
+	let raw = fs.readfile(`/sys/class/net/${br}/brforward`) ?? '';
+	let list = [];
+	for (let i = 0; i + 16 <= length(raw); i += 16) {
+		let mac = join(':', map([0, 1, 2, 3, 4, 5], (k) => sprintf('%02x', ord(raw, i + k))));
+		let port = ord(raw, i + 6) | (ord(raw, i + 12) << 8);
+		let age = ord(raw, i + 8) | (ord(raw, i + 9) << 8) | (ord(raw, i + 10) << 16) | (ord(raw, i + 11) << 24);
+		push(list, { mac, port: byno[port], local: ord(raw, i + 7) == 1, age: age / 100.0 });
+	}
+	out.fdb[br] = list;
+}
+
+// A switch chip passes on by itself what goes from port to port, and only it
+// knows who is there. It forgets a MAC after five minutes, but not when it
+// last saw one: `chip` is all there is to say.
+let chip = [];
+try {
+	let rtnl = require('rtnl');
+	chip = rtnl.request(rtnl.const.RTM_GETNEIGH, rtnl.const.NLM_F_DUMP, { family: 7 }) ?? [];
+} catch (e) {}
+for (let br, list in out.fdb) {
+	let there = {};
+	for (let x in list)
+		there[`${x.mac} ${x.port}`] = true;
+	for (let x in chip) {
+		let mac = lc(x.lladdr ?? '');
+		// Learned (neither static nor permanent), by the port itself, no group.
+		if (!(x.flags & 2) || (x.state & 0xc0) || !mac || (hex(substr(mac, 0, 2)) & 1) || !fs.access(`/sys/class/net/${br}/brif/${x.dev}`))
+			continue;
+		if (!there[`${mac} ${x.dev}`]) {
+			there[`${mac} ${x.dev}`] = true;
+			push(list, { mac, port: x.dev, local: false, age: CHIP, chip: true });
+		}
+	}
+}
+
+// Whoever looks for attacks: does it run, and how old are its rules?
+if (fs.access('/etc/lcc/intrusion.sh')) {
+	let at = '/var/run/lcc-intrusion/', all = fs.stat(at + 'all.tgz');
+	out.intrusion = { runs: output('pidof snort') != '', rules: +(trim(output(`grep -c . ${at}rules 2>/dev/null`) || '') || 0),
+		since: all ? all.mtime : null, why: trim(read(at + 'why') || '') || null };
+}
+
+// Who came in by the page before the internet with which voucher.
+if (fs.access('/etc/lcc/welcome.uc'))
+	out.vouchers = { list: split(output('md5sum /etc/lcc/vouchers 2>/dev/null') || 'none', ' ')[0], used: read('/etc/lcc/vouchers.used') || '' };
+
+// WLANs and their stations.
+out.wifi = [];
+for (let obj in conn.list() ?? []) {
+	// A port that asks for a login is there as well, and is no Wi-Fi.
+	if (!match(obj, /^hostapd\./) || !fs.access(`/sys/class/net/${substr(obj, 8)}/phy80211`))
+		continue;
+	let st = conn.call(obj, 'get_status') ?? {};
+	let cl = conn.call(obj, 'get_clients') ?? {};
+	let stations = [], login = {};
+	// Which password or user a station came with, and the VLAN that gave it:
+	// only hostapd's own socket tells.
+	if (want.logins && match(obj, /^hostapd\.[A-Za-z0-9_.-]+$/)) {
+		let mac = null;
+		for (let line in split(output(`hostapd_cli -p /var/run/hostapd -i ${substr(obj, 8)} all_sta 2>/dev/null`) ?? '', '\n')) {
+			let kv = match(line, /^(keyid|dot1xAuthSessionUserName|vlan_id)=(.+)$/);
+			if (match(line, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/))
+				login[mac = line] = {};
+			else if (mac && kv)
+				login[mac][kv[1]] = kv[2];
+		}
+	}
+	// hostapd's keys (ubus.c, hostapd_bss_get_clients): signal, bytes.rx/tx.
+	for (let mac, c in cl.clients ?? {}) {
+		let sig = c.signal;
+		if (sig != null && sig > 2147483647)
+			sig -= 4294967296;      // a u32 holding a negative dBm
+		push(stations, { mac: lc(mac), signal: sig, rx: c.bytes?.rx, tx: c.bytes?.tx, authorized: c.authorized,
+			key: login[lc(mac)]?.keyid, user: login[lc(mac)]?.dot1xAuthSessionUserName, vlan: +(login[lc(mac)]?.vlan_id ?? 0) || null });
+	}
+	push(out.wifi, {
+		iface: substr(obj, 8), ssid: st.ssid, bssid: st.bssid, freq: st.freq, channel: st.channel,
+		band: band(st.freq ?? 0), stations,
+	});
+}
+
+// Who signed in at which port.
+try { out.doors = json(read('/var/run/lcc-ports.json') || '{}'); } catch (e) {}
+
+// Since when an access point is in the router's place.
+out.standing = num('/var/run/lcc-stands-in');
+
+// Whom this one hears over the link by radio, and how well.
+if (fs.access('/sys/class/net/mesh0'))
+	out.mesh = map(conn.call('iwinfo', 'assoclist', { device: 'mesh0' })?.results ?? [],
+		(x) => ({ mac: lc(x.mac), signal: x.signal, quiet: x.inactive }));
+
+// The list of logins that is here, as a checksum. None: no list and no script.
+if (want.logins && fs.access('/etc/lcc/credentials.sh'))
+	out.credentials = split(output('md5sum /etc/lcc/credentials 2>/dev/null') || 'none', ' ')[0];
+
+// Logical interfaces (networks) as netifd sees them.
+out.interfaces = {};
+for (let i in (conn.call('network.interface', 'dump') ?? {}).interface ?? [])
+	out.interfaces[i.interface] = {
+		up: i.up, device: i.l3_device ?? i.device, uptime: i.uptime,
+		ipv4: map(i['ipv4-address'] ?? [], (a) => `${a.address}/${a.mask}`),
+	};
+
+// DHCP leases (the gateway) and the neighbour table.
+out.leases = [];
+let lf = fs.open('/tmp/dhcp.leases', 'r');
+if (lf) {
+	let line;
+	while ((line = lf.read('line')) != null && line != '') {
+		let f = split(trim(line), ' ');
+		if (length(f) >= 4)
+			push(out.leases, { expires: +f[0], mac: lc(f[1]), ip: f[2], name: f[3] == '*' ? null : f[3] });
+	}
+	lf.close();
+}
+out.neighbours = [];
+let arp = fs.open('/proc/net/arp', 'r');
+if (arp) {
+	arp.read('line');
+	let line;
+	while ((line = arp.read('line')) != null && line != '') {
+		let f = split(trim(line), /\s+/);
+		if (length(f) >= 6 && f[2] != '0x0')
+			push(out.neighbours, { ip: f[0], mac: lc(f[3]), device: f[5] });
+	}
+	arp.close();
+}
+
+// Packets each firewall rule has matched (fw4 counts every rule it writes).
+out.rules = {};
+if (fs.access('/usr/sbin/nft')) {
+	let p = fs.popen('nft -j list table inet fw4 2>/dev/null', 'r');
+	let doc = p ? json(p.read('all') || '{}') : {};
+	p?.close();
+	for (let item in doc.nftables ?? []) {
+		let r = item.rule;
+		if (!r?.comment || !match(r.comment, /^!fw4: /))
+			continue;
+		let pk = 0;
+		for (let e in r.expr ?? [])
+			if (e.counter)
+				pk = e.counter.packets;
+		let name = substr(r.comment, 6);
+		out.rules[name] = (out.rules[name] ?? 0) + pk;
+	}
+}
+
+// Whether the internet answers, and how fast: a link can be up and lead nowhere.
+// Who is kept out: banned for good, paused with the seconds that are left.
+if (want.cut) {
+	let p = fs.popen('nft -j list table inet lcc 2>/dev/null', 'r');
+	let doc = json(p?.read('all') || '{}');
+	p?.close();
+	out.cut = { banned: [], paused: {}, known: [] };
+	for (let item in doc.nftables ?? []) {
+		let s = item.set;
+		if (!s || s.name == 'feature')
+			continue;
+		if (s.name == 'spent')                   // only where somebody has a time limit
+			out.cut.spent = {};
+		if (match(s.name, /^in_[0-9]+$/))        // who has passed the welcome page of this VLAN
+			(out.cut.passed ??= {})[substr(s.name, 3)] = {};
+		for (let e in s.elem ?? []) {
+			let mac = e?.elem?.val ?? e;
+			if (s.name in ['paused', 'spent'])
+				out.cut[s.name][mac] = e?.elem?.expires ?? 0;
+			else if (match(s.name, /^in_[0-9]+$/))
+				out.cut.passed[substr(s.name, 3)][mac] = e?.elem?.expires ?? 0;
+			else if (s.name in out.cut)
+				push(out.cut[s.name], mac);
+		}
+	}
+}
+
+// The names that follow our address (ddns-scripts): what it sent, or its last complaint.
+if (length(want.ddns)) {
+	out.ddns = {};
+	let up = int(split(read('/proc/uptime') || '0', '.')[0]);
+	for (let id in want.ddns) {
+		let text = match(id, /^[a-z0-9_]+$/) ? read(`/var/log/ddns/${id}.log`) : null;
+		if (text == null)
+			continue;
+		let error = null;
+		for (let line in split(text, '\n')) {
+			let m = match(line, /(EMERG|ALERT|CRIT|ERROR) : (.*)$/);
+			if (m)
+				error = substr(m[2], 0, 200);
+			else if (match(line, /Detect registered|successful/))
+				error = null;
+		}
+		let sent = read(`/var/run/ddns/${id}.update`);
+		out.ddns[id] = { ip: read(`/var/run/ddns/${id}.ip`) || null, ago: sent ? max(0, up - int(sent)) : null, error };
+	}
+}
+
+// Who was heard over WireGuard, by key: other sites, phones, a provider. Never `dump`, it has our own key.
+if (length(want.wg)) {
+	out.wg = {};
+	let set = read('/etc/config/network') || '';
+	for (let face in want.wg) {
+		// One that was never applied is not down.
+		if (!match(face, /^[a-z0-9_]+$/) || index(set, `config interface '${face}'`) < 0)
+			continue;
+		let peers = {};
+		for (let what in ['latest-handshakes', 'transfer']) {
+			let p = fs.popen(`wg show ${face} ${what} 2>/dev/null`, 'r');
+			for (let line = p.read('line'); length(line); line = p.read('line')) {
+				let f = split(trim(line), '\t'), one = peers[f[0]] ??= {};
+				if (what == 'transfer')
+					one.rx = int(f[1]), one.tx = int(f[2]);
+				else
+					one.ago = int(f[1]) ? max(0, time() - int(f[1])) : null;
+			}
+			p.close();
+		}
+		out.wg[face] = peers;
+	}
+}
+
+// Which of two lines to the internet is used, and which would do (lcc-lines).
+if (fs.access('/var/run/lcc-lines'))
+	out.lines = json(read('/var/run/lcc-lines') || 'null');
+
+if (length(want.probe)) {
+	out.internet = { online: false };
+	for (let a in want.probe) {
+		if (!match(a, /^[0-9.]+$/))
+			continue;
+		let p = fs.popen(`ping -c 1 -W 2 ${a} 2>/dev/null`, 'r');
+		let m = match(p?.read('all') ?? '', /time=([0-9.]+) ms/);
+		p?.close();
+		if (m) {
+			out.internet = { online: true, ms: +m[1] };
+			break;
+		}
+	}
+}
+
+// Bytes per device since nlbwmon began to count, [down, up] by MAC.
+if (fs.access('/var/run/nlbwmon.sock')) {
+	let p = fs.popen('nlbw -c json -g mac 2>/dev/null', 'r');
+	let doc = json(p?.read('all') || '{}');
+	p?.close();
+	out.usage = {};
+	for (let r in doc.data ?? [])
+		out.usage[lc(r[0])] = [r[2], r[4]];
+}
+
+// Names looked up since the last poll: address → name → [asked, blocked].
+// Read once, then gone from the device.
+const NAMES = '/tmp/lcc-names.log';
+if (fs.access(NAMES)) {
+	out.names = {};
+	let f = fs.open(NAMES, 'r'), line;
+	while ((line = f.read('line')) != null && line != '') {
+		let m = match(line, /: [0-9]+ ([0-9a-f.:]+)\/[0-9]+ (query\[(A|AAAA|HTTPS)\]|config|\/[^ ]*) ([^ ]+) (from|is)( NXDOMAIN| 0\.0\.0\.0)?/);
+		if (!m)
+			continue;
+		let asked = substr(m[2], 0, 5) == 'query';
+		if (!asked && !m[6])
+			continue;
+		let e = (out.names[m[1]] ??= {})[lc(m[4])] ??= [0, 0];
+		if (!asked)
+			e[1]++;
+		else if (m[3] == 'A')
+			e[0]++;           // the same question comes once more for IPv6
+		else
+			e[0] ||= 1;
+	}
+	f.close();
+	fs.writefile(NAMES, '');
+}
+
+print(sprintf('%J\n', out));

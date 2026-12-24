@@ -1,0 +1,180 @@
+#!/bin/sh
+# Reloads the services whose configuration LibreControlCenter changed, in a
+# fixed order. Runs detached from the SSH session (reloading the network can
+# cut it) and records when it is done.
+LOG=/tmp/lcc-reload.log
+DONE=/tmp/lcc-reload.done
+rm -f "$DONE"
+: > "$LOG"
+
+# Sets single options of a configuration the controller does not write, and
+# remembers what was there: an option the site no longer names goes back.
+uci_set() {
+	c="$1"; s="/etc/init.d/$c"
+	[ -e "/etc/config/$c" ] || touch "/etc/config/$c"
+	ucode -D "c=\"$c\"" - <<'UC'
+import { cursor } from 'uci';
+import { readfile, writefile } from 'fs';
+const file = `/etc/lcc/uci.was/${c}`, u = cursor();
+let want = json(readfile(`/etc/lcc/uci.d/${c}`) || '[]'), was = json(readfile(file) || '{}');
+const at = (e) => {
+	if (e.name) return u.get(c, e.name) ? e.name : null;
+	let i = 0, hit = null;
+	u.foreach(c, e.type, (s) => { if (i++ == (e.index || 0)) hit = s['.name']; });
+	return hit;
+};
+const write = (s, o, v) => (v === null || v === '' ? u.delete(c, s, o) : u.set(c, s, o, v));
+let keep = {};
+for (let e in want)
+	for (let o in e.options) keep[`${e.name || e.type + ':' + (e.index || 0)}.${o}`] = true;
+for (let k, w in was) {
+	if (keep[k]) continue;
+	let s = at(w.e);
+	if (s && w.made && !length(filter(keys(keep), (x) => index(x, `${w.e.name}.`) == 0))) u.delete(c, s);
+	else if (s) write(s, w.o, w.v);
+	delete was[k];
+}
+for (let e in want) {
+	let s = at(e), made = false;
+	if (!s) {
+		made = true;
+		if (e.name) u.set(c, s = e.name, e.type); else s = u.add(c, e.type);
+	}
+	for (let o, v in e.options) {
+		let k = `${e.name || e.type + ':' + (e.index || 0)}.${o}`;
+		was[k] ??= { e: { type: e.type, name: e.name, index: e.index }, o, v: made ? null : u.get(c, s, o), made: made && !!e.name };
+		write(s, o, v);
+	}
+}
+u.commit(c);
+writefile(file, sprintf('%J', was));
+UC
+	[ -x "$s" ] && "$s" enabled && "$s" restart
+}
+mkdir -p -m 700 /etc/lcc/uci.was
+
+now() { cut -d. -f1 /proc/uptime; }
+
+# What `network reload` began goes on after it has returned: until every radio
+# and every interface has come to an end with it. Without internet the wan
+# never does, so not for ever.
+settle() {
+	end=$(($(now) + $1))
+	sleep 1
+	while [ "$(now)" -lt $end ]; do
+		{ ubus call network.wireless status; ubus call network.interface dump; } 2>/dev/null | grep -q '"pending": true' || return 0
+		sleep 1
+	done
+}
+
+# netifd does not see it when only who may dial in has changed: somebody who
+# was locked out would stay in until the next restart.
+peers() {
+	uci -q show network | sed -n "s/^network\.\([^.]*\)\.proto='wireguard'$/\1/p" | while read -r i; do
+		is=$(uci -q show network | sed -n "s/^network\.\([^.=]*\)=wireguard_$i$/\1/p" | while read -r s; do uci -q show "network.$s"; done | md5sum)
+		[ "$is" = "$(cat "/var/run/lcc-peers.$i" 2>/dev/null)" ] && continue
+		ifup "$i"
+		echo "$is" > "/var/run/lcc-peers.$i"
+	done
+}
+
+# dnsmasq only starts anew if what it goes by has changed. It is not stopped
+# first: then it would ask in every network, three seconds each, whether
+# somebody else gives out addresses, and there would be none meanwhile.
+# Its `reload` is a start and then a signal. One that is only just starting
+# dies of that, and procd waits five seconds before it tries again. So the
+# signal is only for one that goes on running.
+names() {
+	was=$(cat /var/etc/dnsmasq.conf.* 2>/dev/null | md5sum) old=$(serving)
+	/etc/init.d/dnsmasq start
+	if [ -n "$old" ] && [ "$(cat /var/etc/dnsmasq.conf.* 2>/dev/null | md5sum)" = "$was" ]; then
+		/etc/init.d/dnsmasq reload
+		old=
+	fi
+	for i in 1 2 3 4 5 6 7 8; do
+		is=$(serving) && [ "$is" != "$old" ] && return 0
+		[ "$i" = 8 ] || sleep 1
+	done
+	/etc/init.d/dnsmasq restart
+}
+# Not what is wrapped around it (ujail), which goes by the same name.
+serving() { pgrep -f '^/usr/sbin/dnsmasq '; }
+
+for svc in "$@"; do
+	echo "$(date +%T) $svc" >> "$LOG"
+	case "$svc" in
+	system)   /etc/init.d/system reload; /etc/init.d/sysntpd restart ;;
+	dropbear) /etc/init.d/dropbear reload ;;
+	network)
+		# netifd learns its protocols when it starts: after a package
+		# brought a new one, a reload leaves the interface without it.
+		how=reload
+		known=$(ubus call network get_proto_handlers)
+		for p in $(uci -q show network | sed -n "s/^network\..*\.proto='\(.*\)'$/\1/p" | sort -u); do
+			case "$p" in static|none) continue ;; esac
+			echo "$known" | grep -q "\"$p\": {" || how=restart
+		done
+		/etc/init.d/network $how; peers ;;
+	credentials) /etc/init.d/lcc-credentials enable; /etc/init.d/lcc-credentials restart ;;
+	hours)    /etc/init.d/lcc-hours enable; /etc/init.d/lcc-hours restart ;;
+	dial)     /etc/init.d/lcc-dial enable; /etc/init.d/lcc-dial restart ;;
+	intrusion) /etc/init.d/lcc-intrusion enable; /etc/init.d/lcc-intrusion restart ;;
+	ports)    /etc/init.d/lcc-ports enable; /etc/init.d/lcc-ports restart ;;
+	stand)    /etc/init.d/lcc-stand enable; /etc/init.d/lcc-stand restart ;;
+	welcome)  /etc/init.d/lcc-welcome enable; /etc/init.d/lcc-welcome restart ;;
+	lines)    /etc/init.d/lcc-lines enable; /etc/init.d/lcc-lines restart ;;
+	radius)   # Its certificate comes from the controller, the first one after the apply.
+		/etc/init.d/radiusd enable
+		[ -s /etc/lcc/radius/server.pem ] && /etc/init.d/radiusd restart ;;
+	wireless)
+		pidof hostapd >/dev/null || /etc/init.d/wpad start
+		wifi reload ;;
+	dhcp)     names; if pidof odhcpd >/dev/null; then /etc/init.d/odhcpd reload; else /etc/init.d/odhcpd restart; fi ;;
+	firewall) fw4 -q reload; [ -e /etc/lcc/guard.nft ] || nft delete table bridge lcc 2>/dev/null ;;
+	cut)      /etc/lcc/cut.sh reset ;;
+	rpcd)     /etc/init.d/rpcd reload; /etc/init.d/uhttpd restart ;;
+	avahi)    /etc/init.d/avahi-daemon restart ;;
+	banip)    /etc/init.d/banip reload ;;
+	sqm)      /etc/init.d/sqm restart ;;
+	adblock-fast) /etc/init.d/adblock-fast enable; /etc/init.d/adblock-fast restart ;;
+	own)
+		# Files that are no longer the site's go; services run or do not.
+		was=/etc/lcc/own.was
+		[ -f "$was" ] && while read -r what name _; do
+			[ "$what" = file ] || continue
+			grep -qxF "file $name" /etc/lcc/own && continue
+			[ "$name" = /etc/init.d/lcc-credentials ] && { "$name" stop; "$name" disable; rm -f /etc/lcc/credentials /var/run/lcc-*.psk; }
+			case "$name" in /etc/init.d/lcc-hours | /etc/init.d/lcc-lines | /etc/init.d/lcc-dial | /etc/init.d/lcc-intrusion | /etc/init.d/lcc-stand) "$name" stop; "$name" disable ;;
+			/etc/init.d/lcc-ports) "$name" stop; "$name" disable; ucode /etc/lcc/ports.uc stop ;;
+			/etc/init.d/lcc-welcome) "$name" stop; "$name" disable; rm -f /etc/lcc/vouchers /etc/lcc/vouchers.used ;; esac
+			[ "$name" = /etc/lcc/radius/radiusd.conf ] && rm -rf /etc/lcc/radius
+			rm -f "$name"
+			case "$name" in
+			/etc/nftables.d/*) fw4 -q reload ;;
+			/etc/crontabs/*) /etc/init.d/cron restart ;;
+			/etc/lcc/uci.d/*) uci_set "${name##*/}" ;;
+			esac
+		done < "$was"
+		while read -r what name how; do
+			[ "$what" = service ] && [ -x "/etc/init.d/$name" ] || continue
+			if [ "$how" = on ]; then
+				"/etc/init.d/$name" enable; "/etc/init.d/$name" start
+			elif "/etc/init.d/$name" enabled || "/etc/init.d/$name" running; then
+				"/etc/init.d/$name" stop; "/etc/init.d/$name" disable
+			fi
+		done < /etc/lcc/own
+		cp /etc/lcc/own "$was" ;;
+	uci:*)    uci_set "${svc#uci:}" ;;
+	sysctl)   /etc/init.d/sysctl restart ;;
+	service:*) # a configuration of the site's own, with a service of that name
+		s="/etc/init.d/${svc#service:}"
+		[ -x "$s" ] && { "$s" enable; "$s" restart; } ;;
+	bridge)   /etc/init.d/lcc-bridge enable; /etc/init.d/lcc-bridge restart ;;
+	*)        echo "unknown: $svc" >> "$LOG" ;;
+	esac >> "$LOG" 2>&1
+	# What comes next builds on them.
+	case "$svc" in network) settle 6 ;; wireless) settle 30 ;; esac
+done
+
+echo "$(date +%T) done" >> "$LOG"
+touch "$DONE"

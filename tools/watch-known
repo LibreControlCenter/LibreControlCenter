@@ -1,0 +1,2 @@
+# Faults in something we ship that do not concern us, each with the reason:
+#   CVE-2000-0001 only when called with an option we never use

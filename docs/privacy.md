@@ -1,0 +1,68 @@
+# What it knows about people
+
+For whoever has to answer for the network: what the controller keeps about the
+people in it, for how long, who sees it, and how to hand it out or delete it.
+This is not legal advice. In a company the data belongs to a purpose, and where
+there is a works council it has a say in this (in Germany § 87 BetrVG).
+
+## What is kept
+
+All of it is in the controller's own data folder, never on the devices, never with
+the maker. What it sends anywhere is only what was set up: alerts, a log server,
+Home Assistant, a backup, a second controller. "Report for help" sends nothing: it is a
+file that somebody saves and passes on, and names, addresses and passwords in it are
+replaced.
+
+| What | On by itself | How long | Where to change it |
+|---|---|---|---|
+| Names, addresses and notes of the clients, logins for the Wi-Fi | yes | as long as they are there; earlier states of the site stay in its history | the client, "Logins" |
+| When a client was there, by the hour, with its signal | yes | 90 days | "Data retention" |
+| First and last time an address was seen | yes | 90 days after the last time | "Data retention" |
+| How much a client used, by the hour | no | 90 days | "Data retention" |
+| Which names it looked up | no, per network | 90 days | "Data retention" |
+| What happened: new, came, went, blocked | yes | 90 days | "Data retention", "What to report" |
+| Connections the firewall refused, with source and destination | yes | 30 days | "Time and log" |
+| Known attacks: which device, which address outside, which attack | no | 30 days | "Blocked", "Known attacks" |
+| The devices' own logs, with addresses of clients | yes | 30 days | "Time and log" |
+| Which device used a voucher of the welcome page | with vouchers | a week after the voucher is over | the network, "Welcome page" |
+| Who changed what in the controller, from which address | with accounts | 2 years | "Data retention" |
+
+Not kept at all: what somebody reads or writes, which pages of a website, and
+connections that were let through.
+
+## Who sees it
+
+- Look: who is there now, when a client was there, how much it used.
+- Everyday: also which names it looked up, what the firewall refused, and the devices' logs.
+- Everything: also all that is known about one client, to save or delete.
+- Everything on all sites: also who changed what.
+
+Without accounts everybody who opens the page sees all of it.
+
+## To keep as little as possible
+
+Under "Data retention" switch off "When a client was there", leave the traffic
+and the DNS queries off, and take a month. Under "Time and log" switch off "Log
+refused connections" or keep the logs for a few days. Alerts about coming and going
+are only sent for whom somebody chose. What was kept before is deleted with the
+next round, within a day.
+
+## When somebody asks
+
+On the page of a client, under its usage:
+
+- "Save all that is known" makes a file with everything from the table that
+  belongs to it, with all its addresses.
+- "Delete all that is known" deletes the same. The client keeps its name and its
+  settings. "Forget" takes those away too.
+
+Both stand in the record of who did what. What they do not reach:
+
+- lines of a log that only name an IP address;
+- earlier states of the site, with the name and the address: they are what makes
+  going back possible;
+- backups, until the last one from that time is gone;
+- what was sent on: alerts, a log server, Home Assistant.
+
+A phone that changes its Wi-Fi address is several addresses to the controller. The
+file holds those that stand with the client.

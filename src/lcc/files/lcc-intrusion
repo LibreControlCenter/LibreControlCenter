@@ -1,0 +1,94 @@
+#!/bin/sh
+# Managed by LibreControlCenter. Looks at the beginning of every connection to
+# or from the internet for known attacks. What decides is in ./intrusion.
+#   ready   can the watcher start?
+#   rules   fetches the rules, and new ones every day
+#   gate    hands it the packets; none is held up while nobody takes them
+#   open    takes that away again
+# shellcheck source=/dev/null
+. /etc/lcc/intrusion
+AT=/var/run/lcc-intrusion
+
+say() { logger -t lcc-intrusion -p "daemon.$1" "$2"; }
+
+# Those that are worth a line, without the ones the site does not want. The
+# ones that are sure enough cut the connection, if it is to.
+pick() {
+	awk -v ignore=" $IGNORE " -v mode="$MODE" '
+		!/^alert / || !/policy security-ips/ { next }
+		match($0, /sid:[0-9]+;/) && index(ignore, " " substr($0, RSTART + 4, RLENGTH - 5) " ") { next }
+		mode == "block" && /policy balanced-ips drop/ { sub(/^alert /, "block "); sub(/msg:"/, "msg:\"Cut off: ") }
+		{ print }'
+}
+unpack() { tar -xzOf "$1" snort3-community-rules/snort3-community.rules 2>/dev/null; }
+
+# Our networks, with what the provider gives out for IPv6 at the moment.
+home() {
+	six=$(for d in $DEVICES; do ip -6 route show dev "$d" proto kernel | sed -n 's/^\([23f][0-9a-f:]*\/[0-9]*\) .*/\1/p' | grep -v ^fe80; done | sort -u | tr '\n' ' ')
+	echo "HOME_NET = '$HOME4 $six'"
+}
+
+# Something waits, and since the last look nothing was dealt with.
+stuck() {
+	was=$dealt; dealt=
+	# shellcheck disable=SC2034
+	while read -r q _ waits _ _ _ _ seq _; do
+		[ "$q" = 61 ] && [ "$waits" -gt 0 ] && dealt=$((seq - waits))
+	done < /proc/net/netfilter/nfnetlink_queue
+	[ -n "$dealt" ] && [ "$dealt" = "$was" ]
+}
+
+case "$1" in
+ready)
+	[ -s $AT/rules ] || exit 1
+	free=$(sed -n 's/^MemAvailable: *\([0-9]*\) kB/\1/p' /proc/meminfo)
+	if [ -z "$(pidof snort)" ] && [ "$free" -lt "$ROOM" ]; then
+		say err "there is not enough memory: $((free / 1024)) MB are free, it needs $((ROOM / 1024))"
+		echo memory > $AT/why
+		exit 1
+	fi
+	rm -f $AT/why
+	# Its own settings come readable for root only.
+	chgrp -R snort /etc/snort; chmod -R g+rX /etc/snort ;;
+rules)
+	mkdir -p $AT; cd $AT || exit 1
+	while :; do
+		# New ones every day, and until there are some every five minutes.
+		if [ ! -s all.tgz ] || [ "$(($(date +%s) - $(date -r all.tgz +%s)))" -gt 86400 ]; then
+			uclient-fetch -q -T 30 -O new.tgz "$URL" 2>/dev/null && [ "$(unpack new.tgz | grep -c '^alert .*sid:')" -ge "$LEAST" ] &&
+				mv new.tgz all.tgz && touch all.tgz
+			rm -f new.tgz
+		fi
+		if [ -s all.tgz ]; then
+			unpack all.tgz | pick > new; home > new.lua
+			if ! cmp -s new rules || ! cmp -s new.lua home.lua; then
+				mv new rules; mv new.lua home.lua
+				say info "$(wc -l < rules) rules"
+				/etc/init.d/lcc-intrusion start
+			fi
+			rm -f new new.lua
+		fi
+		# One that hangs would hold up every new connection.
+		n=0
+		while [ $n -lt 30 ]; do
+			sleep 10; n=$((n + 1)); stuck || continue
+			say err "it hangs, and is started again"
+			kill -9 "$(pidof snort)"
+		done
+	done ;;
+gate)
+	nft -f - <<-N
+		table inet lcc_intrusion
+		delete table inet lcc_intrusion
+		table inet lcc_intrusion {
+			chain forward {
+				type filter hook forward priority filter + 10; policy accept;
+				oifname $WAYS ct packets < $FIRST counter queue flags bypass to 61
+				iifname $WAYS ct packets < $FIRST counter queue flags bypass to 61
+			}
+		}
+	N
+	;;
+open)
+	nft delete table inet lcc_intrusion 2>/dev/null ;;
+esac

@@ -1,0 +1,29 @@
+name: It runs on my device
+description: Or it does not. Either helps, because few models have been tried
+body:
+  - type: input
+    id: model
+    attributes: {label: Model, description: "As OpenWrt calls it: ubus call system board"}
+    validations: {required: true}
+  - type: input
+    id: openwrt
+    attributes: {label: OpenWrt version}
+    validations: {required: true}
+  - type: dropdown
+    id: role
+    attributes: {label: What it is used as, options: [Router, Access point, Switch]}
+    validations: {required: true}
+  - type: checkboxes
+    id: worked
+    attributes:
+      label: What worked
+      options:
+        - label: Taking it over fresh from the box
+        - label: An apply
+        - label: Wi-Fi on every band
+        - label: VLANs at its ports
+        - label: A firmware update from the page
+        - label: An apply that went back by itself, and everything was as before
+  - type: textarea
+    id: rest
+    attributes: {label: What did not}

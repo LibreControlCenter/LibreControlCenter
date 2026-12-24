@@ -1,0 +1,215 @@
+"""The devices' own logs: what the firewall refused, and who tried to get in."""
+
+import time
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from lcc.alerts import Watch
+from lcc.load import load_facts, load_site
+from lcc.logs import MANY, Logs, packet
+from lcc.monitor import Monitor
+from lcc.render import render
+from lcc.server import Config, create_app
+from lcc.store import MOST, Store
+from lcc.transport import Ssh
+
+DEMO = Path(__file__).parent.parent / "examples" / "demo"
+THERMO = "02:00:00:00:00:30"
+OUT = ("IN=br-lan.20 OUT=wan MAC=02:aa:00:00:00:01:02:cc:00:00:00:07:08:00 SRC=192.168.20.41 DST=8.8.8.8 LEN=60 TOS=0x00 "
+       "PREC=0x00 TTL=63 ID=4711 DF PROTO=TCP SPT=50000 DPT=443 WINDOW=64240 RES=0x00 SYN URGP=0")
+
+
+@pytest.fixture
+def site():
+    return load_site(DEMO)
+
+
+def line(why, rest=OUT):
+    return f"kernel: [ 1234.567890] {why}{rest}"
+
+
+def test_a_line_of_the_firewall_in_parts(site):
+    p = packet(site, line("reject wan out: "))
+    assert (p["act"], p["rule"], p["from"], p["to"]) == ("reject", "", "things", "wan")
+    assert (p["src"], p["sport"], p["dst"], p["dport"], p["proto"], p["mac"]) == ("192.168.20.41", 50000, "8.8.8.8", 443, "tcp", "02:cc:00:00:00:07")
+    p = packet(site, "drop wan in: IN=wan OUT= MAC= SRC=203.0.113.9 DST=198.51.100.2 LEN=84 PROTO=ICMP TYPE=8 CODE=0 ID=1 SEQ=1")
+    assert (p["act"], p["from"], p["to"], p["proto"], p["dport"], p["mac"]) == ("drop", "wan", "router", "icmp", 0, "")
+    p = packet(site, line("banIP/inbound/drop/dshield.v4: "))
+    assert (p["act"], p["rule"]) == ("drop", "Threat blocking, dshield.v4")
+    assert packet(site, line("lcc banned: "))["rule"] == "Banned device"
+    assert packet(site, "dnsmasq-dhcp[1]: DHCPACK(br-lan.20) 192.168.20.41") is None
+    assert packet(site, "hostapd: SRC=x is only a name") is None
+
+
+def test_a_foreign_dhcp_server_is_told_once(site, tmp_path):
+    logs, store, now = Logs(), Store(tmp_path / "x.db"), time.time()
+    said = line("lcc foreign DHCP: ", "IN=phy0-ap0 OUT=lan1 MAC=ff:ff:ff:ff:ff:ff:02:66:00:00:00:01:08:00 SRC=192.168.10.250 DST=255.255.255.255 LEN=328 PROTO=UDP SPT=67 DPT=68 LEN=308")
+    got = {"lines": [(now, 4, said), (now, 4, said)]}
+    events = logs.take(site, store, "ap-hall", got, [], 9999, now)
+    assert [e["text"] for e in events] == ["Somebody else wanted to hand out addresses and was stopped at ap-hall, phy0-ap0: 192.168.10.250, 02:66:00:00:00:01"]
+    assert not logs.take(site, store, "ap-hall", got, [], 9999, now + 60)
+
+
+def test_every_way_of_naming_a_rule_is_found_again(site):
+    """What render.py writes before a line has to lead back to the rule."""
+    fw = next(f for f in render(site, "gw", load_facts(DEMO)["gw"]) if f.dest == "/etc/config/firewall").content
+    refusing = [r for r in site.firewall.rules if r.options.get("target") in ("DROP", "REJECT")]
+    assert refusing
+    for r in refusing:
+        part = fw.split(f"config rule '{r.id}'")[1].split("\nconfig ")[0]
+        why = part.split("option log '")[1].split("'")[0]
+        assert packet(site, line(why))["rule"] == r.id, r.id
+        assert packet(site, line(why))["act"] == r.options["target"].lower()
+
+
+def test_logging_is_on_everywhere_and_can_be_switched_off(site):
+    facts = load_facts(DEMO)["gw"]
+    zones = lambda fw: [p.split("\nconfig ")[0] for p in fw.split("config zone '")[1:]]      # noqa: E731
+    on = {f.dest: f.content for f in render(site, "gw", facts)}
+    assert zones(on["/etc/config/firewall"])
+    assert all("option log '1'" in z and "option log_limit '10/second'" in z for z in zones(on["/etc/config/firewall"]))
+    assert "lcc banned: " in on["/etc/lcc/cut.sh"] and "/etc/lcc/fw4-quiet.nft" in on
+    assert "option ban_loginbound '1'" in on["/etc/config/banip"]
+    # The serial console takes 20 ms per line; without this a scan slows the router.
+    assert "option conloglevel '4'" in on["/etc/config/system"]
+    site = site.model_copy(update={"firewall": site.firewall.model_copy(update={"log": False})})
+    off = {f.dest: f.content for f in render(site, "gw", facts)}
+    assert not any("option log '1'" in z for z in zones(off["/etc/config/firewall"]))
+    assert "log prefix" not in off["/etc/lcc/cut.sh"] and "/etc/lcc/fw4-quiet.nft" not in off
+
+
+def test_a_log_server_of_ones_own(site):
+    from lcc.model import LogServer
+    site = site.model_copy(update={"system": site.system.model_copy(update={"log_server": LogServer(host="192.168.10.10", proto="tcp")})})
+    got = next(f for f in render(site, "gw", load_facts(DEMO)["gw"]) if f.dest == "/etc/config/system").content
+    assert "option log_ip '192.168.10.10'" in got and "option log_proto 'tcp'" in got and "option log_port '514'" in got
+
+
+def take(site, store, *lines, logs=None, now=None, missed=0, clients=()):
+    now = now or time.time()
+    return (logs or Logs()).take(site, store, "gw", {"lines": [[now, 4, x] for x in lines], "last": 9, "missed": missed}, list(clients), 1e6, now)
+
+
+def test_the_same_again_is_one_row_with_a_count(site):
+    store, now = Store(), time.time()
+    who = [{"mac": "02:cc:00:00:00:07", "ip": "192.168.20.41", "name": None, "hostname": "camera-yard"}]
+    for k in range(3):
+        take(site, store, line("reject wan out: "), now=now + k * 20, clients=who)
+    take(site, store, line("reject wan out: "), now=now + 1000)
+    got = store.packets(0, int(now) + 2000)
+    assert [r["n"] for r in got["rows"]] == [1, 3] and got["packets"] == 4
+    assert got["rows"][1]["who"] == "camera-yard"
+
+
+def test_one_packet_logged_by_its_rule_and_by_the_zone_is_one(site):
+    r = next(r for r in site.firewall.rules if r.options.get("target") in ("DROP", "REJECT"))
+    from lcc.logs import _prefix
+    store = Store()
+    take(site, store, line(_prefix(r) + " "), line("reject wan out: "))
+    got = store.packets(0, 2**40)
+    assert [(x["rule"], x["n"]) for x in got["rows"]] == [(r.id, 1)]
+
+
+def test_finding_something(site):
+    store = Store()
+    take(site, store, line("reject wan out: "), line("drop wan in: ", "IN=wan OUT= SRC=203.0.113.9 DST=198.51.100.2 LEN=40 PROTO=TCP SPT=1 DPT=22 SYN"))
+    find = lambda **k: [r["src"] for r in store.packets(0, 2**40, **k)["rows"]]           # noqa: E731
+    assert find(q="tcp/22") == ["203.0.113.9"] and find(q="8.8.8.8 443") == ["192.168.20.41"]
+    assert find(network="things") == ["192.168.20.41"] and find(act="drop") == ["203.0.113.9"]
+    assert find(q="%") == [] and find(q="_") == []
+    assert find(only={"net": "things"}) == ["192.168.20.41"] and find(only={"dest": "things"}) == []
+    assert find(only={"dport": 22}) == find(only={"who": "203.0.113.9"}) == ["203.0.113.9"]
+    got = store.packets(0, 2**40)
+    assert sorted(got["pairs"]) == [("things", "wan", 1), ("wan", "router", 1)] and len(got["who"]) == 2 and dict(got["ports"])[22] == 1
+    assert find(only={"key": got["rows"][0]["key"]}) == [got["rows"][0]["src"]]
+
+
+def test_how_much_was_written_and_by_whom(site):
+    store = Store()
+    take(site, store, "netifd: one", "netifd: two", "dnsmasq[1]: three")
+    got = store.tally(0, 2**40)
+    assert dict(got["sources"]) == {"netifd": 2, "dnsmasq": 1} and sum(n for _, n in got["graph"]) == 3 == sum(n for _, n in got["devices"])
+    assert [r["text"] for r in store.lines(0, source="dnsmasq")] == ["three"] and store.tally(0, 2**40, source="dnsmasq")["devices"][0][1] == 1
+
+
+def test_a_flood_does_not_fill_the_disk(site, monkeypatch):
+    monkeypatch.setattr("lcc.store.MOST", 50)
+    store = Store()
+    take(site, store, *[line("drop wan in: ", f"IN=wan OUT= SRC=203.0.113.{k % 250} DST=198.51.100.2 LEN=40 PROTO=TCP SPT=1 DPT={k + 1} SYN") for k in range(300)])
+    assert store.packets(0, 2**40)["total"] == 50 and MOST == 100_000
+
+
+def test_what_was_lost_is_said(site):
+    store = Store()
+    take(site, store, "netifd: Interface 'lan' is now up", missed=40)
+    got = store.lines(0)
+    assert {r["source"] for r in got} == {"lcc", "netifd"} and any("40 lines are missing" in r["text"] for r in got)
+
+
+@pytest.mark.parametrize("text", ["dropbear[2]: Bad password attempt for 'root' from 192.168.20.41:50000",
+                                  "dropbear[2]: Login attempt for nonexistent user from 192.168.20.41:50000",
+                                  "dropbear[2]: Exit before auth from <192.168.20.41:50000>: (user 'root', 3 fails): Max auth tries reached",
+                                  "luci: failed login on /admin for root from 192.168.20.41"])
+def test_somebody_at_the_door(site, text):
+    store, logs = Store(), Logs()
+    assert not take(site, store, *[text] * (MANY - 1), logs=logs)
+    e, = take(site, store, *[text] * 3, logs=logs)
+    assert e["kind"] == "login" and "192.168.20.41" in e["text"] and "50000" not in e["text"]
+    assert not take(site, store, *[text] * 20, logs=logs)                  # once is enough
+
+
+def test_nobody_is_blamed_for_getting_in(site):
+    ok = "dropbear[2]: Pubkey auth succeeded for 'root' with ssh-ed25519 key SHA256:x from 192.168.10.5:50000"
+    assert not take(site, Store(), *[ok] * 30)
+
+
+def test_the_log_is_read_on_from_where_it_was(site, tmp_path):
+    from test_monitor import Fake
+    fake, store = Fake(), Store(tmp_path / "x.db")
+
+    def poll(s, name):
+        return fake(s, name) | ({"log": {"last": 77, "missed": 0, "lines": [[time.time(), 6, "netifd: hello"]]}} if name == "gw" else {})
+    m = Monitor(lambda: ["demo"], lambda _: site, lambda _: set(), Ssh(), 30, poll, lambda _: store)
+    m.poll_site("demo")
+    assert store.note("log:gw") == "77" and [r["text"] for r in store.lines(0)] == ["hello"]
+    assert "log" not in m.state["demo"]["gw"].snap                         # else every round would keep it in memory
+    again = Monitor(lambda: ["demo"], lambda _: site, lambda _: set(), Ssh(), 30, poll, lambda _: store)
+    again.poll_site("demo")
+    assert again._read[site.name, "gw"] == 77
+
+
+def test_a_restart_nobody_asked_for(site):
+    store, now = Store(), 1_800_000_000.0
+    view = lambda up: {"clients": [], "wan": None, "devices": {"gw": {"polled": True, "reachable": True, "uptime": up}}}    # noqa: E731
+    look = lambda up, at: [e["text"] for e in Watch().look(site, store, view(up), [], False, at)]                            # noqa: E731
+    assert look(5000, now) == [] and look(5030, now + 30) == []
+    assert look(20, now + 600) == ["gw has restarted by itself"] and look(50, now + 630) == []
+    store.note("meant:gw", str(int(now + 900)))
+    assert look(20, now + 1000) == []
+
+
+def test_over_the_api(tmp_path):
+    app = create_app(Config(sites=tmp_path, demo=True, monitor_interval=0))
+    with TestClient(app) as c:
+        name = c.get("/api/sites").json()[0]["id"]
+        ctl = app.state.controller
+        s = load_site(ctl.site_dir(name))
+        take(s, ctl.store(name), line("reject wan out: "), "netifd: hello")
+        got = c.get(f"/api/sites/{name}/log/firewall").json()
+        assert got["on"] and got["total"] >= 1 and got["graph"] and got["rows"][0]["src"]
+        key = got["rows"][0]["key"]
+        assert [r["key"] for r in c.get(f"/api/sites/{name}/log/firewall?key={key}").json()["rows"]] == [key]
+        got = c.get(f"/api/sites/{name}/log/devices?source=netifd&q=hello").json()
+        assert got["rows"][0]["text"] == "hello" and got["graph"] and got["until"] > got["since"]
+
+
+def test_a_router_with_a_wrong_clock_is_heard_all_the_same(site):
+    """The age of a line counts from the device's own clock, whether that is behind or ahead."""
+    bad = "dropbear[7]: Bad password attempt for 'root' from 192.168.10.66:50000"
+    for off in (-14 * 60, 9 * 86400, 0):
+        store, now = Store(), time.time()
+        got = {"clock": now + off, "last": 9, "missed": 0, "lines": [[now + off - 5 + k, 4, bad] for k in range(5)]}
+        assert [e["kind"] for e in Logs().take(site, store, "gw", got, [], 1e6, now)] == ["login"], off
+        assert all(abs(r["at"] - now) < 8 for r in store.lines(int(now) - 60))

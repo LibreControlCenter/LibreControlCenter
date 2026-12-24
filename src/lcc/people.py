@@ -1,0 +1,89 @@
+"""Who may be here: kick, pause, ban, let in. All of it counts at once.
+
+The gateway has `/etc/lcc/cut.sh` with a small nftables table of its own next
+to fw4's, so neither a firewall reload nor a pending change gets in the way.
+A ban is part of the site as well, and the next apply writes it to every
+device. A pause runs out by itself and is nobody's setting.
+"""
+
+from __future__ import annotations
+
+import shlex
+import time
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any
+
+from fastapi import Body, FastAPI, Request
+from . import actions
+from . import doc as sitedoc
+
+from .model import MAC, Site
+
+DO = ("kick", "pause", "ban", "free", "allow")
+CUT = "/etc/lcc/cut.sh"
+OFF_WIFI = 600                         # seconds a banned one is kept from joining; the ban itself has no end
+
+
+def kick_command(macs: list[str], seconds: int) -> str:
+    say = [shlex.quote('{"addr":"%s","reason":5,"deauth":true,"ban_time":%d}' % (m, seconds * 1000)) for m in macs]
+    return "for o in $(ubus list 'hostapd.*' 2>/dev/null); do " + "; ".join(f"ubus call $o del_client {x}" for x in say) + "; done; echo sent"
+
+
+def cut_command(what: str, macs: list[str], seconds: int = 0) -> str:
+    args = " ".join(macs)
+    return f"[ -x {CUT} ] || {{ echo 'not there yet'; exit 9; }}; {CUT} {what} {str(seconds) + ' ' if what in ('pause', 'spent') else ''}{args} && echo done"
+
+
+def lasts(minutes: int) -> str:
+    n, unit = (minutes, "minute") if minutes < 60 or minutes % 60 else (minutes // 60, "hour")
+    return f"{n} {unit}{'' if n == 1 else 's'}"
+
+
+def add(app: FastAPI, ctl: Any) -> None:
+    @app.post("/api/sites/{site}/who")
+    def who(site: str, request: Request, do: str = Body(...), macs: list[str] = Body(...),
+            minutes: int = Body(0, ge=0, le=43200), name: str | None = Body(None, max_length=60)) -> dict:
+        s = ctl.running(site)
+        macs = [m.lower() for m in macs]
+        if do not in DO or not macs or not all(MAC.match(m) for m in macs):
+            raise ValueError("needs MAC addresses and one of " + ", ".join(DO))
+        user = request.state.user
+        name = name or next((c.title or c.name for c in s.clients if set(c.all_macs) & set(macs)), None) \
+            or next((b.name for b in s.banned if b.mac in macs and b.name), None) or macs[0]
+        keep = [{"mac": m, **({"name": name} if name not in macs else {})} for m in macs]
+        if do in ("ban", "free"):
+            def change(doc) -> None:
+                have = [b for b in sitedoc.to_json(doc.get("banned") or []) if b["mac"].lower() not in macs]
+                new = have + (keep if do == "ban" else [])
+                if new:
+                    sitedoc.set_section(doc, "banned", new)
+                else:
+                    doc.pop("banned", None)
+            if do == "ban" or any(b.mac in macs for b in s.banned):
+                ctl.edit(site, change, f"{'Ban' if do == 'ban' else 'Let in again'}: {name}", user)
+        jobs: list[tuple[str, str]] = []
+        if do in ("kick", "ban"):
+            jobs += [(d.name, kick_command(macs, OFF_WIFI if do == "ban" else minutes * 60)) for d in s.devices]
+        if do != "kick":
+            jobs.append((s.gateway.name, cut_command(do, macs, minutes * 60 or 3600)))
+        failed = {} if ctl.sim else run(ctl, s, jobs)
+        if ctl.sim:
+            ctl.sim.cut(site, do, macs, time.time() + (minutes * 60 or 3600))
+        ctl.monitor.look_again(site)
+        words = {"ban": "is banned", "free": "is let in again", "pause": f"has no internet for {lasts(minutes or 60)}",
+                 "kick": "was thrown out of the Wi-Fi", "allow": "is let in"}[do]
+        ctl.store(site).event("applied", f"{name} {words}", "info", macs[0], user=user)
+        return {"now": not failed, "failed": failed, "words": f"{name} {words}"}
+
+
+def run(ctl: Any, site: Site, jobs: list[tuple[str, str]]) -> dict[str, str]:
+    """device → what went wrong there"""
+    def one(job: tuple[str, str]) -> str | None:
+        dev, cmd = job
+        try:
+            out = actions.shell(site, dev, cmd, 20, ctl.cfg.ssh)
+        except RuntimeError as e:
+            return str(e)
+        return None if out.rstrip().endswith(("sent", "done")) else out.strip()[-200:] or "no answer"
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        return {dev: e for (dev, _), e in zip(jobs, ex.map(one, jobs)) if e}

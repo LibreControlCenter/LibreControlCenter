@@ -1,0 +1,29 @@
+name: LibreControlCenter
+version: "0.5.5"
+slug: librecontrolcenter
+description: Controller for OpenWrt networks
+url: https://github.com/LibreControlCenter/LibreControlCenter
+image: ghcr.io/librecontrolcenter/librecontrolcenter-{arch}
+arch: [amd64, aarch64]
+init: false
+ingress: true
+ingress_port: 8740
+ingress_entry: next/
+panel_icon: mdi:router-network
+panel_admin: true
+options:
+  demo: true
+  repo: ""
+  branch: main
+  sites_folder: sites
+  vault_password: ""
+  git_push: true
+  api_token: ""
+schema:
+  demo: bool
+  repo: str?
+  branch: str
+  sites_folder: str
+  vault_password: password?
+  git_push: bool
+  api_token: password?

@@ -1,0 +1,488 @@
+#!/bin/sh
+# Managed by LibreControlCenter.
+# Takes a whole new state from the controller, puts it in place, looks whether
+# the network still works, and keeps it or goes back: all or nothing, by
+# itself, also after a power cut.
+#
+#   lcc-apply plan <folder>    what the package in there would change; changes nothing
+#   lcc-apply look <folder>    what works now and what is missing; changes nothing
+#   lcc-apply start <folder>   take the package and get to work
+#   lcc-apply status           where it is, or how the last one ended
+#   lcc-apply go <id>          the others are ready as well (only a package with hold=1 waits for it)
+#   lcc-apply confirm <id>     the controller still reaches this device: keep it
+#   lcc-apply back <id>        go back now
+#   lcc-apply boot             before anything else starts: finish what was cut off
+#
+# On the disk, in $T, exactly one of these says where a change is:
+#   open   something was changed and nobody has said yet that it may stay
+#   undo   it is being taken back
+#   back   it was taken back            kept   it stays
+# Whoever renames `open` first decides. Until `open` is on the disk nothing was
+# changed, and while it is there $T/before.tar.gz is what it was before.
+T=/etc/lcc-apply
+W=/tmp/lcc-apply
+HOOK=/etc/init.d/lcc-apply
+LINK=/etc/rc.d/S01lcc-apply
+umask 077
+
+now() { cut -d. -f1 /proc/uptime; }
+note() { logger -t lcc-apply "$*" 2>/dev/null; echo "$(date +%T) $*" >> "$W/log"; }
+stage() { printf '%s\t%s\n' "$1" "$2" > "$W/stage.new" && mv "$W/stage.new" "$W/stage"; note "$1: $2"; }
+field() { sed -n "s/^$1=//p" "$2" 2>/dev/null | head -n 1; }
+fail() { echo "$*" > "$W/why"; note "$*"; return 1; }
+line() { tr '\n' ' ' | sed 's/ *$//'; }
+# Lines of the first file that the second one does not have, and that it has.
+minus() { awk 'FILENAME == ARGV[1] { a[$0]; next } !($0 in a)' "$2" "$1"; }
+both() { awk 'FILENAME == ARGV[1] { a[$0]; next } $0 in a' "$2" "$1"; }
+
+# --- what is there ------------------------------------------------------------
+
+# Everything that an apply can touch: all of /etc, the files the package names
+# (and the folders they are in), and the system's own folders if packages
+# change. What brings this script back after a power cut is never among it.
+walk() {
+	{
+		find /etc -path $T -prune -o -print
+		while read -r f; do
+			case "$f" in /etc/*) continue ;; esac
+			while [ "$f" ]; do
+				if [ -e "$f" ] || [ -L "$f" ]; then echo "$f"; fi
+				if [ -e "$f.lcc-new" ]; then echo "$f.lcc-new"; fi
+				f=${f%/*}
+			done
+		done < "$1/named"
+		if [ -s "$1/packages" ]; then find /usr /lib /bin /sbin /www -xdev; fi
+	} | grep -vxF -e $HOOK -e $LINK -e /usr/sbin/lcc-apply | sort -u
+}
+
+# Rights, owner and content of the files named on stdin, as they are below $1:
+# lines to compare, each ending in " ./name".
+signs() {
+	(
+		cd "$1/" || exit 1
+		while read -r f; do if [ -L ".$f" ] || [ -f ".$f" ]; then echo ".$f"; fi; done > "$W/some"
+		tr '\n' '\0' < "$W/some" | xargs -0 -r ls -ldn \
+			| sed -E 's/^([^ ]+) +[^ ]+ +([^ ]+) +([^ ]+) +[^ ]+ +[^ ]+ +[^ ]+ +[^ ]+ (.*)$/\1 \2 \3 \4/'
+		while read -r f; do [ -L "$f" ] || echo "$f"; done < "$W/some" | tr '\n' '\0' | xargs -0 -r sha256sum
+	)
+}
+
+# Which of the files named in $1 are not below / as they are below $2.
+differ() {
+	signs "$2" < "$1" > "$W/is.new"; signs "" < "$1" > "$W/is.now"
+	minus "$W/is.new" "$W/is.now" | sed 's/^[^/]* \.\//\//; s/ -> .*//' | sort -u
+}
+
+# Made while running. An old list would let in somebody who was sent away since.
+OWN='^/etc/(lcc/credentials|lcc/vouchers(\.used)?|lcc/blocked-macs|lcc/radius/(server\.pem|ca\.pem|crl\.pem|users)|urandom\.seed)$'
+
+# --- the package ----------------------------------------------------------------
+
+whole() {
+	for f in info list order install remove seeds wish root lcc-reload lcc-apply.init; do
+		[ -f "$1/$f" ] || { echo "the package did not arrive whole"; return 1; }
+	done
+}
+
+# → write, reload, add, del
+plan() {
+	N="$W/new"
+	cut -f2 "$N/list" > "$W/dests"
+	differ "$W/dests" "$N/files" > "$W/differ"
+	both "$W/dests" "$W/differ" > "$W/write"
+	awk -F'\t' 'FILENAME == ARGV[1] { a[$0]; next } $2 in a { gsub(",", "\n", $1); print $1 }' "$W/differ" "$N/list" | sort -u > "$W/services"
+	both "$N/order" "$W/services" > "$W/reload"
+	apk info 2>/dev/null | sort > "$W/have"
+	minus "$N/install" "$W/have" > "$W/add"
+	both "$N/remove" "$W/have" > "$W/del"
+	# Only one of the two fits on a device, and ip-full can do all that ip-tiny can.
+	minus "$W/have" "$W/del" | sed 's/^ip-full$/ip-tiny/' > "$W/some"
+	minus "$N/wish" "$W/some" > "$W/wish"
+	hash=$(cat "$N/root")
+	: > "$W/shadow"
+	if [ "$hash" ] && [ "$(sed -n 's/^root:\([^:]*\):.*/\1/p' /etc/shadow)" != "$hash" ]; then echo root > "$W/shadow"; fi
+}
+
+told() {
+	sed 's/^/write /' "$W/write"; sed 's/^/reload /' "$W/reload"
+	sed 's/^/install /' "$W/add"; sed 's/^/remove /' "$W/del"
+}
+
+# The list of packages the system goes by, as it should read afterwards.
+world() {
+	awk 'FILENAME == ARGV[1] { del[$0]; next } FILENAME == ARGV[2] { add[$0]; next }
+		{ n = $0; sub(/[<>=~@].*/, "", n); if (n in del) next; if (n in add) { delete add[n]; print n; next } print }
+		END { for (n in add) print n }' "$W/new/remove" "$W/adds" /etc/apk/world
+}
+
+# How the new state reaches the internet, if it is another way than now.
+new_line() {
+	[ -f "$W/new/files/etc/config/network" ] && command -v ucode > /dev/null || return 1
+	ucode -e '
+		let line = function(dir) {
+			let s = require("uci").cursor(dir)?.get_all("network", "wan"), to = { name: "lccline", defaultroute: true };
+			if (!s?.device || !s?.proto) return null;
+			for (let k in ["proto", "device", "username", "password", "gateway"]) if (s[k] != null) to[k] = s[k];
+			for (let k in ["ipaddr", "dns"]) if (s[k] != null) to[k] = type(s[k]) == "array" ? s[k] : split(s[k], " ");
+			if (s.mtu != null) to.mtu = +s.mtu;
+			if (s.peerdns == "0") to.peerdns = false;
+			return sprintf("%J", to);
+		};
+		let is = line("/etc/config"), will = line(ARGV[0]);
+		if (!will || is == will) exit(1);
+		print(will);' "$W/new/files/etc/config" 2> /dev/null
+}
+
+# Brings it up beside what is there, in memory only: a new router whose line has
+# to be dialled gets its packages this way.
+line_up() {
+	asked=$(new_line) || return 1
+	stage packages "Trying the new internet line for the packages"
+	ubus call network add_dynamic "$asked" > /dev/null 2>&1 || return 1
+	n=0
+	until ubus call network.interface.lccline status 2>/dev/null | grep -q '"up": true'; do
+		n=$((n + 1)); [ $n -lt 40 ] || return 1
+		sleep 1
+	done
+	sleep 2
+}
+line_down() { ubus call network.interface.lccline remove > /dev/null 2>&1 || true; }
+
+updated() { apk update > "$W/some" 2>&1 || apk update > "$W/some" 2>&1; }
+
+fetch_packages() {
+	get_packages; got=$?
+	line_down
+	return $got
+}
+
+# → packages (what the system would do), sim, world, and the files in apk/
+get_packages() {
+	rm -rf "${W:?}/apk"; mkdir "$W/apk"; : > "$W/packages"; : > "$W/first"
+	cat "$W/wish" "$W/add" > "$W/both"
+	[ -s "$W/both" ] || [ -s "$W/del" ] || return 0
+	cat "$W/wish" "$W/new/install" > "$W/adds"
+	world > "$W/world"
+	if [ -s "$W/both" ]; then
+		stage packages "Fetching $(line < "$W/both")"
+		updated || { line_up && updated; } \
+			|| { fail "This needs $(line < "$W/both"), and OpenWrt's package server does not answer. Nothing was changed."; return 1; }
+	fi
+	# What the check needs goes in first, by itself: it looks at the old state too.
+	if [ -s "$W/wish" ]; then
+		set --
+		while read -r p; do set -- "$@" "$p"; done < "$W/wish"
+		apk add -s "$@" 2>/dev/null | sed -nE 's/^\([ 0-9/]+\) Installing ([^ ]+) .*/\1/p' > "$W/first"
+	fi
+	cp "$W/del" "$W/not"
+	while :; do
+		set --
+		while read -r p; do set -- "$@" "$p"; done < "$W/both"
+		while read -r p; do set -- "$@" "!$p"; done < "$W/not"
+		apk add -s "$@" 2>&1 | grep -v '^WARNING' > "$W/sim"
+		# What counts as the old one too (dnsmasq-full is a dnsmasq) takes its
+		# place by itself, and must not be told that there may be none.
+		sed -n 's/.*breaks: world\[!\([^]]*\)\].*/\1/p' "$W/sim" > "$W/some"
+		both "$W/not" "$W/some" | grep -q . || break
+		minus "$W/not" "$W/some" > "$W/not.new"; mv "$W/not.new" "$W/not"
+	done
+	grep -q '^OK: ' "$W/sim" || { fail "The packages do not fit together: $(head -n 4 "$W/sim" | line). Nothing was changed."; return 1; }
+	sed -nE 's/^\([ 0-9/]+\) ([A-Za-z-]+) ([^ ]+) .*/\1 \2/p' "$W/sim" > "$W/packages"
+	while read -r p; do
+		grep -qxF "Purging $p" "$W/packages" || { fail "$p would not go away. Nothing was changed."; return 1; }
+	done < "$W/del"
+	set --
+	while read -r how p; do [ "$how" = Purging ] || set -- "$@" "$p"; done < "$W/packages"
+	[ $# != 0 ] || return 0
+	(cd "$W/apk" && apk fetch "$@" > "$W/some" 2>&1) && [ "$(find "$W/apk" -name '*.apk' | wc -l)" = $# ] \
+		|| { fail "The packages could not be fetched whole. Nothing was changed."; return 1; }
+}
+
+free() { df -k "$1" | awk 'END { print $(NF-2) }'; }
+installed() { awk '/^OK: / { m = $3 == "GiB" ? 1048576 : $3 == "MiB" ? 1024 : $3 == "KiB" ? 1 : 1 / 1024; printf "%d", $2 * m }'; }
+bytes() { tr '\n' '\0' | xargs -0 -r ls -ldn 2>/dev/null | awk '/^-/ { n += $5 + 4096 } END { printf "%d", n / 1024 }'; }
+
+# Made in memory first: its size decides whether there is room.
+back_up() {
+	{ cat "$W/dests" "$W/new/seeds"; sed -n 's/^file //p' /etc/lcc/own /etc/lcc/own.was 2>/dev/null; } | sort -u > "$W/named"
+	walk "$W" > "$W/list"
+	# Of the system itself only what the packages take away or replace.
+	: > "$W/theirs"
+	if [ -s "$W/packages" ]; then
+		while read -r how p; do
+			[ "$how" = Installing ] || apk info -qL "$p" 2>/dev/null | sed -n 's/^\/*\(..*\)$/\/\1/p' >> "$W/theirs"
+		done < "$W/packages"
+		find /lib/apk >> "$W/theirs"
+	fi
+	{ grep '^/etc/' "$W/list"; cat "$W/named" "$W/theirs"; } | sort -u \
+		| while read -r f; do if [ -L "$f" ] || [ -f "$f" ]; then echo "${f#/}"; fi; done > "$W/files"
+	tar cz -C / -f "$W/before.tar.gz" -T "$W/files" 2>/dev/null && [ "$(tar tzf "$W/before.tar.gz" 2>/dev/null | wc -l)" = "$(wc -l < "$W/files")" ] \
+		|| { fail "What is there now could not be copied. Nothing was changed."; return 1; }
+	new=$(sed 's/^/\./' "$W/write" | (cd "$W/new/files" 2>/dev/null && bytes))
+	grown=0
+	if [ -s "$W/packages" ]; then
+		was=$(apk add -s --no-network 2>/dev/null | installed)
+		grown=$(($(installed < "$W/sim") - ${was:-0})); [ $grown -gt 0 ] || grown=0
+		# What is taken away has to fit again, beside what the image has of it.
+		grown=$((grown + $(bytes < "$W/theirs")))
+	fi
+	# Going back must never fail for want of room.
+	need=$(($(du -k "$W/before.tar.gz" | cut -f1) + 2 * ${new:-0} + grown + 512)); have=$(free /etc)
+	[ "$need" -lt "$have" ] || { fail "Not enough storage: this needs about $need KiB, and $have KiB are free. Nothing was changed."; return 1; }
+}
+
+# With what the check would like to have, and if that cannot be, without.
+prepare() {
+	fetch_packages && stage backup "Keeping what is there now" && back_up && return 0
+	[ -s "$W/wish" ] || return 1
+	note "Going on without $(line < "$W/wish")"
+	: > "$W/wish"; rm -f "$W/why"
+	fetch_packages && stage backup "Keeping what is there now" && back_up
+}
+
+# Several devices that only reach each other while all of them have the same
+# settings: none begins before every one has its package and all it needs.
+all_ready() {
+	[ "$(field hold "$W/new/info")" ] || return 0
+	stage hold "Waiting for the others"
+	end=$(($(now) + 900))
+	while [ ! -e "$W/go" ]; do
+		[ "$(now)" -lt $end ] && [ ! -e "$W/off" ] || { fail "The others were not ready. Nothing was changed."; return 1; }
+		sleep 1
+	done
+	sleep 8                        # the word has to reach the ones behind this one, too
+}
+
+put() { cp -p "$1" "$2.lcc-new" && chmod 755 "$2.lcc-new" && mv "$2.lcc-new" "$2"; }
+
+# What the state that stays was meant to give.
+keep_checks() { [ ! -f $T/checks ] || cp $T/checks "$W/checks.was"; }
+
+# The controller knows the time. Without internet nobody else says it here.
+clock() {
+	is=$(field now "$W/new/info")
+	[ "$is" ] && [ ! -e /var/run/lcc-clock ] || return 0
+	[ "$(date +%s)" -ge $((is - 60)) ] || date -s "@$is" > /dev/null
+	echo "$(cut -d. -f1 /proc/uptime) $(date +%s)" > /var/run/lcc-clock
+}
+
+# From here on it is on the disk that something is going on.
+arm() {
+	clock
+	put "$W/new/lcc-apply" /usr/sbin/lcc-apply && put "$W/new/lcc-apply.init" $HOOK && ln -sf ../init.d/lcc-apply $LINK \
+		&& keep_checks && rm -rf /etc/lcc-apply && mkdir -p $T && { [ ! -f "$W/checks.was" ] || cp "$W/checks.was" $T/checks; } && cp "$W/before.tar.gz" "$W/list" "$W/named" "$W/packages" "$W/told" $T/ && put "$W/new/lcc-apply" $T/run \
+		&& cp "$W/new/info" $T/open.new && sync && cmp -s "$W/before.tar.gz" $T/before.tar.gz && mv $T/open.new $T/open && sync && return 0
+	rm -rf /etc/lcc-apply
+	fail "What is there now could not be kept. Nothing was changed."
+}
+
+# --- putting it in place -----------------------------------------------------------
+
+install_first() {
+	[ -s "$W/first" ] || return 0
+	stage packages "Installing $(line < "$W/wish")"
+	set --
+	while read -r p; do for f in "$W/apk/$p"-[0-9]*.apk; do set -- "$@" "$f"; done; done < "$W/first"
+	apk add --no-network --allow-untrusted --force-non-repository "$@" > "$W/some" 2>&1 \
+		|| { fail "Installing failed: $(grep -v '^WARNING' "$W/some" | tail -n 3 | line)"; return 1; }
+	for p in $(sed -n 's/^kmod-//p' "$W/wish"); do modprobe "$p"; done > /dev/null 2>&1
+	return 0
+}
+
+install_packages() {
+	[ -s "$W/packages" ] || return 0
+	stage packages "Installing $(cat "$W/both" "$W/del" | line)"
+	set --
+	while read -r p; do set -- "$@" "!$p"; done < "$W/not"
+	for p in "$W"/apk/*.apk; do if [ -f "$p" ]; then set -- "$@" "$p"; fi; done
+	# In one go: never a moment without what the Wi-Fi or the names need.
+	apk add --no-network --allow-untrusted --force-non-repository "$@" > "$W/some" 2>&1 \
+		|| { fail "Installing failed: $(grep -v '^WARNING' "$W/some" | tail -n 3 | line)"; return 1; }
+	# By name, or they would stay at this version for ever.
+	cp "$W/world" /etc/apk/world.new && mv /etc/apk/world.new /etc/apk/world || return 1
+	# A new one starts its service while the old one is still ending.
+	sleep 2
+	for s in wpad dnsmasq; do if /etc/init.d/$s enabled; then /etc/init.d/$s start; fi; done > /dev/null 2>&1
+	return 0
+}
+
+write_files() {
+	stage files "Writing $(wc -l < "$W/write") files"
+	while read -r f; do
+		mkdir -p "${f%/*}" && cp -p "$W/new/files$f" "$f.lcc-new" && mv "$f.lcc-new" "$f" || { fail "$f could not be written"; return 1; }
+	done < "$W/write"
+	while read -r f; do
+		[ -e "$f" ] || { mkdir -p "${f%/*}" && : > "$f" && chmod 644 "$f"; } || { fail "$f could not be written"; return 1; }
+	done < "$W/new/seeds"
+	if [ -s "$W/shadow" ]; then
+		hash=$(cat "$W/new/root"); export hash
+		cp -p /etc/shadow /etc/shadow.lcc-new && awk -F: -v OFS=: '$1 == "root" { $2 = ENVIRON["hash"] } { print }' /etc/shadow > /etc/shadow.lcc-new \
+			&& mv /etc/shadow.lcc-new /etc/shadow || { fail "The password could not be written"; return 1; }
+	fi
+	sync
+}
+
+change() {
+	umask 022                      # folders are for everybody to read, as everywhere
+	# What somebody began to change by hand and never finished is not taken along.
+	sed -n 's/^\/etc\/config\///p' "$W/dests" | while read -r c; do rm -f "/tmp/.uci/$c"; done
+	install_first || return 1
+	if [ -f "$W/new/lcc-check" ]; then stage look "Looking what works now"; sh "$W/new/lcc-check" before "$W"; fi
+	install_packages && write_files || return 1
+	if [ -s "$W/reload" ]; then
+		stage reload "Restarting what changed: $(line < "$W/reload")"
+		: > "$W/touched"
+		set --
+		while read -r s; do set -- "$@" "$s"; done < "$W/reload"
+		sh "$W/new/lcc-reload" "$@" || { fail "Restarting the services failed"; return 1; }
+		sync
+	fi
+	[ -f "$W/new/lcc-check" ] || return 0
+	stage check "Looking whether everything still works"
+	sh "$W/new/lcc-check" after "$W" || { [ -s "$W/why" ] || fail "Something that worked before does not any more"; return 1; }
+}
+
+# --- going back ------------------------------------------------------------------------
+
+# Can be cut off and begun again at any point. Leaves $W/links if a service
+# that starts with the device has come or gone.
+put_back() {
+	rm -rf "${W:?}/old"; mkdir "$W/old" && tar xz -C "$W/old" -f $T/before.tar.gz || return 1
+	walk $T > "$W/is"
+	minus "$W/is" $T/list | sort -r > "$W/extra"
+	while read -r f; do
+		if [ -d "$f" ] && [ ! -L "$f" ]; then rmdir "$f" 2>/dev/null; else rm -f "$f"; fi
+	done < "$W/extra"
+	(cd "$W/old" && find . -type f -o -type l) | sed 's/^\.//' > "$W/files"
+	differ "$W/files" "$W/old" > "$W/differ"
+	while read -r f; do
+		if [ -f "$f" ] && echo "$f" | grep -qE "$OWN"; then continue; fi
+		mkdir -p "${f%/*}" && cp -dp "$W/old$f" "$f.lcc-new" && mv "$f.lcc-new" "$f" || return 1
+	done < "$W/differ"
+	if cat "$W/extra" "$W/differ" | grep -q '^/etc/rc\.d/'; then : > "$W/links"; fi
+	sync
+	rm -rf "${W:?}/old"
+}
+
+leave() { rm -f $T/before.tar.gz $T/list $T/named $T/packages $T/tries; }
+# Once it is kept. The two programs are of earlier versions.
+tidy() { leave; rm -f /usr/sbin/lcc-deadman /usr/sbin/lcc-reload; }
+claim() { mv $T/open "$T/$1" 2>/dev/null; }
+restart() { note "restarting"; sync; reboot; }
+
+# undo <why>: only for whoever has just renamed `open`, or found `undo`.
+undo() {
+	grep -q '^why=' $T/undo || echo "why=$1" >> $T/undo
+	stage back "Going back: $1"
+	put_back || { note "going back failed"; return 1; }
+	mv $T/undo $T/back && sync && leave
+	stage back "Taken back: $1"
+}
+
+# --- the work ------------------------------------------------------------------------------
+
+finished() { printf 'id=%s\nhow=%s\nwhy=%s\n' "$id" "$1" "$2" > "$W/ended"; stage "$1" "$2"; }
+
+run() {
+	id=$(field id "$W/new/info"); limit=$(field seconds "$W/new/info"); limit=${limit:-300}
+	stage look "Looking what is different"
+	plan; told > "$W/told.new"; mv "$W/told.new" "$W/told"
+	cat "$W/write" "$W/add" "$W/del" "$W/shadow" | grep -q . || { finished nothing "It is like that already"; return; }
+	prepare && all_ready && arm || { finished refused "$(cat "$W/why")"; return; }
+	until=$(($(now) + limit))
+	# In a session of its own, so that all of it can be ended at once.
+	setsid sh "$W/new/lcc-apply" change > "$W/output" 2>&1 9>&- & child=$!
+	echo $child > "$W/child"
+	while [ -e $T/open ] && [ ! -e "$W/rc" ]; do
+		[ "$(now)" -lt "$until" ] || { fail "It took longer than $limit seconds"; break; }
+		[ -d /proc/$child ] || [ -e "$W/rc" ] || { fail "It broke off"; break; }
+		sleep 1
+	done
+	if [ "$(cat "$W/rc" 2>/dev/null)" = 0 ] && [ ! -s "$W/why" ]; then
+		stage confirm "Waiting whether the controller still gets here"
+		: > "$W/good"
+		sure=$(field confirm "$W/new/info"); sure=$(($(now) + ${sure:-300}))
+		[ "$sure" -gt "$until" ] || until=$sure
+		while [ -e $T/open ] && [ "$(now)" -lt "$until" ]; do sleep 1; done
+		[ ! -e $T/open ] || fail "The controller does not get here any more"
+	fi
+	claim undo || return
+	kill -9 -$child 2>/dev/null
+	undo "$(cat "$W/why" 2>/dev/null)"
+	if [ -e "$W/touched" ] || [ -s "$W/packages" ]; then restart; fi
+}
+
+case "$1" in
+plan)
+	whole "$2" || exit 1
+	W="$2/work"; mkdir "$W" && ln -s "$2" "$W/new" || exit 1
+	plan && told ;;
+look)
+	whole "$2" && [ -f "$2/lcc-check" ] || exit 1
+	W="$2/work"; mkdir "$W" && ln -s "$2" "$W/new" || exit 1
+	plan && told
+	sh "$2/lcc-check" before "$W"
+	sed 's/^/was /' "$W/checks.before" ;;
+start)
+	whole "$2" || exit 1
+	# What would be written now is gone as soon as the router is back.
+	[ ! -e /var/run/lcc-stands-in ] || { echo standing; exit 1; }
+	mkdir -p "$W"
+	exec 9> "$W/lock"
+	flock -n 9 && [ ! -e $T/open ] && [ ! -e $T/undo ] || { echo busy; exit 1; }
+	# The switch of earlier versions may be about to go off.
+	if [ -f /var/run/lcc-deadman.pid ] && kill -0 "$(cat /var/run/lcc-deadman.pid)" 2>/dev/null; then echo busy; exit 1; fi
+	for f in new log why good go off touched ended told links rc stage child checks.was checks.before checks.after; do rm -rf "${W:?}/$f"; done
+	mv "$2" "$W/new" || exit 1
+	stage look "The package is here"
+	setsid sh "$W/new/lcc-apply" run < /dev/null > /dev/null 2>&1 &
+	echo "started $(field id "$W/new/info")" ;;
+run)
+	run ;;
+change)
+	change; echo $? > "$W/rc.new"; mv "$W/rc.new" "$W/rc" ;;
+status)
+	for f in open undo back kept; do
+		if [ -e "$T/$f" ]; then echo "disk $f $(field id "$T/$f")"; echo "why $(field why "$T/$f")"; fi
+	done
+	if [ -f "$W/new/info" ]; then echo "id $(field id "$W/new/info")"; fi
+	if [ -f "$W/stage" ]; then echo "stage $(cat "$W/stage")"; fi
+	if [ -f "$W/ended" ]; then echo "ended $(field how "$W/ended") $(field why "$W/ended")"; fi
+	if [ -e "$W/good" ]; then echo good; fi
+	# After a restart only the disk still knows what it was about.
+	if [ -f "$W/new/info" ]; then cat "$W/told" 2>/dev/null; else cat $T/told 2>/dev/null; fi
+	sed 's/^/was /' "$W/checks.before" 2>/dev/null; sed 's/^/now /' "$W/checks.after" 2>/dev/null
+	exit 0 ;;
+go|off)
+	[ "$2" ] && [ "$(field id "$W/new/info")" = "$2" ] && [ ! -e $T/open ] || { echo "too late"; exit 1; }
+	: > "$W/$1"; echo "$1" ;;
+confirm)
+	[ "$2" ] || exit 2
+	[ "$(field id $T/kept)" != "$2" ] || { echo kept; exit 0; }
+	[ "$(field id $T/open)" = "$2" ] && [ -e "$W/good" ] || { echo "too late"; exit 1; }
+	sync
+	claim kept || { echo "too late"; exit 1; }
+	if [ -f "$W/new/checks" ]; then cp "$W/new/checks" $T/checks.new && mv $T/checks.new $T/checks; fi
+	sync
+	tidy
+	stage kept "It stays"
+	echo kept ;;
+back)
+	[ "$2" ] && [ "$(field id $T/open)" = "$2" ] && claim undo || { echo "too late"; exit 1; }
+	[ ! -s "$W/child" ] || kill -9 "-$(cat "$W/child")" 2>/dev/null
+	undo "Called off" || exit 1
+	echo back
+	restart ;;
+boot)
+	# Cut off right after it was kept: only the tidying is left.
+	if [ -e $T/open ]; then claim undo; elif [ ! -e $T/undo ]; then [ ! -e $T/kept ] || tidy; exit 0; fi
+	mkdir -p "$W"
+	n=$(($(cat $T/tries 2>/dev/null || echo 0) + 1)); echo $n > $T/tries; sync
+	[ $n -le 3 ] || { note "gave up going back"; exit 1; }
+	if [ -s $T/packages ]; then : > "$W/links"; fi
+	undo "The device lost its power or restarted in the middle of it" || exit 1
+	# Which services start was read before this ran.
+	if [ -e "$W/links" ]; then restart; fi ;;
+*)
+	sed -n '3,14s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac

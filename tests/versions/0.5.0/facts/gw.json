@@ -1,0 +1,12 @@
+{"uci": {
+  "wireless": {
+    "radio0": {".type": "wifi-device", ".name": "radio0", "path": "platform/soc/18000000.wifi", "band": "2g"},
+    "radio1": {".type": "wifi-device", ".name": "radio1", "path": "platform/soc/18000000.wifi+1", "band": "5g"},
+    "radio2": {".type": "wifi-device", ".name": "radio2", "path": "platform/soc/18000000.wifi+2", "band": "6g"},
+    "wifi_visitors_2g": {".type": "wifi-iface", ".name": "wifi_visitors_2g", "disabled": "0"}
+  },
+  "network": {"globals": {".type": "globals", ".name": "globals", "ula_prefix": "fd00:1234:5678::/48"}},
+  "system": {
+    "led_wan": {".type": "led", ".name": "led_wan", ".index": 2, "name": "WAN", "sysfs": "white:wan", "trigger": "netdev", "dev": "wan", "mode": ["link", "tx", "rx"]}
+  }
+}}

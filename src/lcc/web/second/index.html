@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#232829">
+<title>LibreControlCenter, the second</title>
+<link rel="stylesheet" href="../next/style.css">
+<style>[hidden]{display:none!important}.locked p{margin:0}</style>
+<script type="module" src="second.js"></script>
+</head>
+<body>
+<main class="locked" id="page" hidden>
+  <h2>Second controller</h2>
+  <p id="how" class="strong"></p>
+  <p id="more" class="hint"></p>
+  <a id="first" class="btn wide">Open the first one</a>
+  <button type="button" id="begin" class="btn wide">Take over</button>
+  <form id="take" class="opt-in" hidden>
+    <p class="hint" id="what">From then on this one does everything, and the other is the second.</p>
+    <label class="f"><span class="l">Name</span><span class="box"><input name="name" aria-label="Name" autocomplete="username" autocapitalize="off" spellcheck="false"></span></label>
+    <label class="f"><span class="l">Password</span><span class="box"><input name="password" aria-label="Password" type="password" autocomplete="current-password"></span></label>
+    <label class="f" id="code" hidden><span class="l">Code</span><span class="box"><input name="code" aria-label="Code" autocomplete="one-time-code" inputmode="numeric"></span></label>
+    <p class="err" id="err" role="alert" hidden></p>
+    <button type="submit" class="btn go wide">Take over</button>
+  </form>
+</main>
+</body>
+</html>

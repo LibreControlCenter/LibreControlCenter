@@ -1,0 +1,68 @@
+"""What is allowed and still not a good idea. It is said, never refused: an old
+printer may need it."""
+
+from __future__ import annotations
+
+import re
+import time
+from typing import Any
+
+from fastapi import FastAPI
+
+from . import backup
+from .load import load_site
+from .model import OPEN, Site
+
+SHORT = 12
+# The start of what every list of passwords begins with.
+COMMON = re.compile(r"(?i)pass(wor[dt])?|qwert[yz]|asdf|1234|abcd|0000|1111|letmein|welcome|willkommen|hallo|admin|internet|wlan|wifi|guest|gast")
+
+
+def easy(key: str, *names: str) -> str | None:
+    """Why a password would be guessed. Whoever records one join can try
+    billions of them at home, unless the Wi-Fi is WPA3 only."""
+    k = key.lower()
+    if re.fullmatch(r"[0-9a-fA-F]{64}", key):
+        return None
+    if key.isdigit() and len(key) < 20:
+        return "has only digits"
+    if len(set(k)) < 5:
+        return "repeats the same few characters"
+    if any(len(n) > 3 and n.lower() in k and len(k) - len(n) < 8 for n in names):
+        return "is made from a name that everybody can see"
+    if (m := COMMON.search(k)) and len(k) - len(m[0]) < 8:
+        return "is on every list of common passwords, or close to one"
+    if len(key) < SHORT:
+        return f"is shorter than {SHORT} characters"
+    return None
+
+
+def advice(site: Site) -> list[dict]:
+    out = []
+
+    def say(w, what: str, text: str) -> None:
+        out.append({"collection": "wlans", "id": w.id, "what": what, "text": text})
+    for w in site.wifi.wlans if site.wifi else []:
+        if not w.enabled:
+            continue
+        if w.encryption in ("psk2", "psk-mixed"):
+            say(w, "encryption", f"{w.ssid} still allows {'WPA and TKIP' if w.encryption == 'psk-mixed' else 'TKIP'}, which can be broken and also slows down the whole Wi-Fi.")
+        if w.encryption == "none":
+            say(w, "encryption", f"{w.ssid} has no encryption. Anybody nearby can read along; OWE would prevent that without a password.")
+        if not w.enterprise and w.encryption not in OPEN and w.encryption != "sae" and (why := easy(w.key, w.ssid, site.name)):
+            say(w, "key", f"The password of {w.ssid} {why}.")
+    return out
+
+
+def add(app: FastAPI, ctl: Any) -> None:
+    @app.get("/api/sites/{site}/advice")
+    def of(site: str) -> list[dict]:
+        out = advice(load_site(ctl.site_dir(site), ctl.cfg.vault_password_file))
+        if not (ctl.cfg.ingress or ctl.cfg.demo):               # Home Assistant has backups of its own
+            if (late := backup.late(ctl.data)):
+                out.append({"collection": "backup", "id": "", "what": "late", "text": f"The last backup was made {time.strftime('%Y-%m-%d %H:%M', time.localtime(late['at']))}."})
+            elif not backup.last(ctl.data):
+                out.append({"collection": "backup", "id": "", "what": "none", "text": "There is no backup of the controller."})
+        if ctl.second and (why := ctl.second.late()):
+            out.append({"collection": "second", "id": "", "what": "late", "text": why})
+        return out

@@ -1,0 +1,4 @@
+# ansible-galaxy collection install -r requirements.yml
+collections:
+  - name: community.openwrt
+    version: "1.12.0"

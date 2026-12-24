@@ -1,0 +1,27 @@
+#!/bin/sh
+# dnsmasq reports new DHCP leases. A client not in the site's list that gets
+# an address in one of the networks in report_unknown is sent as event/unknown.
+[ "$ACTION" = add ] || exit 0
+CONF=/etc/lcc/bridge.json
+[ -f $CONF ] || exit 0
+export XDG_CONFIG_HOME=/etc/lcc/mqtt
+
+mac=$(echo "$MACADDR" | tr 'A-F' 'a-f' | tr -cd '0-9a-f:')
+case "$mac" in 02:6c:63:*) exit 0 ;; esac          # lcc-check, looking whether it gets an address
+# The hostname comes from the client; only harmless characters into the JSON.
+# shellcheck disable=SC3028
+host=$(printf %s "$HOSTNAME" | tr -cd 'A-Za-z0-9._-')
+P="$(jsonfilter -i $CONF -e '@.prefix')/$(jsonfilter -i $CONF -e '@.host')"
+net=$(jsonfilter -i $CONF -e '@.networks[*]' | awk -v ip="$IPADDR" '
+	function num(a, p) { split(a, p, "."); return ((p[1] * 256 + p[2]) * 256 + p[3]) * 256 + p[4] }
+	{ split($1, n, "/"); from = num(n[1]); at = num(ip); if (at >= from && at < from + 2 ^ (32 - n[2])) { print $2; exit } }')
+name=$(jsonfilter -i /etc/lcc/clients.json -e "@['$mac'].name" 2>/dev/null)
+known=false; [ -n "$name" ] && known=true
+
+msg=$(printf '{"mac":"%s","ip":"%s","hostname":"%s","net":"%s","name":"%s","known":%s,"ts":%s}' \
+	"$mac" "$IPADDR" "$host" "$net" "$name" "$known" "$(date +%s)")
+mosquitto_pub -q 1 -t "$P/event/dhcp" -m "$msg"
+if [ "$known" = false ] && jsonfilter -i $CONF -e '@.report_unknown[*]' | grep -qx "$net"; then
+	mosquitto_pub -q 1 -t "$P/event/unknown" -m "$msg"
+fi
+exit 0
