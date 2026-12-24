@@ -193,6 +193,17 @@ def test_who_only_looked_whether_there_is_a_door_is_not_blocked(site):
     assert int(opts["ban_logcount"]) == 3 and opts["ban_nftexpiry"] == "24h"
 
 
+def test_a_key_that_was_too_early_is_routine_if_the_client_came(site):
+    early = "hostapd: phy1-ap0: nl80211: kernel reports: key addition failed"
+    store, now = Store(), time.time()
+    take(site, store, early, now=now - 600)                                # nobody came
+    take(site, store, early, early, CAME[1].replace("phy0", "phy1"), now=now - 300)
+    take(site, store, early, now=now - 100)                                # somebody did, but on the other band
+    take(site, store, CAME[1], now=now - 99)
+    look = told(site, store, show="look")
+    assert [(r["n"], r["at"], r["since"]) for r in look["rows"]] == [(2, int(now - 100), int(now - 600))] and look["routine"] >= 2
+
+
 def test_the_log_is_read_on_from_where_it_was(site, tmp_path):
     from test_monitor import Fake
     fake, store = Fake(), Store(tmp_path / "x.db")

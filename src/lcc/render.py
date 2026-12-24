@@ -678,7 +678,10 @@ def wireless(c: Ctx) -> list[dict]:
             elif w.fast_roaming:
                 opts |= {"ieee80211r": 1,
                          "mobility_domain": hashlib.md5(w.ssid.encode()).hexdigest()[:4],
-                         "ft_over_ds": 0, "ft_psk_generate_local": 1,
+                         "ft_over_ds": 0,
+                         # A key of WPA3 cannot be worked out on the other side: the
+                         # access points ask each other, under one they derive from the password.
+                         "ft_psk_generate_local": 0 if w.encryption.startswith("sae") else 1,
                          "ieee80211k": 1, "bss_transition": 1}
             if w.ppsk:
                 opts["wpa_psk_file"] = f"/var/run/{NS}-{w.id}.psk"

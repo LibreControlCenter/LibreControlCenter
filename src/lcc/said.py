@@ -81,6 +81,10 @@ PIECES = {"wireless": "Wi-Fi", "dhcp": "addresses and names", "intrusion": "atta
 WHY = [("due to inactivity", "no answer any more"), ("local deauth request", "sent away by the device")]
 # Clients that lcc-check makes to look at the networks from inside.
 OWN = re.compile(r"\blcca?\d+\b|\b02:6c:63(?::[0-9a-f]{2}){3}\b")
+# With fast roaming the key is there before the client is. The radio does not take it
+# then, and gets it again a moment later: nothing went wrong if the client came.
+EARLY = re.compile(r"([\w.-]+): nl80211: kernel reports: key addition failed$")
+CAME = re.compile(r"([\w.-]+): AP-STA-CONNECTED ")
 STAMP = re.compile(r"^\[\s*\d+\.\d+\]\s*")
 
 

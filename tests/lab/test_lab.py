@@ -1067,6 +1067,42 @@ def test_who_goes_first_on_a_full_line(home):
     r.ssh("killall iperf3; for n in 1 2 3; do ip netns del k$n; done", check=False)
 
 
+# Somebody who knows WPA3 and fast roaming is asked over to the other band, and back.
+ROAM = r"""
+PHY=$(for p in /sys/class/ieee80211/*; do readlink "$p/device" | grep -q 'hwsim2$' && echo "${p##*/}"; done)
+ip netns add w; iw phy "$PHY" set netns name w
+ip netns exec w iw phy "$PHY" interface add w5 type managed; ip netns exec w ip link set w5 address 02:00:00:00:00:55; ip netns exec w ip link set w5 up
+printf 'network={\n\tssid="Demo"\n\tscan_ssid=1\n\tkey_mgmt=SAE FT-SAE\n\tsae_password="demo-main-key"\n\tieee80211w=2\n}\n' > /tmp/w.conf
+ip netns exec w wpa_supplicant -i w5 -c /tmp/w.conf > /tmp/w.log 2>&1 < /dev/null &
+at() { ip netns exec w iw dev w5 link | sed -n 's/^Connected to \([0-9a-f:]*\).*/\1/p'; }
+for i in $(seq 40); do grep -q CTRL-EVENT-CONNECTED /tmp/w.log && break; sleep 1; done
+for turn in there back; do
+	was=$(at); to=
+	for o in $(ubus list | grep '^hostapd\.'); do
+		n=$(ubus call $o rrm_nr_get_own 2>/dev/null); b=$(echo "$n" | jsonfilter -e '@.value[0]')
+		[ "$(echo "$n" | jsonfilter -e '@.value[1]')" = Demo ] || continue
+		if [ "$b" = "$was" ]; then here=$o; else to=$b; nr=$(echo "$n" | jsonfilter -e '@.value[2]'); fi
+	done
+	[ -n "$was" ] && [ -n "$to" ] || { echo "$turn nowhere: $was $to"; break; }
+	sleep 3; echo "== $turn" >> /tmp/w.log
+	ubus call $here bss_transition_request "{\"addr\":\"02:00:00:00:00:55\",\"disassociation_imminent\":true,\"disassociation_timer\":50,\"validity_period\":50,\"neighbors\":[\"$nr\"],\"abridged\":true}"
+	for i in $(seq 15); do [ "$(at)" = "$to" ] && break; sleep 1; done
+	[ "$(at)" = "$to" ] && echo "$turn ok" || echo "$turn no"
+done
+grep -E '^==|REJECT|CONNECTED|FT:|Trying to auth|Associated' /tmp/w.log
+"""
+
+
+def test_roams_with_wpa3(home):
+    """From one band to the other and back without being turned away: the keys of WPA3 have to get there first."""
+    said = home.router.ssh(ROAM, 120, check=False)
+    why = said + home.router.ssh("logread | grep -E 'hostapd|usteer' | tail -40; grep -hE '^(wpa_key_mgmt|ft_|r[01]kh)' /var/run/hostapd-phy*.conf", check=False)
+    assert "there ok" in said and "back ok" in said, why
+    assert "REJECT" not in said, why
+    # It came with its key and not with the password again.
+    assert home.router.ssh("logread | grep -c 'AP-STA-CONNECTED 02:00:00:00:00:55 auth_alg=ft'", check=False).strip() == "2", why
+
+
 # Somebody else's half of a link by radio, with an address in two networks.
 PEER = r"""
 PHY=$(for p in /sys/class/ieee80211/*; do readlink "$p/device" | grep -q 'hwsim2$' && echo "${p##*/}"; done)

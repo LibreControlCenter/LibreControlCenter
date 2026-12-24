@@ -49,6 +49,11 @@ sites; the way back is in `docs/operating.md`, "A new version".
 - It blocks whoever fails to log in to the router three times, for 24 hours. Until now one
   opened connection was enough, without any attempt to log in, and it was for good. Whom it
   has on its list for good from before stays there until you take them off.
+- Fast roaming works with WPA3. The access points could not ask each other for the key, so
+  whoever changed over was turned away and had to come in again with the password. Every
+  Wi-Fi with fast roaming and WPA3 restarts once when this is applied.
+- The device log does not warn of a key that the radio did not take if the client came in
+  all the same: with fast roaming it is there a moment before the client is.
 
 ## 0.5.6 (2026-12-24)
 

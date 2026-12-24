@@ -38,6 +38,7 @@ PROTO = {"1": "icmp", "2": "igmp", "58": "icmpv6"}
 # no name only looked whether there is a door.
 WRONG = re.compile(r"^(?:dropbear\[\d+\]: (?:Bad password attempt|Login attempt|Exit before auth(?= from <[^>]*>: \(user ))|luci: failed login).*?from <?([0-9a-fA-F.:]+?)(?::\d+)?>?(?::? |$)")
 MANY, WITHIN, AGAIN = 5, 600, 3600
+SOON = 5                                  # seconds until somebody who changes over is there
 TOGETHER = 3600                           # seconds between two of the same that are told as one
 
 
@@ -259,9 +260,14 @@ def story(site: Site, store: Store, live: dict, snaps: dict[str, dict], since: i
     name = lambda x: names.get(x.lower()) or here.get(x) or ""         # noqa: E731
     step = max(60, (until - since) // 72)
     graph, devices, sources = Counter(), Counter(), Counter()
-    rows, last, look, hidden = [], {}, 0, 0
+    rows, last, look, hidden, came = [], {}, 0, 0, {}
     for key, at, dev, level, prog, text in store.written(since, until, device, source):
         usual = said.routine(prog, text, own)
+        # The newest first: whoever came in was seen before the key that was too early.
+        if m := said.CAME.match(text):
+            came[dev, m[1]] = at
+        elif (m := said.EARLY.match(text)) and came.get((dev, m[1]), at + 99) - at <= SOON:
+            usual = True
         s = None if usual else said.sentence(prog, text, name, lambda i, d=dev: air.get((d, re.sub(r"-v\d+$", "", i)), (i, "")), keys)
         if words:
             all_of_it = f"{prog} {text} {dev} {said.filled(s) if s else ''}".lower()
