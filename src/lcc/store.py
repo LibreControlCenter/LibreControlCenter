@@ -42,8 +42,13 @@ create table if not exists packets (id integer primary key, at int, last int, n 
 create index if not exists packets_last on packets (last);
 create index if not exists packets_src on packets (src, last);
 """
-STEPS = [SCHEMA]                           # see db.py: only ever added to
-BACK: list[str] = []                       # what takes each step after the first away again
+FINDINGS = """
+create table findings (id integer primary key, whose text not null, ip text not null, who text not null, role text not null, family text not null, kind text not null, subject text not null, severity text not null, first int not null, last int not null, n int not null, state text not null, ended int not null, test int not null, evidence text not null);
+create unique index findings_same on findings (whose, role, kind, subject, test);
+create index findings_last on findings (last);
+"""
+STEPS = [SCHEMA, FINDINGS]                 # see db.py: only ever added to
+BACK = ["drop table findings;"]            # what takes each step after the first away again
 
 
 class Store:
@@ -166,6 +171,22 @@ class Store:
     def revoked(self) -> list[tuple[str, int]]:
         return self._all("select serial, at from revoked order by at, serial")
 
+    # What the detectors found (findings.py), the same at the same device as one.
+
+    FOUND = ("id", "whose", "ip", "who", "role", "family", "kind", "subject", "severity", "first", "last", "n", "state", "ended", "test", "evidence")
+
+    def findings(self, where: str = "1", args: Iterable = (), limit: int = 500) -> list[dict]:
+        rows = self._all(f"select {', '.join(self.FOUND)} from findings where {where} order by last desc, id desc limit ?", (*args, limit))
+        return [dict(zip(self.FOUND, r)) | {"evidence": json.loads(r[-1])} for r in rows]
+
+    def put_finding(self, f: dict) -> int:
+        cols, values = self.FOUND[1:], [json.dumps(f[k]) if k == "evidence" else f[k] for k in self.FOUND[1:]]
+        with self.lock, self.db:
+            if f.get("id"):
+                self.db.execute(f"update findings set {', '.join(k + ' = ?' for k in cols)} where id = ?", (*values, f["id"]))
+                return f["id"]
+            return self.db.execute(f"insert into findings ({', '.join(cols)}) values ({', '.join('?' * len(cols))})", values).lastrowid
+
     # The devices' own logs (logs.py).
 
     ROW = ("at", "last", "n", "device", "act", "rule", "net", "dest", "src", "sport", "dst", "dport", "proto", "mac", "who", "whom", "line")
@@ -256,6 +277,7 @@ class Store:
             for t in ("usage", "here", "names"):
                 self.db.execute(f"delete from {t} where hour < ?", (before,))
             self.db.execute("delete from events where at < ?", (before,))
+            self.db.execute("delete from findings where last < ?", (before,))
             self.db.execute("delete from known where last < ?", (before,))
 
     # --- reading -------------------------------------------------------------

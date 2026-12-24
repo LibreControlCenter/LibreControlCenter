@@ -164,7 +164,7 @@ def v043(tmp_path_factory):
 
 def test_every_setting_that_is_new_is_known_as_new(v043):
     was, now = (set(json.loads(run(s, SHAPE))) for s in (v043, Path(older.__file__).parent.parent))
-    new = older.NEW["0.5.0"]
+    new = {p: words for paths in older.NEW.values() for p, words in paths.items()}
     assert not was & set(new) and set(new) <= now
     below = lambda p: any(p == n or p.startswith((n + ".", n + "=", n + "[")) for n in new)   # noqa: E731
     assert [p for p in now - was if not below(p)] == []

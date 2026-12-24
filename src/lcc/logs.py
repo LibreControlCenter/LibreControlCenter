@@ -17,7 +17,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
-from . import attacks, said
+from . import attacks, findings, said
 from .load import load_site
 from .model import Site
 from .store import Store
@@ -95,7 +95,7 @@ class Logs:
         by_ip = {c["ip"]: c for c in clients if c.get("ip")}
         by_mac = {c["mac"]: c for c in clients}
         name = lambda c: (c or {}).get("name") or (c or {}).get("hostname") or ""      # noqa: E731
-        lines, packets, events, last = [], [], [], None
+        lines, packets, events, hits, last = [], [], [], [], None
         # A device whose clock is wrong would write into another time, and nothing would be told any more.
         off = now - got["clock"] if got.get("clock") else 0
         off = off if abs(off) > 30 else 0
@@ -114,18 +114,28 @@ class Logs:
                 last = same[0]
                 p |= {"who": name(by_mac.get(p["mac"]) or by_ip.get(p["src"])), "whom": name(by_ip.get(p["dst"])), "line": text[:500]}
                 packets.append((int(at), device, p))
-                if p["why"] == "lcc foreign DHCP:" and at > now - WITHIN and (e := self._stopped(site, store, device, p, now)):
-                    events.append(e)
-                if at > now - WITHIN and (e := self._attacks.listed(site, store, p, now)):
-                    events.append(e)
+                if p["why"] == "lcc foreign DHCP:":
+                    hits.append(h := findings.dhcp(p["from"], p["src"], p["mac"], p["who"], at))
+                    if at > now - WITHIN and not findings.fine(site, h) and (e := self._stopped(site, store, device, p, now)):
+                        events.append(e)
+                if name_of := attacks.on_a_list(p):
+                    hits.append(h := findings.address(p, name_of, at))
+                    if at > now - WITHIN and not findings.fine(site, h) and (e := self._attacks.listed(site, store, p, name_of, now)):
+                        events.append(e)
                 continue
             what, _, rest = text.partition(": ")
             lines.append((int(at), device, priority & 7, *((re.sub(r"\[\d+\]$", "", what), rest) if rest and " " not in what else ("", text))))
-            if (w := WRONG.match(text)) and at > now - WITHIN and (e := self._door(site, store, device, w[1], now)):
-                events.append(e)
-            if (a := attacks.finding(text)) and at > now - WITHIN and (e := self._attacks.tell(site, store, a, by_ip, now)):
-                events.append(e)
+            if (w := WRONG.match(text)) and at > now - WITHIN and self._many(site, device, w[1], now):
+                hits.append(h := findings.login(device, w[1], by_ip.get(w[1]), w[1] in by_ip or attacks._ours(site, w[1]), at))
+                if not findings.fine(site, h) and (e := self._door(site, store, device, w[1], now)):
+                    events.append(e)
+            if a := attacks.finding(text):
+                a = attacks.sides(site, a, by_ip)
+                hits.append(h := findings.snort(a, at))
+                if at > now - WITHIN and not findings.fine(site, h) and (e := self._attacks.tell(site, store, a, now)):
+                    events.append(e)
         store.log(lines, packets)
+        events += [self._attacks.agreed(site, store, f, now) for f in findings.book(site, store, hits) if f["last"] > now - WITHIN]
         return events
 
     def _stopped(self, site: Site, store: Store, device: str, p: dict, now: float) -> dict | None:
@@ -138,13 +148,18 @@ class Logs:
         who = ", ".join(x for x in (p["src"], p["who"] or p["mac"]) if x)
         return store.event("dhcp", f"Somebody else wanted to hand out addresses and was stopped at {device}, {p['from']}: {who}", "bad", p["mac"] or device, now, ip=p["src"])
 
-    def _door(self, site: Site, store: Store, device: str, ip: str, now: float) -> dict | None:
+    def _many(self, site: Site, device: str, ip: str, now: float) -> bool:
         key = (site.id, device, ip)
         with self._lock:
             tries = self._wrong[key] = [t for t in self._wrong.get(key, []) if t > now - WITHIN] + [now]
             if len(self._wrong) > 5000:
                 self._wrong = {k: v for k, v in self._wrong.items() if v[-1] > now - WITHIN}
-            if len(tries) < MANY or self._told.get(key, 0) > now - AGAIN:
+            return len(tries) >= MANY
+
+    def _door(self, site: Site, store: Store, device: str, ip: str, now: float) -> dict | None:
+        key = (site.id, device, ip)
+        with self._lock:
+            if self._told.get(key, 0) > now - AGAIN:
                 return None
             self._told = {k: v for k, v in self._told.items() if v > now - AGAIN} | {key: now}
         return store.event("login", f"Failed logins at {device} from {ip}", "bad", device, now, ip=ip)

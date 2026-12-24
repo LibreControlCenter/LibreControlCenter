@@ -23,6 +23,7 @@ replaced.
 | What happened: new, came, went, blocked | yes | 90 days | "Data retention", "What to report" |
 | Connections the firewall refused, with source and destination | yes | 30 days | "Time and log" |
 | Known attacks: which device, which address outside, which attack | no | 30 days | "Blocked", "Known attacks" |
+| Findings: which device, what was found, the last addresses at the other end, how often | yes | 90 days after the last time | "Data retention" |
 | The devices' own logs, with addresses of clients | yes | 30 days | "Time and log" |
 | Which device used a voucher of the welcome page | with vouchers | a week after the voucher is over | the network, "Welcome page" |
 | Who changed what in the controller, from which address | with accounts | 2 years | "Data retention" |

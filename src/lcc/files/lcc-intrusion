@@ -17,7 +17,7 @@ pick() {
 	awk -v ignore=" $IGNORE " -v mode="$MODE" '
 		!/^alert / || !/policy security-ips/ { next }
 		match($0, /sid:[0-9]+;/) && index(ignore, " " substr($0, RSTART + 4, RLENGTH - 5) " ") { next }
-		mode == "block" && /policy balanced-ips drop/ { sub(/^alert /, "block "); sub(/msg:"/, "msg:\"Cut off: ") }
+		/policy balanced-ips drop/ { if (mode == "block") sub(/^alert /, "block "); sub(/msg:"/, mode == "block" ? "msg:\"Cut off: " : "msg:\"Sure: ") }
 		{ print }'
 }
 unpack() { tar -xzOf "$1" snort3-community-rules/snort3-community.rules 2>/dev/null; }

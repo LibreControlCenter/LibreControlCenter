@@ -25,7 +25,7 @@ COLLECTIONS: dict[str, tuple[tuple[str, ...], str]] = {
     "redirects": (("firewall", "redirects"), "id"),
     "devices": (("devices",), "name"),
 }
-SECTIONS = {"name", "title", "follows", "banned", "limits", "priority", "management_network", "system", "dns", "wifi", "radius", "firewall", "threat_blocking", "intrusion",
+SECTIONS = {"name", "title", "follows", "banned", "limits", "priority", "management_network", "system", "dns", "wifi", "radius", "firewall", "threat_blocking", "intrusion", "detection",
             "ad_blocking", "routes", "ddns", "vpn", "links", "exits", "wake_on_lan",
             "mdns_reflector", "history", "alerts", "integrations", "access", "packages", "apply"}
 

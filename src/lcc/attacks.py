@@ -15,10 +15,10 @@ from typing import Any
 
 from fastapi import FastAPI
 
-from .model import Site
+from .model import MAC, Site
 from .store import Store
 
-LINE = re.compile(r'^snort\[\d+\]: \[(?:1):(?P<sid>\d+):\d+\] "(?P<cut>Cut off: )?(?P<kind>[A-Z][A-Z-]*) (?P<what>.*?)" .*?'
+LINE = re.compile(r'^snort\[\d+\]: \[(?:1):(?P<sid>\d+):\d+\] "(?:(?P<cut>Cut off: )|(?P<sure>Sure: ))?(?P<kind>[A-Z][A-Z-]*) (?P<what>.*?)" .*?'
                   r"\{(?P<proto>[^}]+)\} (?P<src>\S+) -> (?P<dst>\S+)$")
 # What banIP writes about somebody inside. Its own list of who failed to log in is not one of the known.
 LISTED = re.compile(r"^banIP/outbound/\w+/(?!blocklist|allowlist)([\w-]+)\.v[46]")
@@ -42,7 +42,7 @@ def finding(text: str) -> dict | None:
     if not m:
         return None
     (src, sport), (dst, dport) = _end(m["src"]), _end(m["dst"])
-    return {"sid": int(m["sid"]), "cut": bool(m["cut"]), "kind": "malware" if m["kind"].startswith(MALWARE) else "attack",
+    return {"sid": int(m["sid"]), "cut": bool(m["cut"]), "sure": bool(m["cut"] or m["sure"]) and not m["kind"].startswith("PUA"), "kind": "malware" if m["kind"].startswith(MALWARE) else "attack",
             "what": m["what"], "proto": m["proto"].lower(), "src": src, "sport": sport, "dst": dst, "dport": dport}
 
 
@@ -71,6 +71,14 @@ def words(f: dict) -> str:
     return f"Attack on {f['who']} from {f['other']}: {f['what']}{end}"
 
 
+def on_a_list(p: dict) -> str | None:
+    """The blocklist, if one of ours wanted to go where the threat blocking lets
+    nobody go: that is how a device with malware on it gives itself away. Some
+    lists have private ranges on them as well, and nobody bad is there."""
+    m = LISTED.match(p["why"])
+    return m[1] if m and _outside(p["dst"]) else None
+
+
 def _outside(address: str) -> bool:
     try:
         return ipaddress.ip_address(address).is_global
@@ -92,21 +100,20 @@ class Told:
             self._last[key] = now
         return True
 
-    def listed(self, site: Site, store: Store, p: dict, now: float) -> dict | None:
-        """One of ours wanted to go where the threat blocking lets nobody go: that is how
-        a device with malware on it gives itself away. Some lists have private ranges
-        on them as well, and nobody bad is there."""
-        m = LISTED.match(p["why"])
-        if not m or not _outside(p["dst"]) or not self._new(site, p["src"], m[1], now):
+    def listed(self, site: Site, store: Store, p: dict, name: str, now: float) -> dict | None:
+        if not self._new(site, p["src"], name, now):
             return None
-        return store.event("attack", f"{p['who'] or p['src']} wanted to reach {p['dst']}, which is on the blocklist {m[1]}, and was stopped",
-                           "bad", p["mac"] or None, now, ip=p["src"], other=p["dst"], list=m[1])
+        return store.event("attack", f"{p['who'] or p['src']} wanted to reach {p['dst']}, which is on the blocklist {name}, and was stopped",
+                           "bad", p["mac"] or None, now, ip=p["src"], other=p["dst"], list=name)
 
-    def tell(self, site: Site, store: Store, f: dict, by_ip: dict[str, dict], now: float) -> dict | None:
-        f = sides(site, f, by_ip)
+    def tell(self, site: Site, store: Store, f: dict, now: float) -> dict | None:
         if not self._new(site, f["ip"], f["sid"], now):
             return None
         return store.event("attack", words(f), "bad", f["mac"], now, sid=f["sid"], ip=f["ip"], other=f["other"])
+
+    def agreed(self, site: Site, store: Store, f: dict, now: float) -> dict:
+        """What two detectors say is told in any case, whoever else makes noise."""
+        return store.event("attack", f"Two different signs of malware at {f['who']}", "bad", f["whose"] if MAC.match(f["whose"]) else None, now, ip=f["ip"], finding=f["id"])
 
 
 def add(app: FastAPI, ctl: Any) -> None:

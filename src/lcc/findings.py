@@ -1,0 +1,150 @@
+"""What the detectors found, in one place: at which device, what, how sure that
+is, since when and how often.
+
+A detector hands over a hit (`snort`, `address`, `login`, `dhcp`, `air`) and
+`book` makes one finding of all that are the same. Every hit is counted, also
+those nobody gets a message about any more.
+
+How sure it is: "look" is worth a look, "likely" needs one, "sure" is only what
+the rule itself is sure of, or what two detectors that know nothing of each
+other say about the same device within an hour.
+"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from fastapi import Body, FastAPI
+
+from .model import Site
+from .store import Store
+
+RANK = {"look": 0, "likely": 1, "sure": 2}
+# Those that look at different things, so that two of them are no coincidence.
+APART = {"snort", "addresses", "names", "connections", "probing"}
+AGREE = 3600
+OTHERS = 5                                 # addresses at the other end that are kept
+# MITRE ATT&CK, for whoever sorts by it.
+TECHNIQUE = {"malware": "T1071", "address": "T1071", "attack": "T1190", "login": "T1110", "dhcp": "T1557.003", "air": "T1557.004"}
+
+
+def _hit(kind: str, family: str, subject: Any, severity: str, at: float, role: str, mac: str | None, ip: str, who: str, other: str = "", **more: Any) -> dict:
+    """`role`: whether it is the device that does something ("suspect"), or that
+    somebody does something to ("target"), or nobody of ours ("stranger")."""
+    return {"kind": kind, "family": family, "subject": str(subject), "severity": severity, "at": int(at), "role": role, "whose": mac or ip or who, "ip": ip,
+            "who": who, "others": [other] if other else [], "n": 1, "more": {k: v for k, v in more.items() if v}}
+
+
+def snort(f: dict, at: float) -> dict:
+    """`f` as attacks.sides makes it."""
+    severity = "look" if not f["from_inside"] else "sure" if f["kind"] == "malware" and f["sure"] else "likely"
+    return _hit(f["kind"], "snort", f["sid"], severity, at, "suspect" if f["from_inside"] else "target", f["mac"], f["ip"], f["who"], f["other"], what=f["what"], cut=f["cut"])
+
+
+def address(p: dict, blocklist: str, at: float) -> dict:
+    return _hit("address", "addresses", blocklist, "likely", at, "suspect", p["mac"], p["src"], p["who"] or p["src"], p["dst"])
+
+
+def login(device: str, ip: str, client: dict | None, inside: bool, at: float) -> dict:
+    if not inside:
+        return _hit("login", "logins", device, "look", at, "target", None, "", device, ip)
+    c = client or {}
+    return _hit("login", "logins", device, "likely", at, "suspect", c.get("mac"), ip, c.get("name") or c.get("hostname") or ip)
+
+
+def dhcp(network: str, ip: str, mac: str | None, who: str, at: float) -> dict:
+    return _hit("dhcp", "others", network, "likely", at, "suspect", mac, ip, who or mac or ip)
+
+
+def air(ssid: str, bssid: str, device: str, at: float) -> dict:
+    return _hit("air", "others", ssid, "likely", at, "stranger", bssid, "", ssid, heard_by=device)
+
+
+def fine(site: Site, f: dict) -> bool:
+    """Whether the site says that this is meant to be so."""
+    return any(x.kind == f["kind"] and x.who in (None, f["whose"], f["ip"]) and x.what in (None, f["subject"]) for x in site.detection.fine)
+
+
+def _same(h: dict) -> tuple:
+    return h["whose"], h["role"], h["kind"], h["subject"]
+
+
+def together(hits: list[dict]) -> list[dict]:
+    """The same ones of a poll as one, so that a flood is not as many writes."""
+    out: dict[tuple, dict] = {}
+    for h in hits:
+        o = out.setdefault(_same(h), h | {"first": h["at"], "n": 0, "others": []})
+        o |= {"n": o["n"] + h["n"], "first": min(o["first"], h["at"]), "at": max(o["at"], h["at"]), "more": o["more"] | h["more"],
+              "severity": max(o["severity"], h["severity"], key=RANK.__getitem__), "others": list(dict.fromkeys([*o["others"], *h["others"]]))[:OTHERS]}
+    return list(out.values())
+
+
+def book(site: Site, store: Store, hits: list[dict]) -> list[dict]:
+    """Writes them down. Returns those that two detectors agree about since now."""
+    agreed = []
+    with store.lock:
+        for h in together(hits):
+            old = next(iter(store.findings("whose = ? and role = ? and kind = ? and subject = ? and test = 0", _same(h))), None)
+            new = {"whose": h["whose"], "ip": h["ip"], "who": h["who"], "role": h["role"], "family": h["family"], "kind": h["kind"], "subject": h["subject"], "test": 0}
+            if old:
+                more = old["evidence"]
+                again = old["state"] == "done" and h["at"] > old["ended"]
+                new |= {"id": old["id"], "first": min(old["first"], h["first"]), "last": max(old["last"], h["at"]), "n": old["n"] + h["n"],
+                        "severity": max(old["severity"], h["severity"], key=RANK.__getitem__), "state": "open" if again else old["state"], "ended": old["ended"],
+                        "evidence": more | h["more"] | {"others": list(dict.fromkeys([*h["others"], *more.get("others", [])]))[:OTHERS]}}
+            else:
+                new |= {"first": h["first"], "last": h["at"], "n": h["n"], "severity": h["severity"], "state": "open", "ended": 0, "evidence": h["more"] | {"others": h["others"]}}
+            new["id"] = store.put_finding(new)
+            if (two := _agree(site, store, new)):
+                agreed.append(two)
+    return agreed
+
+
+def _agree(site: Site, store: Store, f: dict) -> dict | None:
+    """Two detectors that look at different things, the same device, within an
+    hour. What is fine here does not count, and neither does a mere look."""
+    if f["role"] != "suspect" or f["family"] not in APART or f["severity"] == "look" or fine(site, f):
+        return None
+    for o in store.findings("whose = ? and role = 'suspect' and state = 'open' and test = 0 and last between ? and ?", (f["whose"], f["last"] - AGREE, f["last"] + AGREE)):
+        if o["family"] in APART and o["family"] != f["family"] and o["severity"] != "look" and not fine(site, o):
+            fresh = "sure" not in (f["severity"], o["severity"])
+            for x in (f, o):
+                x["severity"] = "sure"
+                x["evidence"]["with"] = o["kind"] if x is f else f["kind"]
+                store.put_finding(x)
+            return f if fresh else None
+    return None
+
+
+def add(app: FastAPI, ctl: Any) -> None:
+    @app.get("/api/sites/{site}/findings")
+    def found(site: str, state: str = "", days: int = 90, limit: int = 200) -> dict:
+        """The last first. `state`: open, done, or fine, which is what the site
+        says is meant to be so. Without it, all."""
+        if state not in ("", "open", "done", "fine"):
+            raise ValueError(f"no state {state!r}")
+        s = ctl.running(site)
+        by_mac = {c["mac"]: c for c in ctl.monitor.live(site, s)["clients"]}
+        out = []
+        for f in ctl.store(site).findings("last >= ?", (int(time.time()) - max(1, min(days, 400)) * 86400,)):
+            c = by_mac.get(f["whose"]) or {}
+            f |= {"state": "fine" if fine(s, f) else f["state"], "technique": TECHNIQUE.get(f["kind"]), "test": bool(f["test"]),
+                  "who": c.get("name") or c.get("hostname") or f["who"]}
+            if state in ("", f["state"]):
+                out.append(f)
+        return {"list": out[:max(1, min(limit, 500))]}
+
+    @app.post("/api/sites/{site}/findings/{number}")
+    def dealt_with(site: str, number: int, done: bool = Body(..., embed=True)) -> dict:
+        """Done, until the same is found again. That it is fine here is a
+        setting of the site, `detection.fine`."""
+        ctl.site_dir(site)
+        store = ctl.store(site)
+        with store.lock:
+            f = next(iter(store.findings("id = ?", (number,))), None)
+            if not f:
+                raise KeyError(f"no finding {number}")
+            f |= {"state": "done" if done else "open", "ended": int(time.time()) if done else 0}
+            store.put_finding(f)
+        return {"id": number, "state": f["state"]}

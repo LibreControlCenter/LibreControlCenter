@@ -13,7 +13,7 @@ from typing import Any
 
 from fastapi import Body, FastAPI, Request
 
-from . import actions
+from . import actions, findings
 from .credentials import wifi_text
 from .load import load_site
 from .model import Site
@@ -168,7 +168,11 @@ def hear(ctl: Any, name: str, site: Site, device: str, raw: dict) -> dict:
     store, now = ctl.store(name), int(time.time())
     out = judge(site, raw, now, set(json.loads(store.note("bssids") or "{}")))
     store.note(f"air_{device}", json.dumps(out))
-    for n in (n for r in out["radios"] for n in r["neighbours"] if n["foreign"]):
+    foreign = [n for r in out["radios"] for n in r["neighbours"] if n["foreign"]]
+    findings.book(site, store, [findings.air(n["ssid"], n["bssid"], device, now) for n in foreign])
+    for n in foreign:
+        if findings.fine(site, findings.air(n["ssid"], n["bssid"], device, now)):
+            continue
         if store.note(f"foreign:{n['bssid']}") is None:
             store.note(f"foreign:{n['bssid']}", str(now))
             ctl.monitor.watch.tell(site, [store.event("air", f"An access point that is not yours uses the name {n['ssid']} ({n['bssid']}, heard by {device})", "bad", device, now,

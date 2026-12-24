@@ -6,6 +6,7 @@
   ["Suspicious traffic from {0}: {1}, cut off", "Verdächtiger Verkehr von {0}: {1}, unterbrochen"],
   ["Suspicious traffic from {0}: {1}", "Verdächtiger Verkehr von {0}: {1}"],
   ["{0} wanted to reach {1}, which is on the blocklist {2}, and was stopped", "{0} wollte zu {1}, das auf der Sperrliste {2} steht, und wurde aufgehalten"],
+  ["Two different signs of malware at {0}", "Zwei verschiedene Anzeichen für Schadsoftware bei {0}"],
   ["Attack on {0} from {1}: {2}, cut off", "Angriff auf {0} von {1}: {2}, unterbrochen"],
   ["Attack on {0} from {1}: {2}", "Angriff auf {0} von {1}: {2}"],
   ["{0}, with the login of {1}, joined {2}. Maybe {3} with a new address", "{0} mit dem Zugang von {1} ist in {2} beigetreten. Vielleicht {3} mit neuer Adresse"],

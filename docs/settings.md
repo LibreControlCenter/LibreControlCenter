@@ -28,6 +28,7 @@ words; this is for writing the file by hand and for programs that use the API.
 | `firewall` | [Firewall](#firewall) |  |  |
 | `threat_blocking` | [ThreatBlocking](#threatblocking) |  |  |
 | `intrusion` | [Intrusion](#intrusion) |  |  |
+| `detection` | [Detection](#detection) |  |  |
 | `ad_blocking` | [AdBlocking](#adblocking) |  |  |
 | `routes` | list of [Route](#route) |  |  |
 | `ddns` | list of [DynamicName](#dynamicname) |  |  |
@@ -201,6 +202,14 @@ cuts off what is sure enough.
 |---|---|---|---|
 | `mode` | `off`, `watch`, `block` | `off` |  |
 | `ignore` | list of number |  | numbers of rules that are wrong here |
+
+## Detection
+
+What becomes of the findings (findings.py).
+
+| Setting | Takes | If not said | |
+|---|---|---|---|
+| `fine` | list of [Fine](#fine) |  |  |
 
 ## AdBlocking
 
@@ -519,6 +528,18 @@ A switch, an access point of another make, ... that may ask ours.
 ## Redirect
 
 `id` is a short name of its own. Beside it stand the options of OpenWrt's firewall, with the same meaning as there: `dest`, `dest_ip`, `dest_port`, `enabled`, `extra`, `family`, `icmp_type`, `ipset`, `limit`, `limit_burst`, `log`, `log_limit`, `mark`, `name`, `reflection`, `reflection_src`, `src`, `src_dport`, `src_ip`, `src_port`, `start_date`, `start_time`, `stop_date`, `stop_time`, `target`, `utc_time`, and as a list or a single one `monthdays`, `proto`, `reflection_zone`, `src_mac`, `weekdays`.
+
+## Fine
+
+Something that was found and is meant to be like that here: it is still
+noted, but nobody is told and nothing is done about it.
+
+| Setting | Takes | If not said | |
+|---|---|---|---|
+| `kind` | `malware`, `attack`, `address`, `login`, `dhcp`, `air` | must |  |
+| `who` | text |  | the MAC or the address of a device; without it, everybody |
+| `what` | text |  | the number of a rule, the name of a list, a device: what the finding is about |
+| `note` | text |  |  |
 
 ## VpnPeer
 

@@ -58,9 +58,12 @@ NEW = {
         "networks[].welcome": "a welcome page",
         "exits": "the way out through a VPN provider",
     },
+    "0.6.0": {
+        "detection": "findings that are fine here",
+    },
 }
 # The steps of accounts.db and of a site's database that a version has.
-DATABASES = {"0.4.0": (1, 1), "0.4.1": (1, 1), "0.4.2": (1, 1), "0.4.3": (1, 1), "0.5.0": (2, 1), "0.5.1": (2, 1), "0.5.2": (2, 1), "0.5.4": (2, 1), "0.5.5": (2, 1), "0.5.6": (2, 1)}
+DATABASES = {"0.4.0": (1, 1), "0.4.1": (1, 1), "0.4.2": (1, 1), "0.4.3": (1, 1), "0.5.0": (2, 1), "0.5.1": (2, 1), "0.5.2": (2, 1), "0.5.4": (2, 1), "0.5.5": (2, 1), "0.5.6": (2, 1), "0.6.0": (2, 2)}
 
 
 def number(version: str) -> tuple[int, ...]:

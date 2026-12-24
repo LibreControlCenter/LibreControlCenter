@@ -9,6 +9,7 @@ its earlier states are not touched here: that is what the network is made of.
 from __future__ import annotations
 
 import datetime as dt
+import json
 from typing import Any
 
 from fastapi import Body, FastAPI, Request
@@ -26,7 +27,8 @@ def _where(macs: list[str], who: str) -> dict[str, tuple[str, list[str]]]:
     like = [f"%{m}%" for m in macs]
     return {"usage": (f"mac in {some}", macs), "here": (f"mac in {some}", macs), "names": (f"mac in {some}", macs), "known": (f"mac in {some}", macs),
             "events": (f"who = ? or who in {some} or {named}", [who, *macs, *like]),
-            "packets": (f"mac in {some} or who = ? or whom = ?", [*macs, who, who]), "log": (named, like)}
+            "packets": (f"mac in {some} or who = ? or whom = ?", [*macs, who, who]), "log": (named, like),
+            "findings": (f"whose in {some} or who = ?", [*macs, who])}
 
 
 def about(site: Any, store: Store, who: str) -> dict:
@@ -45,6 +47,8 @@ def about(site: Any, store: Store, who: str) -> dict:
         "traffic": [{"hour": at(h), "down": d, "up": u} for h, d, u in get("usage", "hour, down, up", "hour")],
         "names": [{"hour": at(h), "name": n, "times": a, "blocked": b} for h, n, a, b in get("names", "hour, name, asked, blocked", "hour, name")],
         "events": [{"at": at(t), "text": x} for t, x in get("events", "at, text", "at")],
+        "findings": [{"first": at(a), "last": at(z), "kind": k, "about": s, "severity": v, "times": n, "details": json.loads(e)}
+                     for a, z, k, s, v, n, e in get("findings", "first, last, kind, subject, severity, n, evidence", "first")],
         "refused": [dict(zip(PACKET, r)) | {"at": at(r[0]), "last": at(r[1])} for r in get("packets", ", ".join(PACKET), "at")],
         "log": [{"at": at(t), "device": d, "source": s, "text": x} for t, d, s, x in get("log", "at, device, source, text", "at")],
     }

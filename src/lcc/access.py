@@ -108,6 +108,8 @@ ROUTES = {
     "GET /api/sites/{site}/log/devices": "everyday",
     "GET /api/sites/{site}/log/told": "everyday",
     "GET /api/sites/{site}/attacks": "everyday",
+    "GET /api/sites/{site}/findings": "everyday",
+    "POST /api/sites/{site}/findings/{number}": "everyday",
     "GET /api/sites/{site}/clients/{who}/history": "look",
     "GET /api/sites/{site}/history": "look",
     "GET /api/sites/{site}/history/{commit}": "look",

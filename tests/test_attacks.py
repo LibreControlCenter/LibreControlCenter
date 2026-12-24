@@ -50,14 +50,14 @@ def picked(root, tmp_path, mode, *ignore):
 
 def test_which_attacks(root, tmp_path):
     watch = picked(root, tmp_path, "watch")
-    assert [x.split()[0] for x in watch] == ["alert"] * 3 and "sid:3;" in watch[0]
+    assert [x.split()[0] for x in watch] == ["alert"] * 3 and "sid:3;" in watch[0] and 'msg:"Sure: MALWARE-CNC for sure"' in watch[1]
     block = picked(root, tmp_path, "block", 44)               # 44 is not 4
     assert [x.split()[0] for x in block] == ["alert", "block"] and 'msg:"Cut off: MALWARE-CNC for sure"' in block[1]
 
 
 def test_what_a_line_says():
     f = attacks.finding("snort[7]: " + SEEN.format("Cut off: ", "192.168.20.41:38486", "203.0.113.80:80"))
-    assert f == {"sid": 24017, "cut": True, "kind": "malware", "what": "Possible malicious redirect - rebots.php", "proto": "tcp",
+    assert f == {"sid": 24017, "cut": True, "sure": True, "kind": "malware", "what": "Possible malicious redirect - rebots.php", "proto": "tcp",
                  "src": "192.168.20.41", "sport": 38486, "dst": "203.0.113.80", "dport": 80}
     six = attacks.finding("snort[7]: " + SEEN.format("", "2001:db8::5:443", "fd00::7:50000"))
     assert (six["src"], six["sport"], six["dst"], six["dport"], six["cut"]) == ("2001:db8::5", 443, "fd00::7", 50000, False)

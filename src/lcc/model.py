@@ -560,6 +560,30 @@ class Intrusion(Strict):
     ignore: list[int] = Field([], max_length=500)          # numbers of rules that are wrong here
 
 
+class Fine(Strict):
+    """Something that was found and is meant to be like that here: it is still
+    noted, but nobody is told and nothing is done about it."""
+    kind: Literal["malware", "attack", "address", "login", "dhcp", "air"]
+    who: str | None = None                 # the MAC or the address of a device; without it, everybody
+    what: str | None = Field(None, max_length=200)         # the number of a rule, the name of a list, a device: what the finding is about
+    note: str | None = Field(None, max_length=200)
+
+    @field_validator("who")
+    @classmethod
+    def _who(cls, value):
+        if value is None or MAC.match(value):
+            return value and value.lower()
+        try:
+            return str(ipaddress.ip_address(value))
+        except ValueError:
+            raise ValueError(f"{value!r} is neither a MAC nor an address") from None
+
+
+class Detection(Strict):
+    """What becomes of the findings (findings.py)."""
+    fine: list[Fine] = Field([], max_length=500)
+
+
 class AdBlocking(Strict):
     """Names of ad and tracking servers do not resolve (adblock-fast on the
     gateway, for every network that uses its DNS)."""
@@ -1148,6 +1172,7 @@ class Site(Strict):
     firewall: Firewall = Firewall()
     threat_blocking: ThreatBlocking = ThreatBlocking()
     intrusion: Intrusion = Intrusion()
+    detection: Detection = Detection()
     ad_blocking: AdBlocking = AdBlocking()
     routes: list[Route] = []
     ddns: list[DynamicName] = Field([], max_length=50)

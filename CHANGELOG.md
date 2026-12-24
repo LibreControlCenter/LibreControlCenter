@@ -4,6 +4,19 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
+## 0.6.0 (not released)
+
+- Known attacks, wishes for addresses on a blocklist, failed logins, foreign DHCP servers
+  and foreign access points come together as findings: one for each device and thing, with
+  how often it was seen, since when, and how sure it is. For programs at `/findings`; the
+  page will follow.
+- Two detectors that say the same about a device within an hour are told as "Two different
+  signs of malware".
+- `detection.fine` in the site says what is meant to be like that. It is still counted, and
+  nobody gets a message.
+- Known attacks that the rule itself is sure of are marked on the router in "Only tell" as
+  well. For that the changes have to be applied once.
+
 ## 0.5.7
 
 - Threat blocking tells when a device of yours wanted to reach an address on one of its
