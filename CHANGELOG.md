@@ -4,6 +4,15 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
+## 0.5.6 (2026-12-24)
+
+- "Device log" speaks in sentences: who joined or left which Wi-Fi, who logged in over SSH
+  and with which key, what was restarted, each with the names of today. The same within an
+  hour is one line with a count. A tap shows what the device wrote, word for word.
+- What is routine is left out and counted; "Routine lines" shows it. "Needs a look" shows
+  only what went wrong. A line that the controller does not know is always shown, as it is.
+- For programs, `/log/devices` still gives every line; the sentences are at `/log/told`.
+
 ## 0.5.5 (2026-12-24)
 
 Before you update: the project and its images are at `LibreControlCenter` on GitHub now.

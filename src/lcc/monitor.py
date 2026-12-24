@@ -308,6 +308,11 @@ class Monitor:
         site = as_it_is(site, states)
         return site, view(site, states, [], self.interval), {n: st.snap.get("netdevs", {}) for n, st in states.items() if st.snap}, self._polled.get(name)
 
+    def snaps(self, name: str) -> dict[str, dict]:
+        """What each device said last."""
+        with self._lock:
+            return {n: st.snap for n, st in self.state.get(name, {}).items() if st.snap}
+
     def live(self, name: str, site: Site) -> dict:
         with self._lock:
             states = dict(self.state.get(name, {}))

@@ -11,15 +11,14 @@ import {
   tint,
   nick,
   useApi,
-  useRef,
   useSaver,
   useState,
 } from "./base.js";
-import { Find, useBy } from "./filter.js";
+import { Find, setBy, useBy } from "./filter.js";
 import { Narrow, Page, useWide } from "./parts.js";
 import { Span, minute, span } from "./span.js";
 import { Flow, Strip, Way } from "./viz.js";
-import { loc, tr } from "./lang.js";
+import { loc, told, tr } from "./lang.js";
 
 const clock = (t) => new Date(t * 1000).toLocaleTimeString(loc);
 const when = (t) => {
@@ -340,35 +339,48 @@ export function FirewallLog({ route }) {
   );
 }
 
-const LEVEL = [
-  tr("Emergency"),
-  tr("Alert"),
-  tr("Critical"),
-  tr("Error"),
-  tr("Warning"),
-  tr("Notice"),
-  tr("Info"),
-  tr("Debug"),
-];
-const LEAST = [
-  ["3", tr("Errors")],
-  ["4", tr("Warnings and worse")],
-];
+// One thing that happened, or the same several times. Behind it is what the
+// device wrote, word for word.
+function Told({ r, device }) {
+  const got = { ...r.with };
+  if (got.sta) got.sta = person(got.sta, got.sta);
+  if (got.ip) got.ip = person(got.ip, got.ip);
+  const text = r.lines.at(-1)[2].replace(/^\[\s*\d+\.\d+\]\s*/, ""),
+    more = [
+      r.say ? told(r.more, got) : r.source,
+      told(r.why),
+      r.n > 1 && tr`${r.n.toLocaleString(loc)} times since ${when(r.since)}`,
+      device && r.device,
+    ].filter(Boolean);
+  return (
+    html`<details class=${"happened " + r.bad}>
+      <summary>
+        <time>${clock(r.at).slice(0, 5)}</time>
+        <span>
+          ${r.say ? html`<b>${told(r.say, got)}</b>` : html`<b translate="no">${text}</b>`}
+          ${more.length > 0 && html`<small>${more.join(", ")}</small>`}
+        </span>
+      </summary>
+      <pre class="raw">
+        ${r.lines.map(([at, source, x]) => `${clock(at)}  ${source ? source + ": " : ""}${x}`).join("\n")}
+      </pre>
+    </details>`
+  );
+}
 
 export function DeviceLog() {
-  const wide = useWide(),
-    by = useBy(),
+  const by = useBy(),
     [q, setQ] = useState(""),
-    top = useRef(null),
-    { all, err, got, picked, setPicked, limit, more } = useLog("devices", q, by);
-  const least = (n) => (got ? got.levels.filter(([l]) => l <= n).reduce((a, [, v]) => a + v, 0) : 0);
+    { all, err, got, picked, setPicked, more } = useLog("told", q, by),
+    show = (what) => setBy({ ...by, show: by.show === what ? "" : what });
+  let day = "";
   return (
     html`<${Page} title="Device log" side=${html`<${Span} />`}>
       <${Logs} at="devlog" />
       ${err && html`<p class="err">${err}</p>`}
       ${got && (
         html`
-          <div class="lead" ref=${top}>
+          <div class="lead">
             <${Strip}
               h=${56}
               label="Lines over time"
@@ -377,7 +389,7 @@ export function DeviceLog() {
               step=${(all || got).step}
               picked=${picked}
               onPick=${setPicked}
-              say=${(v) => `${v} ${v === 1 ? tr("line") : "lines"}`}
+              say=${(v) => `${v} ${v === 1 ? tr("line") : tr("lines")}`}
             />
           </div>
           <${Find}
@@ -386,37 +398,48 @@ export function DeviceLog() {
             onQ=${setQ}
             by=${by}
             facets=${[
-              ["level", tr("Level"), LEAST.map(([k, t]) => [k, t, least(+k)]).filter((x) => x[2] || by.level === x[0])],
               ["device", tr("Device"), got.devices.map(([k, n]) => [k, k, n])],
               ["source", tr("Program"), got.sources.map(([k, n]) => [k, k, n])],
             ]}
-            count=${got.graph.reduce((a, g) => a + g[1], 0).toLocaleString(loc)}
+            count=${got.total.toLocaleString(loc)}
           />
-          <div class="tbl">
-            ${got.rows.map((r, i) => {
-              const cls = "wr" + (r.level <= 3 ? " bad" : r.level === 4 ? " warn" : "");
-              return wide ? (
-                html`<div class=${cls} key=${i}>
-                  <time>${when(r.at)}</time>
-                  <small>${r.device}</small>
-                  <small title=${LEVEL[r.level]}>
-                    <b>${r.source}</b>
-                  </small>
-                  <p>${r.text}</p>
-                </div>`
-              ) : (
-                html`<div class=${cls} key=${i}>
-                  <small>
-                    <b>${r.source}</b>, ${r.device}
-                  </small>
-                  <time class="r">${when(r.at)}</time>
-                  <p>${r.text}</p>
-                </div>`
-              );
-            })}
-            ${!got.rows.length && html`<p class="hint none">Nothing was written down.</p>`}
+          <div class="choice">
+            <button type="button" aria-pressed=${by.show === "look"} onClick=${() => show("look")}>
+              Needs a look (${got.look.toLocaleString(loc)})
+            </button>
+            <button type="button" aria-pressed=${by.show === "all"} onClick=${() => show("all")}>
+              Routine lines (${got.routine.toLocaleString(loc)})
+            </button>
           </div>
-          ${got.rows.length >= limit && (
+          ${got.rows.map((r) => {
+            const d = new Date(r.at * 1000).toLocaleDateString(loc, { weekday: "long", day: "numeric", month: "long" }),
+              first = d !== day;
+            day = d;
+            return (
+              html`
+                ${first && (
+                  html`<h3 class="date" key=${d}>
+                    ${d}
+                  </h3>`
+                )}
+                ${r.routine ? (
+                  html`<div class="usual" key=${r.key}>
+                    <time>${clock(r.at).slice(0, 5)}</time>
+                    <pre>
+                      ${r.source ? r.source + ": " : ""}
+                      ${r.lines[0][2]}
+                    </pre>
+                  </div>`
+                ) : (
+                  html`<${Told} r=${r} device=${got.devices.length > 1} key=${r.key} />`
+                )}
+              `
+            );
+          })}
+          ${!got.rows.length && (
+            html`<p class="hint none">${by.show === "look" ? tr("Nothing needs a look.") : tr("Nothing happened.")}</p>`
+          )}
+          ${got.total > got.rows.length && (
             html`<button type="button" class="btn" onClick=${more}>
               Show more
             </button>`

@@ -26,6 +26,9 @@ const SERVER = lang === "de" ? await (await fetch(new URL("./de-server.json", im
 /** @type {{ WRONG?: string[][] }} */
 const { WRONG = [] } = lang === "de" ? await import("./de-wrong.js") : {};
 
+/** @type {{ SAID?: Record<string, string> }} */
+const { SAID: SPOKEN = {} } = lang === "de" ? await import("./de-said.js") : {};
+
 // How dates and numbers are written.
 export const loc = lang === "de" ? "de-DE" : "en-GB";
 
@@ -66,6 +69,18 @@ export function fromServer(text) {
   }
   return text;
 }
+
+// A line of a device's log: the sentence and what goes into it come apart.
+// Some of that are words of ours too, "Wi-Fi, encrypted DNS".
+/** @type {(text: string, got?: Record<string, string>) => string} */
+export const told = (text, got = {}) => {
+  const to = (/** @type {string} */ s) => (Object.hasOwn(SPOKEN, s) ? SPOKEN[s] : s),
+    out = to(text).replace(
+      /\{(\w+)\}/g,
+      (_, k) => (k === "what" ? got[k].split(", ").map(to).join(", ") : got[k]) ?? "",
+    );
+  return lang === "xx" && out ? `⟦${out}⟧` : out;
+};
 
 // And what it answers when something cannot be. The one with the most words of
 // its own fits best: "{0}: {1}" would take nearly everything.

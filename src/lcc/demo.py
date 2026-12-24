@@ -193,6 +193,21 @@ def refused(site: Site, rnd: random.Random) -> str:
             f"PROTO={'UDP' if port in (53, 123) else 'TCP'} SPT={rnd.randint(30000, 60000)} DPT={port}")
 
 
+def spoken(now: float) -> list[tuple[float, int, str]]:
+    """What a router writes of its own accord on a day, made up."""
+    thing, at, out = "02:c1:00:00:00:04", "phy0-ap0", []
+    for ago in (20 * 3600, 5 * 3600, 4.5 * 3600, 4.2 * 3600, 700):                 # a thing with a bad link
+        out += [(now - ago - 40, 5, f"hostapd: {at}: AP-STA-DISCONNECTED {thing}"),
+                (now - ago - 40, 6, f"hostapd: {at}: STA {thing} IEEE 802.11: disassociated due to inactivity"),
+                (now - ago, 6, f"hostapd: {at}: STA {thing} IEEE 802.11: authenticated"),
+                (now - ago, 6, f"hostapd: {at}: STA {thing} IEEE 802.11: associated (aid 1)"),
+                (now - ago, 5, f"hostapd: {at}: AP-STA-CONNECTED {thing} auth_alg=open"),
+                (now - ago, 5, f"hostapd: {at}: EAPOL-4WAY-HS-COMPLETED {thing}")]
+    out += [(now - k * 600, 4, "odhcpd[1]: No default route present, setting ra_lifetime to 0!") for k in range(1, 60)]
+    return out + [(now - 2 * 3600, 5, "dropbear[7]: Bad password attempt for 'root' from 192.168.10.163:50000"),
+                  (now - 3 * 3600, 5, "lcc-apply: kept: all of it"), (now - 3 * 3600, 5, "lcc-apply: look: Looking what is different")]
+
+
 def remember(store, site: Site) -> None:
     """Five made-up weeks: most devices sleep at night, some are always there,
     each uses the line in its own way."""
@@ -228,6 +243,7 @@ def remember(store, site: Site) -> None:
     lines = sorted((now - rnd.random() ** 1.4 * day, 4, refused(site, rnd)) for _ in range(420))
     lines += [(now - ago, 5, text) for ago, text in [(13 * hour, "netifd: Interface 'wan' is now down"), (13 * hour - 60, "netifd: Interface 'wan' is now up"),
                                                      (4 * hour, "dnsmasq[1]: started, version 2.92 cachesize 1000"), (900, "hostapd: phy1-ap0: AP-STA-CONNECTED 02:c1:00:00:00:02")]]
+    lines += spoken(now)
     Logs().take(site, store, gw, {"lines": lines, "last": 1, "missed": 0},
                 [{"mac": c.mac, "ip": site.client_ip(c.name), "name": c.name} for c in site.clients], 11 * day, now)
     found = [(d * day, f'[1:{sid}:3] "{what}" [Classification: x] [Priority: 1] {{TCP}} {a} -> {b}') for d, sid, what, a, b in (
