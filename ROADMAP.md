@@ -170,7 +170,7 @@ Still to do for that:
 
 - somebody to turn to: `tools/release.sh` puts a release together, with notes, a
   list of everything in it and a signature, and `SECURITY.md` says how to report
-  a fault. No release is public yet, and nobody has promised support for a time;
+  a fault. Releases are public since 0.5.5, but nobody has promised support for a time;
 - the company's login tried with Entra ID. With Keycloak it is (`tools/company.py`);
 - more hardware: tried on one router model and a virtual one so far;
 - a review of the security by somebody from outside;
@@ -202,9 +202,7 @@ Found by going through the code for it on 2026-12-23:
 - `test_a_controller_that_never_met_the_device` failed once on 2026-12-23 beside
   other tests; what it said then was not kept. Two mistakes were found while looking
   for the cause and are fixed: two pages at once asked the device twice, and what a
-  device said could be read half written. 120 runs, 20 at a time, passed since;
-- the crawl, the image and the virtual routers on every pull request. The quick
-  checks run there (`.github/workflows/checks.yaml`), the rest by hand on one PC.
+  device said could be read half written. 120 runs, 20 at a time, passed since.
 
 Found by reading lists that others wrote from start to end and holding each
 point against the code, on 2026-12-23. The lists: the requirements of the German
