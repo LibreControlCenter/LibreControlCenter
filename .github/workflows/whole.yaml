@@ -1,0 +1,49 @@
+# The parts of tools/gate.sh that the quick checks leave out: every control on
+# every page, the images for both kinds of processor, and the failures on a
+# virtual router. A release still has to pass tools/gate.sh as a whole.
+name: whole
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: whole-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  part:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [crawl, image, lab]
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      PYTHON: ${{ github.workspace }}/../venv/bin/python
+      WORKERS: "2"          # four cores, and each router wants two
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: What it needs
+        run: |
+          uv venv --quiet --python 3.13 ../venv
+          uv pip install --quiet --python ../venv/bin/python -r requirements.txt -r tests/requirements.txt
+          sudo apt-get -qq update
+          case "${{ matrix.part }}" in
+            crawl) ../venv/bin/playwright install --with-deps chromium ;;
+            image) sudo apt-get -qq install -y qemu-user-static >/dev/null ;;
+            lab)
+              sudo apt-get -qq install -y qemu-system-x86 qemu-utils bubblewrap mosquitto-clients >/dev/null
+              ../venv/bin/ansible-galaxy collection install -r requirements.yml
+              sudo chmod 666 /dev/kvm ;;
+          esac
+          sudo -n sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 || true
+          git config --global init.defaultBranch main
+      - name: Check
+        run: PATH="$(dirname "$PYTHON"):$PATH" tools/gate.sh "${{ matrix.part }}"
+      - name: What it said
+        if: always()
+        run: tail -n 150 ~/.local/state/lcc-gate/*.log

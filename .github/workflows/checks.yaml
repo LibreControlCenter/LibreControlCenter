@@ -1,6 +1,6 @@
-# The quick checks for every pull request. The crawl, the image, the router's own
-# tools in a box (tests/box) and the virtual routers want more than a machine at
-# GitHub has: `tools/gate.sh` before a release runs all of it.
+# The quick checks for every pull request. whole.yaml has the crawl, the image and
+# the virtual routers. The router's own tools in a box (tests/box) are only in
+# `tools/gate.sh`, which runs all of it before a release.
 name: checks
 on:
   pull_request:
