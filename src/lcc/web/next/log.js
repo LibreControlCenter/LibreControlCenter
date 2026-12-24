@@ -43,7 +43,7 @@ const KINDS = [
   ["load", tr("Heat and full storage"), "heat", tr("Above the limits below")],
   ["firmware", tr("New firmware"), "up", tr("Looked for once a day")],
   ["applied", tr("Changes"), "check", tr("Applied, or gone back")],
-  ["attack", tr("Known attacks"), "shield", tr("Found by the router, if it looks for them")],
+  ["attack", tr("Known attacks"), "shield", tr("Found by the router, or on the way to a blocked address")],
   ["login", tr("Failed logins"), "lock", tr("Several within 10 minutes, at a device or at this page")],
   ["air", tr("Foreign access points"), "wifi", tr("One that is not yours uses the name of your Wi-Fi")],
   [

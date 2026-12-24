@@ -4,6 +4,15 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
+## 0.5.7
+
+- Threat blocking tells when a device of yours wanted to reach an address on one of its
+  lists: a message of the kind "Known attacks". That is how a device with malware on it
+  gives itself away. Not every list works in that direction.
+- It blocks whoever fails to log in to the router three times, for 24 hours. Until now one
+  opened connection was enough, without any attempt to log in, and it was for good. Whom it
+  has on its list for good from before stays there until you take them off.
+
 ## 0.5.6 (2026-12-24)
 
 - "Device log" speaks in sentences: who joined or left which Wi-Fi, who logged in over SSH

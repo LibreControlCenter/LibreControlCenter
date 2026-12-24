@@ -31,8 +31,9 @@ OWN = {"lcc banned:": ("Banned device", "drop"), "lcc waiting:": ("Waiting to be
        "lcc paused:": ("Paused", "reject"), "lcc time used up:": ("Time used up", "reject"),
        "lcc ha blocked:": ("Blocked by Home Assistant", "reject"), "lcc foreign DHCP:": ("Foreign DHCP server", "drop")}
 PROTO = {"1": "icmp", "2": "igmp", "58": "icmpv6"}
-# Somebody at the door of a device who did not get in: dropbear and LuCI.
-WRONG = re.compile(r"^(?:dropbear\[\d+\]: (?:Bad password attempt|Login attempt|Exit before auth)|luci: failed login).*?from <?([0-9a-fA-F.:]+?)(?::\d+)?>?(?::? |$)")
+# Somebody at the door of a device who did not get in: dropbear and LuCI. Who says
+# no name only looked whether there is a door.
+WRONG = re.compile(r"^(?:dropbear\[\d+\]: (?:Bad password attempt|Login attempt|Exit before auth(?= from <[^>]*>: \(user ))|luci: failed login).*?from <?([0-9a-fA-F.:]+?)(?::\d+)?>?(?::? |$)")
 MANY, WITHIN, AGAIN = 5, 600, 3600
 TOGETHER = 3600                           # seconds between two of the same that are told as one
 
@@ -114,6 +115,8 @@ class Logs:
                 p |= {"who": name(by_mac.get(p["mac"]) or by_ip.get(p["src"])), "whom": name(by_ip.get(p["dst"])), "line": text[:500]}
                 packets.append((int(at), device, p))
                 if p["why"] == "lcc foreign DHCP:" and at > now - WITHIN and (e := self._stopped(site, store, device, p, now)):
+                    events.append(e)
+                if at > now - WITHIN and (e := self._attacks.listed(site, store, p, now)):
                     events.append(e)
                 continue
             what, _, rest = text.partition(": ")

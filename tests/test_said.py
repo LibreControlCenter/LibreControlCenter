@@ -60,6 +60,12 @@ def test_what_restarted_is_said_in_words():
     assert told("lcc-apply", "reload: Restarting what changed: wireless dhcp newpart")[0] == "Restarted for new settings: Wi-Fi, addresses and names, newpart"
 
 
+def test_whom_the_threat_blocking_has_on_its_list():
+    day = sentence("banIP-1.9.2-r6", "add IP '192.168.10.5' (cnt: 3, expiry: 24h) to blocklist.v4 Set", {"192.168.10.5": "nas"}.get, lambda i: (i, ""), {})
+    assert (day["say"], day["with"]["ip"], day["with"]["time"]) == ("{ip} is on the threat blocking's own list for {time}", "nas", "24h")
+    assert routine("banIP-1.9.2-r6", "add IP '192.168.10.5' (cnt: 1, expiry: 0) to blocklist.v4 Set")            # the next line says it
+
+
 def test_a_sentence_wins_over_routine():
     """A line that says something may not disappear because a routine pattern fits it too."""
     assert not routine("banIP-1.9.2-r6", "finish banIP processing")

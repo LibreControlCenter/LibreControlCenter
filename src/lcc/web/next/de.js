@@ -2402,7 +2402,8 @@ export default {
   "Rule {0}": "Regel {0}",
   "Number of a rule": "Nummer einer Regel",
   "A number, like 24017.": "Eine Zahl, zum Beispiel 24017.",
-  "Found by the router, if it looks for them": "Vom Router gefunden, wenn er danach sucht",
+  "Found by the router, or on the way to a blocked address":
+    "Vom Router gefunden, oder auf dem Weg zu einer gesperrten Adresse",
   "Keep ours": "Unseres behalten",
   "Stay as they are here": "Bleiben hier, wie sie sind",
   "Sign in with a passkey": "Mit Passkey anmelden",

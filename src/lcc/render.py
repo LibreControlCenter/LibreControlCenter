@@ -1197,7 +1197,10 @@ def banip(c: Ctx) -> list[dict]:
     if t.countries:
         opts["ban_country"] = t.countries
     six = [f"{n}6" for n, w in c.dev.lines.items() if w.ipv6]
-    opts |= {"ban_logterm": ["Exit before auth from", "luci: failed login"],
+    # Who tried to log in, and not who only opened a connection: a look whether the
+    # port answers is no attack. One line for each connection, or it counts double.
+    opts |= {"ban_logterm": ["Exit before auth from .*(user ", "Login attempt for nonexistent user from", "luci: failed login"],
+             "ban_logcount": 3, "ban_nftexpiry": "24h",
              "ban_fetchcmd": "uclient-fetch", "ban_protov4": 1, "ban_ifv4": list(c.dev.lines),
              "ban_protov6": 1 if six else 0, "ban_ifv6": six,
              "ban_dev": [*c.dev.ways, *(e.name for _, e in ways_out(c.site))], "ban_loginbound": 1 if c.site.firewall.log else 0, "ban_logoutbound": 1 if c.site.firewall.log else 0}

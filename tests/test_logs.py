@@ -1,5 +1,6 @@
 """The devices' own logs: what the firewall refused, and who tried to get in."""
 
+import re
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +16,8 @@ from lcc.render import render
 from lcc.server import Config, create_app
 from lcc.store import MOST, Store
 from lcc.transport import Ssh
+from lcc.words import german
+from test_links import section
 
 DEMO = Path(__file__).parent.parent / "examples" / "demo"
 THERMO = "02:00:00:00:00:30"
@@ -164,6 +167,30 @@ def test_somebody_at_the_door(site, text):
 def test_nobody_is_blamed_for_getting_in(site):
     ok = "dropbear[2]: Pubkey auth succeeded for 'root' with ssh-ed25519 key SHA256:x from 192.168.10.5:50000"
     assert not take(site, Store(), *[ok] * 30)
+    # Whether the port answers, and gone again: nobody tried to log in.
+    assert not take(site, Store(), *["dropbear[2]: Exit before auth from <192.168.20.41:50000>: Exited normally"] * 30)
+
+
+def test_who_wants_to_go_where_the_threat_blocking_lets_nobody_go(site):
+    store, logs = Store(), Logs()
+    out = line("banIP/outbound/reject/feodo.v4: ")
+    e, = take(site, store, out, out, line("banIP/inbound/drop/dshield.v4: "), line("banIP/outbound/reject/blocklist.v4: "), logs=logs)
+    assert e["kind"] == "attack" and e["level"] == "bad" and e["text"].endswith(" wanted to reach 8.8.8.8, which is on the blocklist feodo, and was stopped")
+    assert german(e["text"]).endswith(" wollte zu 8.8.8.8, das auf der Sperrliste feodo steht, und wurde aufgehalten")
+    assert not take(site, store, out, logs=logs)                           # once is enough
+    assert len(take(site, store, out.replace("feodo", "threat"), logs=logs)) == 1
+    # Some lists have private ranges on them: a printer in the next network is no malware.
+    assert not take(site, Store(), line("banIP/outbound/reject/feodo.v4: ", OUT.replace("8.8.8.8", "10.1.2.3")))
+
+
+def test_who_only_looked_whether_there_is_a_door_is_not_blocked(site):
+    opts = section(next(f for f in render(site, "gw", load_facts(DEMO)["gw"]) if f.dest == "/etc/config/banip").content, "banip", "global")
+    hits = lambda text: sum(bool(re.search(t.replace("(", r"\("), text)) for t in opts["ban_logterm"])                 # noqa: E731
+    assert hits("dropbear[2]: Exit before auth from <192.168.20.41:50000>: Exited normally") == 0
+    assert hits("dropbear[2]: Exit before auth from <192.168.20.41:50000>: (user 'root', 0 fails): Disconnect received") == 1
+    assert hits("dropbear[2]: Login attempt for nonexistent user from 192.168.20.41:50000") == 1
+    assert hits("luci: failed login on /admin for root from 192.168.20.41") == 1
+    assert int(opts["ban_logcount"]) == 3 and opts["ban_nftexpiry"] == "24h"
 
 
 def test_the_log_is_read_on_from_where_it_was(site, tmp_path):

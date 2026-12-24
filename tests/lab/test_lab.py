@@ -2104,6 +2104,19 @@ pidof avahi-daemon >/dev/null && echo mdns; ip link show vpn >/dev/null 2>&1 && 
 nslookup ads.example 127.0.0.1 2>&1 | grep -qE 'Address.*0\\.0\\.0\\.0|NXDOMAIN' && nslookup -type=a ads.example 127.0.0.1 2>&1 | grep -q 'can.t find\\|NXDOMAIN\\|0.0.0.0' && [ -s "$(uci -q get dhcp.@dnsmasq[0].serversfile)" ] && echo ads"""
 
 
+# Three who stand at the door: one only looks, one tries twice, one three times.
+KNOCK = r"""
+say() { logger -p authpriv.info -t "dropbear[$1]" "$2"; }
+for i in $(seq 30); do logread | grep -q 'start detached banIP log service' && break; sleep 1; done; sleep 2
+for i in 1 2 3 4 5; do say $i "Exit before auth from <192.0.2.51:400$i>: Exited normally"; done
+for i in 1 2; do say $i "Exit before auth from <192.0.2.52:400$i>: (user 'root', 0 fails): Disconnect received"; done
+say 1 "Exit before auth from <192.0.2.53:4001>: (user 'root', 3 fails): Max auth tries reached"; say 2 "Login attempt for nonexistent user from 192.0.2.53:4002"
+logger -t luci "failed login on / for root from 192.0.2.53"
+for i in $(seq 15); do nft list set inet banIP blocklist.v4 | grep -q 2.53 && break; sleep 1; done
+nft list set inet banIP blocklist.v4 | tr '\n' ' '; echo; logread | grep "add IP"; cat /etc/banip/banip.blocklist
+"""
+
+
 def everything_on(home):
     """All of it in one go, looked at, and switched off again."""
     out, phone = {}, None
@@ -2124,6 +2137,7 @@ def everything_on(home):
         while time.time() < end and len(seen := set(home.router.ssh(SEEN, check=False).split())) < 5:
             time.sleep(3)
         out["seen on"], out["probe on"] = seen, home.probe()
+        out["knocked"] = home.router.ssh(KNOCK, 60, check=False)
         out["dialled"] = dict(x.split() for x in phone.ssh(dial, 90, given=conf).splitlines() if x.endswith((" ok", " no")))
         out["wg"] = home.router.ssh("wg show; logread | tail -n 40 | cut -c1-200; tc qdisc show; cat /etc/config/adblock-fast; uci show dhcp | head -20; ls /var/run/adblock-fast; /etc/init.d/banip status", check=False)
         # The next apply finds all of it as it was left.
@@ -2160,6 +2174,13 @@ def test_what_is_switched_on_works(everything_on):
     assert everything_on["probe on"] == FINE
     j = everything_on["again"]
     assert j["state"] == "ok" and not j["result"]["gw"]["write"], j["log"][-1500:]
+
+
+@pytest.mark.xdist_group("features")
+def test_three_failed_logins_are_blocked_for_a_day(everything_on):
+    got = everything_on["knocked"]
+    assert re.search(r"192\.0\.2\.53 timeout (24h|1d) expires", got) and "(cnt: 3, expiry: 24h) to blocklist.v4" in got, got
+    assert "192.0.2.51" not in got and "192.0.2.52" not in got and "local blocklist" not in got, got
 
 
 @pytest.mark.xdist_group("features")

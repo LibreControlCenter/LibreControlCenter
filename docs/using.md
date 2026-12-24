@@ -169,6 +169,14 @@ which address was at the other end and what the attack is.
   port forward leads in. Is that forward still needed, and is the program up to date?
 - It is wrong, and the device is fine: "Do not look for it".
 
+A message can also say that a device of yours wanted to reach an address on a blocklist. The
+threat blocking stopped it on the way there. Once can be a link or an
+advertisement. Again and again it is a program on the device: treat it like malware.
+
+Whoever fails to log in to the router three times is on the threat blocking's own list for
+24 hours. It only counts on the internet side: a device of yours still gets to the router.
+You get a message about it instead ("Failed logins"), and can ban the device.
+
 ### The controller itself is off
 
 The network goes on without it. Only changes, history and new logins wait.

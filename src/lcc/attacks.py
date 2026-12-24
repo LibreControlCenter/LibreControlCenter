@@ -20,6 +20,8 @@ from .store import Store
 
 LINE = re.compile(r'^snort\[\d+\]: \[(?:1):(?P<sid>\d+):\d+\] "(?P<cut>Cut off: )?(?P<kind>[A-Z][A-Z-]*) (?P<what>.*?)" .*?'
                   r"\{(?P<proto>[^}]+)\} (?P<src>\S+) -> (?P<dst>\S+)$")
+# What banIP writes about somebody inside. Its own list of who failed to log in is not one of the known.
+LISTED = re.compile(r"^banIP/outbound/\w+/(?!blocklist|allowlist)([\w-]+)\.v[46]")
 MALWARE = ("MALWARE", "EXPLOIT-KIT", "INDICATOR-COMPROMISE", "PUA")
 AGAIN, MOST = 6 * 3600, 20                 # seconds until the same is told again; messages an hour, whoever scans
 
@@ -69,19 +71,41 @@ def words(f: dict) -> str:
     return f"Attack on {f['who']} from {f['other']}: {f['what']}{end}"
 
 
+def _outside(address: str) -> bool:
+    try:
+        return ipaddress.ip_address(address).is_global
+    except ValueError:
+        return False
+
+
 class Told:
     def __init__(self) -> None:
-        self._last: dict[tuple[str, str, int], float] = {}
+        self._last: dict[tuple[str, str, int | str], float] = {}
         self._lock = threading.Lock()
 
-    def tell(self, site: Site, store: Store, f: dict, by_ip: dict[str, dict], now: float) -> dict | None:
-        f = sides(site, f, by_ip)
-        key = (site.id, f["ip"], f["sid"])
+    def _new(self, site: Site, ip: str, what: int | str, now: float) -> bool:
+        key = (site.id, ip, what)
         with self._lock:
             self._last = {k: t for k, t in self._last.items() if t > now - AGAIN}
             if key in self._last or sum(k[0] == site.id and t > now - 3600 for k, t in self._last.items()) >= MOST:
-                return None
+                return False
             self._last[key] = now
+        return True
+
+    def listed(self, site: Site, store: Store, p: dict, now: float) -> dict | None:
+        """One of ours wanted to go where the threat blocking lets nobody go: that is how
+        a device with malware on it gives itself away. Some lists have private ranges
+        on them as well, and nobody bad is there."""
+        m = LISTED.match(p["why"])
+        if not m or not _outside(p["dst"]) or not self._new(site, p["src"], m[1], now):
+            return None
+        return store.event("attack", f"{p['who'] or p['src']} wanted to reach {p['dst']}, which is on the blocklist {m[1]}, and was stopped",
+                           "bad", p["mac"] or None, now, ip=p["src"], other=p["dst"], list=m[1])
+
+    def tell(self, site: Site, store: Store, f: dict, by_ip: dict[str, dict], now: float) -> dict | None:
+        f = sides(site, f, by_ip)
+        if not self._new(site, f["ip"], f["sid"], now):
+            return None
         return store.event("attack", words(f), "bad", f["mac"], now, sid=f["sid"], ip=f["ip"], other=f["other"])
 
 
