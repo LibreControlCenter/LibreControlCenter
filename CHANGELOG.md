@@ -55,6 +55,18 @@ sites; the way back is in `docs/operating.md`, "A new version".
 - The device log does not warn of a key that the radio did not take if the client came in
   all the same: with fast roaming it is there a moment before the client is.
 
+- "Clients do not reach each other" holds between 2.4 and 5 GHz too. Until now it held only
+  among those on the same band. Two access points that are linked by cable still let guests
+  of the one reach guests of the other.
+- "Look at the air" knows how strong a channel may send in your country. From channel 149 on
+  that is a tenth of the rest in much of Europe, and such a channel was recommended because
+  it was empty. "Automatic" does not go there any more in those countries.
+- A change is not taken back any more because a radio is still looking for a channel or
+  waiting for weather radar. That hit Wi-Fis which are only on that radio.
+- The usage counter gets the buffer it asks for, and misses no connections on a busy line.
+- A redirect without an address behind it, as for making everybody ask the router for names,
+  counts for IPv6 as well if it is for one of your own networks.
+
 ## 0.5.6 (2026-12-24)
 
 - "Device log" speaks in sentences: who joined or left which Wi-Fi, who logged in over SSH

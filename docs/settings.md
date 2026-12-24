@@ -478,7 +478,7 @@ the one link. Who has both uses the cable while it is there.
 | `encryption` | `sae`, `sae-mixed`, `psk2+ccmp`, `psk2`, `psk-mixed`, `owe`, `none`, `wpa3`, `wpa3-mixed`, `wpa2+ccmp` | `sae-mixed` |  |
 | `key` | text |  | of the password ones |
 | `hidden` | yes or no | no |  |
-| `isolate` | yes or no | no | clients do not reach each other |
+| `isolate` | yes or no | no | clients do not reach each other, except from one access point to another |
 | `ieee80211w` | number |  | protected management frames: 0 off, 1 can, 2 must |
 | `fast_roaming` | yes or no | no | 802.11r/k/v. With 802.1X only k and v: r would let somebody whose login was revoked walk on to the next access point. |
 | `enabled` | yes or no | yes |  |

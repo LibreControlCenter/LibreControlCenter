@@ -67,6 +67,19 @@ settle() {
 	done
 }
 
+# netifd only looks at this when a Wi-Fi comes up: one that is already on the
+# air would go on letting its people through to the other radio.
+apart() {
+	# shellcheck disable=SC2016
+	ucode -e 'let fs = require("fs"), u = require("uci").cursor();
+		for (let name, r in require("ubus").connect().call("network.wireless", "status") ?? {})
+			for (let i in r.interfaces ?? [])
+				for (let p in [i, ...(i.vlans ?? [])]) {
+					let f = `/sys/class/net/${p.ifname}/brport/isolated`, want = u.get("wireless", p.section, "bridge_isolate") == "1" ? "1" : "0";
+					if (p.ifname && p.section && fs.access(f) && trim(fs.readfile(f)) != want) fs.writefile(f, want);
+				}'
+}
+
 # netifd does not see it when only who may dial in has changed: somebody who
 # was locked out would stay in until the next restart.
 peers() {
@@ -174,7 +187,7 @@ for svc in "$@"; do
 	*)        echo "unknown: $svc" >> "$LOG" ;;
 	esac >> "$LOG" 2>&1
 	# What comes next builds on them.
-	case "$svc" in network) settle 6 ;; wireless) settle 30 ;; esac
+	case "$svc" in network) settle 6 ;; wireless) settle 30; apart >> "$LOG" 2>&1 ;; esac
 done
 
 echo "$(date +%T) done" >> "$LOG"

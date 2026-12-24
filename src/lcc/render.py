@@ -93,6 +93,14 @@ def _fw_options(site: Site, r) -> dict:
     return out
 
 
+def _both(site: Site, r) -> dict:
+    """What our own networks ask and the router answers itself (DNS) counts for IPv6 as well.
+    fw4 takes IPv4 alone if nobody says so, and whoever asks over IPv6 gets past it."""
+    o = r.options
+    ours = o.get("src") in {n.name for n in site.networks}
+    return {"family": "any"} if ours and not {"dest_ip", "src_dip", "src_ip", "ipset"} & set(o) and o.get("target", "DNAT") == "DNAT" else {}
+
+
 # --- network -------------------------------------------------------------------
 
 # Spanning tree. A port that comes up is listened to for twice the delay before
@@ -407,7 +415,7 @@ def _dns_redirects(site: Site) -> list[dict]:
     """The way there: a client's own, then its group's, then its network's."""
     def rule(name, zone, port, macs=None):
         return {"type": "redirect", "name": re.sub(r"[^A-Za-z0-9]", "_", name).lower(), "options": {
-            "name": name, "src": zone, **({"src_mac": macs} if macs else {}), "proto": ["tcp", "udp"],
+            "name": name, "family": "any", "src": zone, **({"src_mac": macs} if macs else {}), "proto": ["tcp", "udp"],
             "src_dport": 53, "dest_port": port, "target": "DNAT"}}
     out: list[list[dict]] = [[], [], []]
     ways, port_of = {}, {(ads, tuple(servers)): port for port, ads, servers, _ in dns_views(site)}
@@ -573,10 +581,14 @@ def ddns(c: Ctx) -> list[dict]:
     return out
 
 
+NLBW_BUFFER = 524288
+COUNTS = f"/etc/sysctl.d/20-{NS}-counts.conf"
+
+
 def nlbwmon(c: Ctx) -> list[dict]:
     # In memory only: the controller keeps the history.
     return [{"type": "nlbwmon", "options": {
-        "netlink_buffer_size": 524288, "commit_interval": "24h", "refresh_interval": "30s",
+        "netlink_buffer_size": NLBW_BUFFER, "commit_interval": "24h", "refresh_interval": "30s",
         "database_directory": "/var/lib/nlbwmon", "database_generations": 2, "database_interval": "1",
         "database_limit": 10000, "protocol_database": "/usr/share/nlbwmon/protocols",
         "local_network": [str(n.address.network) for n in c.site.networks]}}]
@@ -629,6 +641,9 @@ def in_order(wlans: list) -> list:
     return sorted(wlans, key=lambda w: (bool(w.hours or w.toggle), w.encryption in WPA2_PERSONAL))
 
 
+# Where 5 GHz from channel 149 on is for gadgets, with 14 dBm at most and not 23 and
+# more (wireless-regdb). Automatic goes by how empty a channel is, not by how far it gets.
+WEAK_149 = frozenset("AD AL AT BA BE BG CH CY CZ DE DK EE ES FI FR GR HR HU IE IL IS IT LI LT LU LV MC MD ME MK MT NL NO PL PT RO SE SI SK ZA".split())
 WEEK = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
@@ -644,6 +659,9 @@ def wireless(c: Ctx) -> list[dict]:
                 "htmode": of("htmode"), "country": wifi.country, "cell_density": 0}
         if of("power") is not None:
             opts["txpower"] = of("power")
+        if band == "5g" and of("channel") == "auto" and wifi.country in WEAK_149:
+            # 132 at 80 MHz reaches into what is as weak.
+            opts["channels"] = ["36-64", "100-128" if int(re.sub(r"\D", "", of("htmode")) or 20) >= 80 else "100-140"]
         if own and own.off:
             opts["disabled"] = 1
         out.append({"type": "wifi-device", "name": f"radio_{band}", "options": opts})
@@ -672,7 +690,7 @@ def wireless(c: Ctx) -> list[dict]:
             if w.ieee80211w is not None:
                 opts["ieee80211w"] = w.ieee80211w
             if w.isolate:
-                opts["isolate"] = 1
+                opts |= {"isolate": 1, "bridge_isolate": 1}      # on its own radio, and from one radio to the other
             if w.fast_roaming and w.enterprise:
                 opts |= {"ieee80211k": 1, "bss_transition": 1}
             elif w.fast_roaming:
@@ -708,7 +726,7 @@ def wireless(c: Ctx) -> list[dict]:
         ifaces = [f"wifi_{w.id}_{b}" for w in _wlans(c) if w.assign_network and w.isolate == bool(isolate) for b in w.bands]
         for n in c.site.networks if ifaces else []:
             out.append({"type": "wifi-vlan", "name": f"vlan_{n.name}{'_isolated' if isolate else ''}", "options": {
-                "iface": ifaces, "name": f"v{n.vlan}", "vid": n.vlan, "network": n.name, "isolate": isolate}})
+                "iface": ifaces, "name": f"v{n.vlan}", "vid": n.vlan, "network": n.name, "isolate": isolate, "bridge_isolate": isolate}})
     return out
 
 
@@ -939,7 +957,7 @@ def firewall(c: Ctx) -> list[dict]:
     for r in site.firewall.redirects:
         if not _names_nobody(site, r):
             out.append({"type": "redirect", "name": r.id,
-                        "options": _fw_options(site, r)})
+                        "options": _both(site, r) | _fw_options(site, r)})
     out += guard
     out.append({"type": "include", "name": "lcc_cut", "options": {
         "type": "script", "path": f"/etc/{NS}/cut.sh", "fw4_compatible": 1}})
@@ -1410,7 +1428,7 @@ def own_list(c: Ctx, files: list[File]) -> str:
                                             f"/etc/{NS}/welcome.json", f"/etc/{NS}/welcome.uc", f"/etc/init.d/{NS}-welcome",
                                             f"/usr/lib/sqm/{NS}.qos", *(f"/etc/{NS}/intrusion{x}" for x in ("", ".sh", ".lua", ".caps")), f"/etc/init.d/{NS}-intrusion",
                                             f"/etc/{NS}/lists.sh", f"/etc/init.d/{NS}-lists",
-                                            f"/etc/{NS}/guard.nft", f"/etc/{NS}/stand.sh", f"/etc/init.d/{NS}-stand", f"/etc/hotplug.d/iface/90-{NS}-here"}
+                                            f"/etc/{NS}/guard.nft", COUNTS, f"/etc/{NS}/stand.sh", f"/etc/init.d/{NS}-stand", f"/etc/hotplug.d/iface/90-{NS}-here"}
     out = [f"file {f.dest}" for f in files if f.dest in mine or f.dest.startswith((f"/etc/{NS}/uci.d/", f"/etc/{NS}/spare/"))]
     pk = c.site.packages.get(c.dev.role)
     theirs = tuple(p.partition("-")[0] for p in (pk.install if pk else []))      # what the site has for itself stays
@@ -1500,7 +1518,7 @@ def packages(site: Site, role: str) -> tuple[list[str], list[str]]:
 
 # --- all files of a device -----------------------------------------------------
 
-ORDER = ["own", "system", "dropbear", "network", "credentials", "radius", "wireless", "ports", "hours", "dhcp", "firewall", "cut", "lines", "dial", "welcome",
+ORDER = ["own", "sysctl", "system", "dropbear", "network", "credentials", "radius", "wireless", "ports", "hours", "dhcp", "firewall", "cut", "lines", "dial", "welcome",
          "adblock-fast", "rpcd", "avahi", "banip", "sqm", "bridge", "intrusion", "lists", "stand"]      # what lcc-reload restarts, one after the other
 
 
@@ -1582,7 +1600,8 @@ def _files(site: Site, device: str, facts: dict | None = None, standing: bool = 
         if site.ddns:
             files.append(uci("/etc/config/ddns", ddns(c), ["service:ddns"], True))
         if site.counts:
-            files.append(uci("/etc/config/nlbwmon", nlbwmon(c), ["service:nlbwmon"]))
+            files += [File(COUNTS, f"# {MANAGED}\n# As much as nlbwmon asks for. With less it misses connections.\nnet.core.rmem_max={NLBW_BUFFER}\n", ["sysctl", "service:nlbwmon"]),
+                      uci("/etc/config/nlbwmon", nlbwmon(c), ["service:nlbwmon"])]
         if c.dev.wan2:
             files += [File(f"/etc/{NS}/lines", lines(c), ["lines"]), File(f"/etc/{NS}/lines.sh", _static(f"{NS}-lines"), ["lines"], "0755"),
                       File(f"/etc/init.d/{NS}-lines", _static(f"{NS}-lines.init"), ["lines"], "0755")]

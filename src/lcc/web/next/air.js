@@ -126,7 +126,8 @@ function Radio({ r, d, many }) {
     best = r.channels.find((c) => c.channel === r.suggest),
     set = store.doc.wifi.radios[r.band] || {},
     own = ((d.radio_settings || {})[r.band] || {}).channel,
-    wants = own ?? set.channel ?? "auto";
+    wants = own ?? set.channel ?? "auto",
+    weak = best && best.power && r.power && best.power - r.power >= 6;
   const use = () =>
     s.run(() =>
       many
@@ -139,10 +140,11 @@ function Radio({ r, d, many }) {
       <p class="strong">
         Channel ${r.channel} is ${crowdWords(r.crowd)}
         ${r.busy !== null && r.busy !== undefined ? tr`, in use ${Math.round(r.busy * 100)} % of the time` : ""}.${" "}
+        ${weak ? tr`It may only send with ${Math.round(r.power)} dBm there, on ${best.channel} with ${Math.round(best.power)}.` + " " : ""}
         ${wants === r.suggest
           ? tr`${r.suggest} is chosen and counts once you apply.`
           : best
-            ? tr`${best.channel} is ${crowdWords(best.crowd) === crowdWords(r.crowd) ? tr("less so") : crowdWords(best.crowd)}${best.radar ? tr(", but shares the air with weather radar") : ""}.`
+            ? tr`${best.channel} is ${best.crowd < r.crowd && crowdWords(best.crowd) === crowdWords(r.crowd) ? tr("less so") : crowdWords(best.crowd)}${best.radar ? tr(", but shares the air with weather radar") : ""}.`
             : r.crowd < 0.3
               ? ""
               : tr("No other is clearly better.")}

@@ -60,7 +60,7 @@ export function RadioSheet({ band }) {
         onSave=${(v) => v && editSection(`wifi.radios.${band}.channel`, v)}
         hint=${
           band === "5g"
-            ? tr("52 and up share the air with weather radar, so the Wi-Fi can take minutes to come up.")
+            ? tr("52 and up share the air with weather radar, so the Wi-Fi can take minutes to come up. From 149 on, much of Europe allows a tenth of the power.")
             : ""
         }
       />

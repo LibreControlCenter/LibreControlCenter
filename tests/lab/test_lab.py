@@ -1072,7 +1072,7 @@ ROAM = r"""
 PHY=$(for p in /sys/class/ieee80211/*; do readlink "$p/device" | grep -q 'hwsim2$' && echo "${p##*/}"; done)
 ip netns add w; iw phy "$PHY" set netns name w
 ip netns exec w iw phy "$PHY" interface add w5 type managed; ip netns exec w ip link set w5 address 02:00:00:00:00:55; ip netns exec w ip link set w5 up
-printf 'network={\n\tssid="Demo"\n\tscan_ssid=1\n\tkey_mgmt=SAE FT-SAE\n\tsae_password="demo-main-key"\n\tieee80211w=2\n}\n' > /tmp/w.conf
+printf 'network={\n\tssid="Demo"\n\tscan_ssid=1\n\t%s\n}\n' "$HOW" > /tmp/w.conf
 ip netns exec w wpa_supplicant -i w5 -c /tmp/w.conf > /tmp/w.log 2>&1 < /dev/null &
 at() { ip netns exec w iw dev w5 link | sed -n 's/^Connected to \([0-9a-f:]*\).*/\1/p'; }
 for i in $(seq 40); do grep -q CTRL-EVENT-CONNECTED /tmp/w.log && break; sleep 1; done
@@ -1093,14 +1093,65 @@ grep -E '^==|REJECT|CONNECTED|FT:|Trying to auth|Associated' /tmp/w.log
 """
 
 
-def test_roams_with_wpa3(home):
-    """From one band to the other and back without being turned away: the keys of WPA3 have to get there first."""
-    said = home.router.ssh(ROAM, 120, check=False)
+@pytest.mark.parametrize("how", ['key_mgmt=SAE FT-SAE sae_password="demo-main-key" ieee80211w=2', 'key_mgmt=WPA-PSK FT-PSK psk="demo-main-key"'], ids=["wpa3", "wpa2"])
+def test_roams(home, how):
+    """From one band to the other and back without being turned away: the keys have to get there first."""
+    main = next(w for w in home.api("GET", "")["wifi"]["wlans"] if w["id"] == "main")
+    assert main.get("encryption", "sae-mixed") == "sae-mixed"      # what lets in both
+    how = re.sub(r" (?=sae_password|ieee80211w|psk=)", "\n", how)
+    said = home.router.ssh(f"HOW='{how}'{ROAM}", 120, check=False)
     why = said + home.router.ssh("logread | grep -E 'hostapd|usteer' | tail -40; grep -hE '^(wpa_key_mgmt|ft_|r[01]kh)' /var/run/hostapd-phy*.conf", check=False)
     assert "there ok" in said and "back ok" in said, why
     assert "REJECT" not in said, why
     # It came with its key and not with the password again.
     assert home.router.ssh("logread | grep -c 'AP-STA-CONNECTED 02:00:00:00:00:55 auth_alg=ft'", check=False).strip() == "2", why
+
+
+def test_guests_are_apart_on_every_band(home):
+    """hostapd keeps them apart on one radio; from one radio to the other they go over the bridge."""
+    r = home.router
+    apart = lambda: r.ssh("""for o in $(ubus list | grep '^hostapd\\.'); do i=${o#hostapd.}; [ -e /sys/class/net/$i/brport ] || continue
+echo "$(ubus call $o get_status | jsonfilter -e @.ssid) $(cat /sys/class/net/$i/brport/isolated)"; done | sort""").split("\n")[:-1]     # noqa: E731
+    main = next(w for w in home.api("GET", "")["wifi"]["wlans"] if w["id"] == "main")
+    assert apart().count("Demo 0") == 2, apart()
+    home.api("PUT", "/wlans/main", {k: v for k, v in (main | {"isolate": True}).items() if k != "id"})
+    assert (j := home.apply())["state"] == "ok", j["log"][-2500:]
+    r.settled()
+    assert apart() == ["Demo 1", "Demo 1", "Demo-Office 0", "Demo-Things 0", "Demo-Visitors 1", "Demo-Visitors 1"], apart()
+    assert home.probe() == FINE, r.why
+    # From a version that did not know of it, with nothing else different.
+    r.ssh("wifi down; for s in wifi_main_2g wifi_main_5g; do uci delete wireless.$s.bridge_isolate; done; uci commit wireless; wifi up")
+    is_ = lambda what: any(apart().count(what) == 2 or time.sleep(1) for _ in range(40))     # noqa: E731
+    assert is_("Demo 0"), apart()
+    assert (j := home.apply())["state"] == "ok", j["log"][-2500:]
+    assert is_("Demo 1") and is_("Demo-Visitors 1"), apart()
+    # Somebody with a VLAN of their own is on another port.
+    office = next(w for w in home.api("GET", "")["wifi"]["wlans"] if w["id"] == "office")
+    home.api("PUT", "/wlans/office", {k: v for k, v in (office | {"isolate": True}).items() if k != "id"})
+    assert (j := home.apply())["state"] == "ok", j["log"][-2500:]
+    ports = r.ssh("for i in /sys/class/net/phy1-ap*/brport/isolated; do echo $i $(cat $i); done; ubus call network.wireless status | jsonfilter -e '@.radio_5g.interfaces[*].vlans'")
+    assert re.search(r"phy1-ap\d-v\d+/", ports) and not re.search(r"-v\d+/brport/isolated 0", ports), ports
+    heard = home.api("POST", "/devices/gw/air", {})["radios"]
+    assert all(x["power"] for x in heard), heard
+
+
+def test_a_radio_that_looks_for_a_channel_is_not_off(home):
+    """One Wi-Fi is on this radio alone: hostapd does not say anything about it until a channel is found."""
+    wifi = home.api("GET", "")["wifi"]
+    wifi["radios"]["5g"]["channel"], wifi["country"] = "auto", "DE"
+    home.api("PUT", "/sections/wifi", wifi)
+    assert (j := home.apply())["state"] == "ok", j["log"][-2500:]
+    said = home.router.ssh("cat /var/run/hostapd-phy*.conf; logread | grep ACS-")
+    assert "chanlist=36-64 100-128" in said and "ACS-STARTED" in said, said[-2000:]
+
+
+def test_the_usage_counter_gets_its_buffer(home):
+    home.api("PUT", "/sections/history", home.api("GET", "").get("history", {}) | {"usage": True})
+    assert (j := home.apply())["state"] == "ok", j["log"][-2500:]
+    # The package starts it once by itself, before that. The one that runs now has what it asked for.
+    said = home.router.ssh("cat /proc/sys/net/core/rmem_max; p=$(pidof nlbwmon) && echo runs; logread | grep \"nlbwmon.$p.*capped\"; fw4 print | grep Force-DNS", check=False)
+    assert said.startswith("524288\nruns\n") and "capped" not in said, said
+    assert "Force-DNS" in said and "ipv4" not in said, said
 
 
 # Somebody else's half of a link by radio, with an address in two networks.

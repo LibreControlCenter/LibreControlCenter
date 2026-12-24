@@ -235,7 +235,7 @@ class Wlan(Strict):
     encryption: Encryption = "sae-mixed"
     key: str = ""                          # of the password ones
     hidden: bool = False
-    isolate: bool = False                  # clients do not reach each other
+    isolate: bool = False                  # clients do not reach each other, except from one access point to another
     ieee80211w: int | None = None          # protected management frames: 0 off, 1 can, 2 must
     # 802.11r/k/v. With 802.1X only k and v: r would let somebody whose login
     # was revoked walk on to the next access point.

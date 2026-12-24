@@ -281,7 +281,7 @@ def package(site: Site, name: str, facts: dict | None, ident: str, hold: bool = 
     dev, files = site.device(name), render(site, name, facts)
     install, remove = packages_of(site, name)
     ha = site.integrations.homeassistant
-    own = sorted({r for f in files for r in f.reload if r.startswith(("service:", "uci:", "sysctl"))})
+    own = sorted({r for f in files for r in f.reload if r.startswith(("service:", "uci:"))})
     return pack(ident, files, order=RELOAD_ORDER + own, install=install, remove=remove,
                 seeds=[f"/etc/{NS}/blocked-macs"] if dev.is_gateway and ha and ha.blocking else [],
                 wish=[p for p in TOOLS if p not in remove], checks=checks(site, dev), root_hash=site.access.root_password_hash, seconds=site.apply.deadman_seconds, confirm=site.apply.confirm_seconds, now=time.time(), hold=hold)

@@ -72,6 +72,15 @@ def crowd(band: str, channel: int, width: int, heard: list[dict]) -> float:
     return round(out, 2)
 
 
+def _strength(band: str, channel: int, width: int, r: dict) -> float | None:
+    """What it may send with there, in dBm: what the weakest part of the channel
+    allows, and no more than the site wants. None: the device did not say."""
+    allowed = {int(k): v for k, v in (r.get("power") or {}).items()}
+    a, b = block(band, channel, width)
+    parts = [v for k, v in allowed.items() if a < mhz(band, k) < b and (band != "2g" or k == channel)]
+    return min(*parts, r.get("most") or 99, 99) if parts else None
+
+
 def remember(store: Any, bssids: list[str], now: float) -> None:
     """The addresses our own access points send with, kept for a month: one
     that is switched off right now is still ours."""
@@ -99,13 +108,20 @@ def judge(site: Site, raw: dict, now: int, own: set[str] | None = None) -> dict:
                 heard[-1]["_"] = n
         score = lambda c: crowd(band, c, width, [h["_"] for h in heard])   # noqa: E731, B023
         fits = lambda c: not allowed or all(x in allowed for x in range(c, c + max(1, width // 20 if band != "2g" else 1) * 4, 4))   # noqa: E731, B023
-        channels = [{"channel": c, "crowd": score(c), "radar": band == "5g" and any(x in RADAR for x in range(c, c + width // 5, 4))} for c in START[band] if fits(c)]
-        here = score(r["channel"])
-        best = min(channels, key=lambda c: (c["crowd"] + (0.6 if c["radar"] else 0), c["channel"]), default=None)
-        better = best and best["crowd"] + (0.6 if best["radar"] else 0) + 0.5 < here
+        strong = lambda c: _strength(band, c, width, r)      # noqa: E731, B023
+        mesh = site.wifi.mesh if site.wifi else None
+        channels = [{"channel": c, "crowd": score(c), "radar": band == "5g" and any(x in RADAR for x in range(c, c + width // 5, 4)), "power": strong(c)} for c in START[band] if fits(c)]
+        if mesh and mesh.band == band:             # it may not go where a radar can chase it away
+            channels = [c for c in channels if not c["radar"]]
+        here, power = score(r["channel"]), strong(r["channel"])
+        top = max((p for p in (power, *(c["power"] for c in channels)) if p is not None), default=0)
+        weak = lambda p: 0 if p is None else (top - p) / 10      # 10 dB less is as bad as a loud neighbour   # noqa: E731, B023
+        costs = lambda c: c["crowd"] + (0.6 if c["radar"] else 0) + weak(c["power"])      # noqa: E731, B023
+        best = min(channels, key=lambda c: (costs(c), c["channel"]), default=None)
+        better = best and best["channel"] != r["channel"] and costs(best) + 0.5 < here + weak(power)
         s = next((s for s in r.get("survey") or [] if s.get("mhz") == mhz(band, r["channel"])), None)
         out["radios"].append({
-            "band": band, "channel": r["channel"], "width": width, "crowd": here, "span": block(band, r["channel"], width), "channels": channels,
+            "band": band, "channel": r["channel"], "width": width, "crowd": here, "power": power, "span": block(band, r["channel"], width), "channels": channels,
             "suggest": best["channel"] if better else None, "error": r.get("error"),
             "busy": round(s["busy"] / s["active"], 2) if s and s.get("active", 0) > 1000 and s.get("busy") is not None else None,
             "neighbours": sorted(({k: v for k, v in h.items() if k != "_"} for h in heard), key=lambda h: -h["signal"])})

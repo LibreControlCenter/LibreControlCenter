@@ -99,8 +99,8 @@ export default {
   "443, or 8000-8010": "443, oder 8000-8010",
   "5 dBm, one room": "5 dBm, ein Raum",
   "5 years": "5 Jahre",
-  "52 and up share the air with weather radar, so the Wi-Fi can take minutes to come up.":
-    "Ab 52 teilt sich das WLAN die Luft mit dem Wetterradar und braucht manchmal Minuten zum Start.",
+  "52 and up share the air with weather radar, so the Wi-Fi can take minutes to come up. From 149 on, much of Europe allows a tenth of the power.":
+    "Ab 52 teilt sich das WLAN die Luft mit dem Wetterradar und braucht manchmal Minuten zum Start. Ab 149 ist in weiten Teilen Europas nur ein Zehntel der Leistung erlaubt.",
   "7 days": "7 Tage",
   "8 to 63 characters.": "8 bis 63 Zeichen.",
   "802.11k and v. Not r, so that a revoked user cannot roam on":
@@ -2285,6 +2285,7 @@ export default {
   "{0} in, {1} out": "{0} rein, {1} raus",
   "{0} is a whole number from {1} to {2}.": "{0} ist eine ganze Zahl von {1} bis {2}.",
   "{0} is already taken.": "{0} ist schon vergeben.",
+  "It may only send with {0} dBm there, on {1} with {2}.": "Dort darf es nur mit {0} dBm senden, auf {1} mit {2}.",
   "{0} is chosen and counts once you apply.": "{0} ist gewählt und gilt nach dem Anwenden.",
   "{0} is connected": "{0} ist verbunden",
   "{0} is cut for every device": "{0} ist für alle Geräte gesperrt",
