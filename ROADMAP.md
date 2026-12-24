@@ -202,7 +202,10 @@ Found by going through the code for it on 2026-12-23:
 - `test_a_controller_that_never_met_the_device` failed once on 2026-12-23 beside
   other tests; what it said then was not kept. Two mistakes were found while looking
   for the cause and are fixed: two pages at once asked the device twice, and what a
-  device said could be read half written. 120 runs, 20 at a time, passed since.
+  device said could be read half written. 120 runs, 20 at a time, passed since;
+- `test_an_access_point_takes_over_for_the_router` failed twice in eleven runs on
+  2026-12-24: right after taking over, a client did not get into the Wi-Fi, and its
+  own log was empty. Six runs that recorded more all passed, so the cause is open.
 
 Found by reading lists that others wrote from start to end and holding each
 point against the code, on 2026-12-23. The lists: the requirements of the German
