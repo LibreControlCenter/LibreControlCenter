@@ -151,6 +151,30 @@ faults are gone and its check runs in the gate of step 6.
 - **More about the internet line.** A modem for LTE in the router itself (one
   that hands out addresses at a port works as the second line).
 
+### Threat detection, and what a next generation firewall does
+
+After the week of real use. What others offer and what is possible on a router is in
+`docs/compared.md`. In this order:
+
+1. One list of findings per device, with evidence and how sure it is, instead of a message
+   here and there. A message when a detector is blind: stopped, out of date, a list empty.
+   A button that tests whether an attack would be found at all.
+2. More detectors on what is there already: somebody who tries many doors, a device on its
+   way to a bad address, slow guessing of passwords, a login from somewhere new, an unusual
+   upload, somebody who pretends to be the router.
+3. Snort with the registered rules, with a key of one's own, and between the site's networks.
+4. An unused address per network as a decoy.
+5. Names looked up, compared with a list of malware, and thrown away at once.
+6. Isolating a device by a tap, for a time. By itself only if that is switched on, and only
+   if it is sure. Other tools can report a device.
+7. A page for it.
+8. Connections: calls home at regular intervals, one device that reaches for many.
+9. A monthly report, and what of the BSI's list it covers.
+10. Firewall rules that name a VPN device, a user, a country, a list from outside or a
+    website, and which rules nobody needs.
+11. Apps and kinds of websites blocked per client, group or network, by their names.
+12. Clients of one network kept apart, as a setting per network.
+
 ### Before a company could run it
 
 The aim is a company of middle size that runs its own controller for its own
