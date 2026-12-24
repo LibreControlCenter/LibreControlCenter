@@ -2,13 +2,14 @@
 
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from lcc.alerts import Watch
 from lcc.load import load_facts, load_site
-from lcc.logs import MANY, Logs, packet
+from lcc.logs import MANY, Logs, own_key, packet, story
 from lcc.monitor import Monitor
 from lcc.render import render
 from lcc.server import Config, create_app
@@ -203,6 +204,8 @@ def test_over_the_api(tmp_path):
         assert [r["key"] for r in c.get(f"/api/sites/{name}/log/firewall?key={key}").json()["rows"]] == [key]
         got = c.get(f"/api/sites/{name}/log/devices?source=netifd&q=hello").json()
         assert got["rows"][0]["text"] == "hello" and got["graph"] and got["until"] > got["since"]
+        got = c.get(f"/api/sites/{name}/log/told?source=netifd&q=hello").json()
+        assert got["rows"][0]["lines"][0][2] == "hello" and got["graph"] and got["until"] > got["since"]
 
 
 def test_a_router_with_a_wrong_clock_is_heard_all_the_same(site):
@@ -213,3 +216,67 @@ def test_a_router_with_a_wrong_clock_is_heard_all_the_same(site):
         got = {"clock": now + off, "last": 9, "missed": 0, "lines": [[now + off - 5 + k, 4, bad] for k in range(5)]}
         assert [e["kind"] for e in Logs().take(site, store, "gw", got, [], 1e6, now)] == ["login"], off
         assert all(abs(r["at"] - now) < 8 for r in store.lines(int(now) - 60))
+
+
+GONE = "hostapd: phy0-ap0: AP-STA-DISCONNECTED " + THERMO
+CAME = [f"hostapd: phy0-ap0: STA {THERMO} IEEE 802.11: associated (aid 1)", f"hostapd: phy0-ap0: AP-STA-CONNECTED {THERMO} auth_alg=open"]
+
+
+def told(site, store, **k):
+    w = site.wifi.wlans[0]
+    snaps = {"gw": {"wifi": [{"iface": "phy0-ap0", "ssid": w.ssid, "band": "2g"}, {"iface": "phy1-ap0", "ssid": w.ssid, "band": "5g"}]}}
+    return story(site, store, {"clients": [{"mac": THERMO, "ip": "192.168.20.77", "hostname": "thermo"}]}, snaps, 0, 2**40, **k)
+
+
+def test_what_happened_in_sentences(site):
+    store, now, w = Store(), time.time(), site.wifi.wlans[0]
+    take(site, store, GONE, f"hostapd: phy0-ap0: STA {THERMO} IEEE 802.11: disassociated due to inactivity", now=now - 60)
+    take(site, store, *CAME, "newthing: whatever it means", now=now)
+    got = told(site, store)
+    new, came, gone = got["rows"]
+    assert (came["say"], came["with"]) == ("{sta} joined the {wifi} Wi-Fi", {"sta": "thermostat", "wifi": w.id, "band": "2.4 GHz"})
+    assert [x[2] for x in came["lines"]] == [x.partition(": ")[2] for x in CAME] and not came["why"]
+    assert gone["why"] == "no answer any more" and len(gone["lines"]) == 2
+    assert not new["say"] and new["lines"][0][2] == "whatever it means"                     # what nobody knows is shown as it is
+    assert got["routine"] == 2 and got["total"] == 3 and got["look"] == 0
+    assert [r["routine"] for r in told(site, store, show="all")["rows"]].count(True) == 2
+
+
+def test_the_same_within_an_hour_is_one_and_another_band_is_no_difference(site):
+    store, now = Store(), time.time()
+    for ago in (9000, 1800, 900, 0):
+        take(site, store, CAME[1] if ago else CAME[1].replace("phy0", "phy1"), now=now - ago)
+    rows = told(site, store)["rows"]
+    assert [r["n"] for r in rows] == [3, 1] and rows[0]["with"]["band"] == "5 GHz" and rows[0]["since"] == int(now - 1800)
+    two = [f"dropbear[1]: Pubkey auth succeeded for 'root' with ssh-ed25519 key SHA256:{k} from 192.168.20.77:4000" for k in ("abc", "def")]
+    take(site, store, *two, now=now)
+    assert [r["with"] for r in told(site, store, q="ssh login thermo")["rows"]] == [{"ip": "thermo"}]        # nobody's keys, both of them
+
+
+def test_finding_by_what_the_sentence_says_and_by_what_the_device_wrote(site):
+    store = Store()
+    take(site, store, *CAME, "netifd: something else", "dropbear[1]: Bad password attempt for 'root' from 192.168.20.77:50000")
+    says = lambda **k: [r["say"] for r in told(site, store, **k)["rows"]]                    # noqa: E731
+    assert says(q="thermo JOINED") == says(q=THERMO) == ["{sta} joined the {wifi} Wi-Fi"]
+    assert says(show="look") == ["Wrong SSH password from {ip}"] == says(source="dropbear")
+    assert says(q="associated") == [] and len(says(q="associated", show="all")) == 1
+    assert told(site, store, q="nowhere")["rows"] == [] and told(site, store, limit=1)["total"] == 3
+
+
+def test_its_own_logins_are_routine(site, tmp_path):
+    key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f lcc"
+    (tmp_path / "k.pub").write_text(key)
+    of = lambda path: own_key(SimpleNamespace(cfg=SimpleNamespace(ssh=SimpleNamespace(key=path))))        # noqa: E731
+    own, store = of(tmp_path / "k"), Store()
+    assert own.startswith("SHA256:") and of(None) == of(tmp_path / "gone") == ""
+    take(site, store, f"dropbear[1]: Pubkey auth succeeded for 'root' with ssh-ed25519 key {own} from 192.168.20.77:4000")
+    assert told(site, store, own=own)["routine"] == 1 and told(site, store)["total"] == 1
+
+
+def test_a_full_log_is_read_quickly(site):
+    store, now = Store(), int(time.time())
+    many = ["phy0-ap0: STA %s IEEE 802.11: authenticated", "phy0-ap0: AP-STA-CONNECTED %s", "phy0-ap0: STA %s WPA: pairwise key handshake completed (RSN)", "something else %s"]
+    store.log([(now - k, "gw", 6, "hostapd", many[k % 4] % f"02:00:00:00:{k // 256 % 256:02x}:{k % 256:02x}") for k in range(MOST)], [])
+    was = time.perf_counter()
+    got = told(site, store)
+    assert got["routine"] == MOST / 2 and len(got["rows"]) == 100 and time.perf_counter() - was < 10

@@ -137,6 +137,11 @@ Open it. At the top is the way it takes: Wi-Fi or cable, device, port. Is it pau
 banned, or in the wrong network? "Firewall log" shows what the firewall refused,
 with the rule. Tap a line there to allow it.
 
+"Device log" tells in sentences what the devices noticed: who joined or left which
+Wi-Fi, a wrong password, who logged in to a device. Tap a line for what the device
+wrote, word for word. "Needs a look" shows only what went wrong, "Routine lines" also
+what is left out otherwise.
+
 ### One client has bad Wi-Fi
 
 The client shows its signal over time. Below -75 dBm it is too far from the access

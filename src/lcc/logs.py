@@ -11,11 +11,13 @@ from __future__ import annotations
 import re
 import threading
 import time
+from collections import Counter
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
 
-from . import attacks
+from . import attacks, said
 from .load import load_site
 from .model import Site
 from .store import Store
@@ -32,6 +34,7 @@ PROTO = {"1": "icmp", "2": "igmp", "58": "icmpv6"}
 # Somebody at the door of a device who did not get in: dropbear and LuCI.
 WRONG = re.compile(r"^(?:dropbear\[\d+\]: (?:Bad password attempt|Login attempt|Exit before auth)|luci: failed login).*?from <?([0-9a-fA-F.:]+?)(?::\d+)?>?(?::? |$)")
 MANY, WITHIN, AGAIN = 5, 600, 3600
+TOGETHER = 3600                           # seconds between two of the same that are told as one
 
 
 def packet(site: Site, text: str) -> dict | None:
@@ -144,6 +147,75 @@ class Logs:
         return store.event("login", f"Failed logins at {device} from {ip}", "bad", device, now, ip=ip)
 
 
+def own_key(ctl: Any) -> str:
+    """The controller's own login, as the devices write it down every minute."""
+    try:
+        return next(iter(said.fingerprints([Path(str(ctl.cfg.ssh.key) + ".pub").read_text()])), "")
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+def story(site: Site, store: Store, live: dict, snaps: dict[str, dict], since: int, until: int, q: str = "", device: str = "", source: str = "",
+          show: str = "", limit: int = 100, own: str = "") -> dict:
+    """The devices' log for a reader: a sentence for each thing that happened,
+    the same within an hour as one. What is routine is left out and counted.
+    `show`: "look" for what needs one, "all" with the routine lines."""
+    seen, here = live.get("clients") or [], {}
+    names = {m: k["name"] for m, k in store.known().items() if k["name"]} | {c["mac"]: c.get("name") or c.get("hostname") for c in seen}
+    for c in seen:
+        if c.get("ip"):
+            here[c["ip"]] = c.get("name") or c.get("hostname")
+    for c in site.clients:
+        names |= dict.fromkeys(c.all_macs, c.name)
+        if c.network and c.host:
+            here[site.client_ip(c.name)] = c.name
+    wlans = {w.ssid: w.id for w in (site.wifi.wlans if site.wifi else [])}
+    air = {(d, w.get("iface")): (wlans.get(w.get("ssid"), w.get("ssid") or ""), {"2g": "2.4 GHz", "5g": "5 GHz", "6g": "6 GHz"}.get(str(w.get("band")), str(w.get("band") or "")))
+           for d, s in snaps.items() for w in s.get("wifi") or []}
+    keys, words = said.fingerprints(site.access.ssh_keys), q.lower().split()
+    name = lambda x: names.get(x.lower()) or here.get(x) or ""         # noqa: E731
+    step = max(60, (until - since) // 72)
+    graph, devices, sources = Counter(), Counter(), Counter()
+    rows, last, look, hidden = [], {}, 0, 0
+    for key, at, dev, level, prog, text in store.written(since, until, device, source):
+        usual = said.routine(prog, text, own)
+        s = None if usual else said.sentence(prog, text, name, lambda i, d=dev: air.get((d, re.sub(r"-v\d+$", "", i)), (i, "")), keys)
+        if words:
+            all_of_it = f"{prog} {text} {dev} {said.filled(s) if s else ''}".lower()
+            if not all(w in all_of_it for w in words):
+                continue
+        hidden += usual
+        if usual and show != "all":
+            continue
+        row = {"key": key, "at": at, "since": at, "n": 1, "device": dev, "source": prog, "routine": usual,
+               **(s or {"say": "", "more": "", "with": {}, "bad": "bad" if level <= 3 and not usual else "", "sta": ""}), "text": text}
+        # A phone that changes between 2.4 and 5 GHz is not two things that happen.
+        what = (dev, row["say"], *sorted((k, v) for k, v in row["with"].items() if k != "band")) if s else (dev, prog, said.STAMP.sub("", text))
+        old = None if usual else last.get(what)
+        again = old and old["since"] - at <= TOGETHER
+        if not again:
+            look += bool(row["bad"])
+        if show == "look" and not row["bad"]:
+            continue
+        graph[(at - since) // step] += 1
+        devices[dev] += 1
+        sources[prog] += 1
+        if again:
+            old["n"], old["since"] = old["n"] + 1, at
+            continue
+        rows.append(row)
+        if not usual:
+            last[what] = row
+    total, rows = len(rows), rows[:limit]
+    for r in rows:
+        beside = store.beside(r["at"], r["device"], r["sta"]) if r["sta"] else []
+        r["lines"] = beside or [(r["at"], r["source"], r["text"])]
+        r["why"] = next((why for part, why in said.WHY if any(part in x[2] for x in beside)), "") if r["say"].startswith("{sta} left") else ""
+        del r["sta"], r["text"]
+    return {"rows": rows, "total": total, "look": look, "routine": hidden, "step": step, "graph": sorted(graph.items()),
+            "devices": devices.most_common(12), "sources": sources.most_common(12)}
+
+
 def add(app: FastAPI, ctl: Any) -> None:
     def site_of(site: str) -> Site:
         return load_site(ctl.site_dir(site), ctl.cfg.vault_password_file)
@@ -173,3 +245,13 @@ def add(app: FastAPI, ctl: Any) -> None:
         store = ctl.store(site)
         rows = store.lines(since, q, device, level, max(1, min(limit, 1000)), max(0, offset), source, until)
         return store.tally(since, until, q, device, level, source) | {"rows": rows, "days": s.history.log_days, "since": since, "until": until}
+
+    @app.get("/api/sites/{site}/log/told")
+    def told(site: str, q: str = "", device: str = "", source: str = "", show: str = "", seconds: int = 86400, limit: int = 100,
+             since: int | None = None, until: int | None = None) -> dict:
+        """The same in sentences, for a reader (`story`)."""
+        s = site_of(site)
+        until = until or int(time.time()) + 1
+        since = since or until - max(60, min(seconds, 1100 * 86400))
+        out = story(s, ctl.store(site), ctl.monitor.live(site, s), ctl.monitor.snaps(site), since, until, q, device, source, show, max(1, min(limit, 1000)), own_key(ctl))
+        return out | {"days": s.history.log_days, "since": since, "until": until}

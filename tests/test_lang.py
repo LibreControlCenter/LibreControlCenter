@@ -25,6 +25,7 @@ TEXTS = """() => {
 NAMES = set("""wpa wpa2 wpa3 dhcp dns ntp tcp udp ssh vpn vlan nat sqm mtu pppoe adsl tkip owe eap radius syslog uci json yaml webhook starttls tls
     ghz mhz dbm mbit min utc wan lan wol wake usb ipv4 ipv6 mqtt http https rdp smb sip telnet internet openwrt steven black cake fq_codel
     powerdns scaleway api nsupdate basic token hostapd dnsmasq netifd version cachesize started interface now down sta connected ap0 phy1 the
+    january february march april june july august september october november december
     is monday tuesday wednesday thursday friday saturday sunday mon tue wed thu fri sat sun
     jan feb mar apr may jun jul aug sep oct nov dec europe america asia australia york los angeles new
     mosquitto_pub mosquitto_sub things_drop_wan drop bind english deutsch wireless banip luci uhttpd snort server webapp malware other classification priority""".split())
@@ -107,7 +108,7 @@ def test_no_german_without_its_english():
     pairs = [next(iter(x.items())) for x in pairs]
     assert len(pairs) > 2000
     flat = lambda s: re.sub(r"\s+", " ", s)                                    # noqa: E731
-    code = flat(" ".join(p.read_text() for p in NEXT.glob("*.js") if p.name not in ("de.js", "de-wrong.js"))).replace('\\"', '"')
+    code = flat(" ".join(p.read_text() for p in NEXT.glob("*.js") if p.name not in ("de.js", "de-wrong.js", "de-said.js"))).replace('\\"', '"')
     gone = []
     for en, de in pairs:
         assert sorted(re.findall(r"\{\d+\}", en)) == sorted(re.findall(r"\{\d+\}", de)), en
@@ -161,6 +162,16 @@ def test_every_event_is_there_in_german():
     tries = lambda t: [re.sub(r"\{0\}", w, t) for w in ("Xyz", "first", "second", "password")] + [re.sub(r"\{1\}", w, t) for w in ("on", "password")]       # noqa: E731
     missing = {t: w for t, w in code.items() if all(german(x) == x for x in (re.sub(r"\{\d+\}", "Xyz", y) for y in tries(t)))}
     assert len(code) > 30 and not missing
+
+
+def test_every_sentence_of_the_devices_log_is_there_in_german():
+    from lcc import said as log
+    raw = (NEXT / "de-said.js").read_text()
+    have = dict(json.loads(f"[{a}, {b}]") for a, b in re.findall(r"""^  ("(?:[^"\\]|\\.)*"):\s*("(?:[^"\\]|\\.)*"),$""", raw, re.M))
+    code = {x for _, _, say, more, _ in log.KNOWN for x in (say, more) if x} | {w for _, w in log.WHY} | set(log.PIECES.values()) | {"with a key that nobody here knows"}
+    assert code == set(have)
+    for en, de in have.items():
+        assert sorted(re.findall(r"\{\w+\}", en)) == sorted(re.findall(r"\{\w+\}", de)), en
 
 
 def test_every_refusal_is_there_in_german():

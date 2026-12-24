@@ -1328,6 +1328,27 @@ def test_a_part_of_the_time_is_picked_in_the_log(phone):
     assert all("printer" in t for t in phone.page.locator("a.tr").all_inner_texts())
 
 
+def test_the_devices_log_in_sentences(phone):
+    phone.open("#/devlog")
+    main = phone.page.locator("main")
+    text = main.inner_text()
+    assert "joined the things Wi-Fi" in text and "times since" in text and "IEEE 802.11" not in text
+    row = phone.page.locator("details.happened", has_text="joined the things Wi-Fi").first
+    row.locator("summary").tap()
+    assert "AP-STA-CONNECTED 02:c1:00:00:00:04" in row.locator("pre").inner_text() and "authenticated" in row.locator("pre").inner_text()
+    phone.page.get_by_role("button", name="Needs a look").tap()
+    phone.wait(500)
+    assert "Wrong SSH password from" in main.inner_text() and "joined" not in main.inner_text() and "show:look" in phone.page.url
+    phone.page.get_by_role("button", name="Routine lines").tap()
+    phone.wait(500)
+    assert phone.page.locator(".usual").count() > 5 and "IEEE 802.11: authenticated" in main.inner_text()
+    phone.page.get_by_role("button", name="Routine lines").tap()
+    phone.page.get_by_label("Find in the device log").fill("wrong ssh")
+    phone.wait(700)
+    assert phone.page.locator("details.happened").count() == 1
+    assert phone.page.evaluate("document.documentElement.scrollWidth") <= 390
+
+
 def test_a_public_name(phone):
     phone.open("#/internet?ddns")
     body = lambda: phone.page.locator(".pane").inner_text()        # noqa: E731

@@ -227,6 +227,16 @@ class Store:
         cols = ("at", "device", "level", "source", "text")
         return [dict(zip(cols, r)) for r in self._all(f"select {', '.join(cols)} from log where {where} order by at desc, id desc limit ? offset ?", (*args, limit, offset))]
 
+    def written(self, since: int, until: int, device: str = "", source: str = "") -> list[tuple]:
+        """(id, at, device, level, program, line), all of them, the newest first."""
+        where, args = self._wrote(since, until, "", device, 7, source)
+        return self._all(f"select id, at, device, level, source, text from log where {where} order by at desc, id desc", args)
+
+    def beside(self, at: int, device: str, word: str, seconds: int = 3) -> list[tuple[int, str, str]]:
+        """What a device wrote about the same at that moment, the oldest first."""
+        return self._all("select at, source, text from log where at between ? and ? and device = ? and instr(text, ?) order by at, id limit 40",
+                         (at - seconds, at + seconds, device, word))
+
     def tally(self, since: int, until: int, q: str = "", device: str = "", level: int = 7, source: str = "") -> dict:
         """How many lines there were over the time, and whose."""
         where, args = self._wrote(since, until, q, device, level, source)
