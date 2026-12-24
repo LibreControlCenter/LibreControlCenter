@@ -50,7 +50,7 @@ def test_names_are_not_for_who_may_only_look(ctl, come):         # noqa: F811
     for name, sees in (("leo", False), ("eve", True)):
         c = come(name)
         assert bool(c.get(f"/api/sites/a/clients/{who}/history").json()["names"]) is sees
-        assert bool(c.get("/api/sites/a/usage").json()["top"]) is sees
+        assert bool(c.get("/api/sites/a/usage?period=week").json()["top"]) is sees
 
 
 def test_the_record_does_not_grow_for_ever(ctl, come):           # noqa: F811
