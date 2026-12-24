@@ -334,7 +334,13 @@ class Router:
     def probe(self, url: str, ssid: str = "Demo", key: str = "demo-main-key", how: str = "sae", net: str = LAN) -> dict[str, bool]:
         """What somebody who joins now can do. The script goes along each
         time and leaves nothing in the router's storage."""
-        out = self.ssh(f"cat > /tmp/probe.sh; sh /tmp/probe.sh {url} {ssid} {key} {how} {net}", 150, check=False, given=(HERE / "probe.sh").read_text())
+        for _ in range(3):
+            out = self.ssh(f"cat > /tmp/probe.sh; sh /tmp/probe.sh {url} {ssid} {key} {how} {net}", 150, check=False, given=(HERE / "probe.sh").read_text())
+            if out.strip():
+                break
+            time.sleep(5)                # nobody was asked: a busy computer did not get us to the router
+        else:
+            raise RuntimeError("the probe did not run, there was no SSH")
         got = {w[0]: w[1] == "ok" for w in (line.split() for line in out.splitlines()) if len(w) == 2 and w[1] in ("ok", "no")}
         self.why = next((x[5:] for x in out.splitlines() if x.startswith("why: ")), "")
         return got
