@@ -537,9 +537,11 @@ A switch, an access point of another make, ... that may ask ours.
 
 Beside fw4's options `dest_name`: websites and everything below them,
 `example.org`. The router notes the addresses it answers with. `src_list` or
-`dest_list`: one of the `lists`.
+`dest_list`: one of the `lists`. `src_user`: who is signed in with one of these
+users of the site's own RADIUS server, at the Wi-Fi or at a port. Only to allow:
+it counts up to half a minute later, and as long as the controller is there.
 
-`id` is a short name of its own. Beside it stand the options of OpenWrt's firewall, with the same meaning as there: `dest`, `dest_list`, `enabled`, `extra`, `family`, `ipset`, `limit`, `limit_burst`, `log`, `log_limit`, `mark`, `name`, `src`, `src_list`, `start_date`, `start_time`, `stop_date`, `stop_time`, `target`, `utc_time`, and as a list or a single one `dest_ip`, `dest_name`, `dest_port`, `icmp_type`, `monthdays`, `proto`, `src_ip`, `src_mac`, `src_port`, `weekdays`.
+`id` is a short name of its own. Beside it stand the options of OpenWrt's firewall, with the same meaning as there: `dest`, `dest_list`, `enabled`, `extra`, `family`, `ipset`, `limit`, `limit_burst`, `log`, `log_limit`, `mark`, `name`, `src`, `src_list`, `start_date`, `start_time`, `stop_date`, `stop_time`, `target`, `utc_time`, and as a list or a single one `dest_ip`, `dest_name`, `dest_port`, `icmp_type`, `monthdays`, `proto`, `src_ip`, `src_mac`, `src_port`, `src_user`, `weekdays`.
 
 ## Redirect
 

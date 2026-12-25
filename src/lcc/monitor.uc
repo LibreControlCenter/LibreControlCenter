@@ -302,6 +302,17 @@ if (fs.access('/usr/sbin/nft')) {
 	if (fs.access('/etc/lcc/sets'))
 		out.sets = {};
 	for (let item in doc.nftables ?? []) {
+		// Who is signed in, for the rules of a user: hardware address → seconds left.
+		let who = item.set && match(item.set.name, /^who_(.+)$/);
+		if (who) {
+			let q = fs.popen(`nft -j list set inet fw4 ${item.set.name} 2>/dev/null`, 'r');
+			let all = json(q?.read('all') || '{}');
+			q?.close();
+			(out.who ??= {})[who[1]] = {};
+			for (let x in all.nftables ?? [])
+				for (let e in x.set?.elem ?? [])
+					out.who[who[1]][e?.elem?.val ?? e] = e?.elem?.expires ?? 0;
+		}
 		let r = item.rule, m = out.sets && item.counter && match(item.counter.name, /^lcc_(.+)_([0-9a-f]+)$/);
 		if (m)
 			out.sets[m[1]] = m[2];

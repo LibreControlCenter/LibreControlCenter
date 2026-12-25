@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from lcc import doc as sitedoc
-from lcc import health, lists, older, unused, wireguard
+from lcc import health, lists, older, signed_in, unused, wireguard
 from lcc.advice import advice
 from lcc.load import _rt, load_facts, load_site
 from lcc.model import Site
@@ -266,3 +266,53 @@ def test_another_rule_begins_anew(tmp_path):
         unused.settle(one, store, {"R1": 0}, 1000 * day + d * day)
     left = lambda s: [a["id"] for a in unused.unused(s, store) if a["id"] == "r"]      # noqa: E731
     assert left(one) == left(called) == ["r"] and left(two) == []
+
+
+# --- users ---------------------------------------------------------------------------------
+
+def _net():
+    return load_site(DEMO).networks[0].name
+
+
+def test_a_rule_for_a_user():
+    s = raw([rule(src=_net(), dest="wan", src_user=["anna", "ben"])])
+    assert "option ipset 'who_r1'" in written(s) and "anna" not in written(s)
+    fw = next(f.content for f in render(Site.model_validate(s), "gw", load_facts(DEMO).get("gw")) if f.dest == "/etc/config/firewall")
+    one = fw.partition("config ipset 'who_r1'")[2].partition("\nconfig ")[0]
+    assert "src_mac" in one and "'600'" in one
+    assert older.not_understood(s, "0.6.0") and not older.not_understood(s, "0.7.0")
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"target": "REJECT"}, "only for what is allowed"), ({"src": None}, "needs src"), ({"src_mac": ["02:00:00:00:00:01"]}, "either users or src_mac"),
+    ({"dest_name": ["example.org"]}, "either"), ({"src_user": ["an na"]}, "not the name of a user"), ({"src_user": ["x }; flush ruleset"]}, "not the name of a user")])
+def test_users_where_they_would_not_work(change, why):
+    o = {k: v for k, v in (rule(src=_net(), dest="wan", src_user=["anna"]) | change).items() if v is not None}
+    with pytest.raises(ValueError, match=why):
+        Site.model_validate(raw([o]))
+
+
+def test_who_is_signed_in():
+    s = Site.model_validate(raw([rule(src=_net(), dest="wan", src_user=["anna"])]))
+    a, b = "02:00:00:00:00:0a", "02:00:00:00:00:0b"
+    seen = lambda **who: {"clients": [{"mac": m, **({"login": {"name": n, "kind": k}} if n else {})} for m, (n, k) in who.items()]}      # noqa: E731
+    say = lambda there, *who: signed_in.told(s, {"clients": [x for w in who for x in seen(**{w[0]: w[1:]})["clients"]]}, there)      # noqa: E731
+    assert say({}, (a, "anna", "login")) == ""                                     # not applied yet
+    assert say({"r1": {}}, (a, "anna", "login"), (b, "ben", "login")) == f"flush set inet fw4 who_r1\nadd element inet fw4 who_r1 {{ {a} timeout 600s }}\n"
+    assert say({"r1": {}}, (a, "anna", "certificate"))
+    # A password somebody called anna, and the word of another server, are not her.
+    assert say({"r1": {}}, (a, "anna", "password")) == say({"r1": {}}, (a, "anna", "external")) == ""
+    assert say({"r1": {a: 400}}, (a, "anna", "login")) == ""
+    assert "600s" in say({"r1": {a: 200}}, (a, "anna", "login"))
+    # Seen without the login: out. Not seen: what is left of it.
+    assert say({"r1": {a: 500}}, (a, None, None)) == say({"r1": {a: 500}}, (a, "ben", "login")) == "flush set inet fw4 who_r1\n"
+    assert say({"r1": {a: 500}}) == ""
+    assert f"{a} timeout 77s" in say({"r1": {a: 77}}, (b, "anna", "login"))
+
+
+def test_a_rule_for_a_user_who_is_gone(tmp_path):
+    s = Site.model_validate(raw([rule(src=_net(), dest="wan", src_user=["anna", "ben"])]))
+    class Kept:
+        def credentials(self):
+            return [{"name": "anna", "kind": "login"}, {"name": "ben", "kind": "password"}]
+    assert [x["text"] for x in signed_in.missing(s, Kept())] == ["The rule R1 names the user ben, and there is no such login."]

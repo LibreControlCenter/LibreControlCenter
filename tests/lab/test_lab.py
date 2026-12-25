@@ -2738,6 +2738,61 @@ def test_a_rule_for_one_who_dials_in(home):
     assert reaches(None) == [False, False]
 
 
+# Somebody with a user name joins and stays, with an address of his own choice.
+SIGNS_IN = r"""PHY=$(for p in /sys/class/ieee80211/*; do readlink "$p/device" | grep -q 'hwsim2$' && echo "${p##*/}"; done)
+ip netns list | grep -q '^c' || { ip netns add c; iw phy "$PHY" set netns name c; }
+[ -n "$PHY" ] || PHY=$(ip netns exec c iw phy | sed -n 's/^Wiphy //p' | head -1)
+in_c() { ip netns exec c "$@"; }
+[ -f /tmp/u.pid ] && kill $(cat /tmp/u.pid); sleep 1; in_c iw dev w8 del 2>/dev/null
+in_c iw phy "$PHY" interface add w8 type managed
+in_c ip link set w8 address @MAC@; in_c ip link set w8 up
+printf 'network={\n\tssid="Demo-Office"\n\tscan_ssid=1\n\tkey_mgmt=WPA-EAP WPA-EAP-SHA256\n\tieee80211w=1\n\teap=PEAP\n\tphase2="auth=MSCHAPV2"\n\tca_cert="/tmp/lab.ca"\n\tanonymous_identity="@SAYS@"\n\tidentity="@USER@"\n\tpassword="@KEY@"\n}\n' > /tmp/u.conf
+ip netns exec c wpa_supplicant -i w8 -c /tmp/u.conf > /tmp/u.log 2>&1 < /dev/null &
+echo $! > /tmp/u.pid
+for i in $(seq 40); do grep -q CTRL-EVENT-CONNECTED /tmp/u.log && break; sleep 1; done
+in_c ip addr add 10.77.20.240/24 dev w8; in_c ip route add default via 10.77.20.1
+grep -q CTRL-EVENT-CONNECTED /tmp/u.log && echo in || tail -5 /tmp/u.log
+"""
+
+
+def test_a_rule_for_a_user(home):
+    """What only Anna may: she gets there soon after she signed in, also when the firewall has started anew. Ben does not, though he calls
+    himself Anna where everybody can hear it, and she does not either once her login is gone."""
+    r = home.router
+    keys, ids = {}, {}
+    for name in ("anna", "ben"):
+        got = home.api("POST", "/credentials", {"kind": "login", "name": name, "network": "things"})
+        keys[name], ids[name] = got["password"], got["id"]
+        r.ssh("cat > /tmp/lab.ca", given=got["ca"])
+    first = home.api("GET", "")["firewall"]["rules"][0]["id"]
+    home.api("POST", "/changes", {"message": "lab", "ops": [{"op": "put", "collection": "rules", "key": "hers", "before": first, "value": {
+        "name": "Hers", "src": "things", "dest": "wan", "proto": "tcp", "src_user": ["anna"], "target": "ACCEPT"}}]})
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
+    gets = lambda: "ok" in r.ssh(f"ip netns exec c uclient-fetch -T 2 -q -O - {home.net.url}", check=False)     # noqa: E731
+    there = lambda: r.ssh("nft list set inet fw4 who_hers; logread | grep -i radius | tail -5", check=False)     # noqa: E731
+
+    def comes(user, says, mac):
+        said = r.ssh(SIGNS_IN.replace("@USER@", user).replace("@SAYS@", says).replace("@KEY@", keys[user]).replace("@MAC@", mac), 90, check=False)
+        assert said.strip().endswith("in"), said
+
+    def soon(what, seconds=45):
+        end = time.time() + seconds
+        while not what() and time.time() < end:
+            time.sleep(2)
+        return what()
+    comes("ben", "anna", "02:00:00:00:00:b0")
+    assert soon(lambda: any(c["mac"] == "02:00:00:00:00:b0" and (c.get("login") or {}).get("name") == "ben" for c in home.api("GET", "/live")["clients"])), there()
+    time.sleep(12)
+    assert not gets() and "b0" not in r.ssh("nft list set inet fw4 who_hers"), there()
+    comes("anna", "nobody", "02:00:00:00:00:a0")
+    assert soon(gets), there()
+    r.ssh("fw4 restart", check=False)
+    assert soon(gets), there()
+    home.api("DELETE", f"/credentials/{ids['anna']}")
+    assert soon(lambda: not gets()), there()
+
+
 def test_a_rule_for_a_website(home):
     """Somebody who may reach nothing gets to a website by its name, also after the firewall has started anew, and also with a DNS of its own."""
     r, (host, port) = home.router, home.net.url.removeprefix("http://").strip("/").split(":")

@@ -112,6 +112,7 @@ def not_understood(raw: dict[str, Any], version: str) -> list[str]:
         said += [(f"rule {r['id']}", [str(x).lstrip("@") for k in ("src_ip", "dest_ip") for x in (r.get(k) if isinstance(r.get(k), list) else [r.get(k)])])
                  for r in [*(fw.get("rules") or []), *(fw.get("redirects") or [])]]
         out += [f"rule {r['id']}: the names of websites" for r in fw.get("rules") or [] if r.get("dest_name")]
+        out += [f"rule {r['id']}: users" for r in fw.get("rules") or [] if r.get("src_user")]
         out += [f"{where}: a device of the VPN" for where, names in said if any(n.startswith(DIALS) for n in names)]
     if number(version) < (0, 5, 0):
         for n in raw.get("networks") or []:

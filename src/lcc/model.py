@@ -447,23 +447,48 @@ class _Ordered(Strict):
         return RULE_LISTS
 
 
+USER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}\Z")        # who signs in with 802.1X
+
+
 class Rule(_Ordered):
     """Beside fw4's options `dest_name`: websites and everything below them,
     `example.org`. The router notes the addresses it answers with. `src_list` or
-    `dest_list`: one of the `lists`."""
+    `dest_list`: one of the `lists`. `src_user`: who is signed in with one of these
+    users of the site's own RADIUS server, at the Wi-Fi or at a port. Only to allow:
+    it counts up to half a minute later, and as long as the controller is there."""
 
     @classmethod
     def allowed(cls) -> set[str]:
-        return RULE_KEYS | {"dest_name", "src_list", "dest_list"}
+        return RULE_KEYS | {"dest_name", "src_list", "dest_list", "src_user"}
 
     @classmethod
     def lists(cls) -> set[str]:
-        return RULE_LISTS | {"dest_name"}
+        return RULE_LISTS | {"dest_name", "src_user"}
 
     @property
     def names(self) -> list[str]:
         v = self.options.get("dest_name") or []
         return [_host(str(x)) for x in (v if isinstance(v, list) else [v])]
+
+    @property
+    def users(self) -> list[str]:
+        v = self.options.get("src_user") or []
+        return [str(x) for x in (v if isinstance(v, list) else [v])]
+
+    @model_validator(mode="after")
+    def _by_user(self):
+        if not self.users:
+            return self
+        for x in self.users:
+            if not USER.match(x):
+                raise ValueError(f"{self.id}: {x!r} is not the name of a user")
+        if self.options.get("target") != "ACCEPT":
+            raise ValueError(f"{self.id}: users are only for what is allowed. Whoever should reach less gets a network of their own with the login")
+        if not self.options.get("src"):
+            raise ValueError(f"{self.id}: with users it needs src, the network they are in")
+        if other := {"src_mac", "ipset", "dest_name", "src_list", "dest_list"} & set(self.options):
+            raise ValueError(f"{self.id}: either users or {sorted(other)[0]}")
+        return self
 
     @model_validator(mode="after")
     def _by_name(self):

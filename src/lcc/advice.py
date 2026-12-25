@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
-from . import backup
+from . import backup, signed_in
 from .load import load_site
 from .model import OPEN, Site
 from .unused import unused
@@ -72,7 +72,7 @@ def add(app: FastAPI, ctl: Any) -> None:
     @app.get("/api/sites/{site}/advice")
     def of(site: str) -> list[dict]:
         s = load_site(ctl.site_dir(site), ctl.cfg.vault_password_file)
-        out = advice(s) + unused(s, ctl.store(site))
+        out = advice(s) + unused(s, ctl.store(site)) + signed_in.missing(s, ctl.store(site))
         if not (ctl.cfg.ingress or ctl.cfg.demo):               # Home Assistant has backups of its own
             if (late := backup.late(ctl.data)):
                 out.append({"collection": "backup", "id": "", "what": "late", "text": f"The last backup was made {time.strftime('%Y-%m-%d %H:%M', time.localtime(late['at']))}."})

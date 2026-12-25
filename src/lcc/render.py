@@ -96,6 +96,8 @@ def _fw_rules(site: Site, r) -> list[tuple[str, dict]]:
     """A rule as fw4 knows it. One with names is about a set of addresses, and a
     set is for IPv4 or for IPv6. No other rule has a capital in its id."""
     o = _fw_options(site, r)
+    if o.pop("src_user", None):
+        return [(r.id, o | {"ipset": f"who_{r.id}"})]
     if o.pop("dest_name", None):
         name = f"to_{r.id}_%d"
     elif r.lists_of:
@@ -121,6 +123,7 @@ def _named(site: Site) -> list[str]:
 # An address stays as long after its last use: the kernel does not start anew
 # when dnsmasq adds it again. And as many of them.
 KEPT, MOST = 86400, 10000
+SIGNED_IN = 600                            # seconds: who is signed in, if the controller does not say so again
 
 
 def names_nft(c: Ctx) -> str:
@@ -1010,6 +1013,9 @@ def firewall(c: Ctx) -> list[dict]:
     out += guard
     out += [{"type": "ipset", "name": s, "options": {
         "name": s, "family": f"ipv{s[-1]}", "match": ["dest_ip"], "timeout": KEPT, "maxelem": MOST}} for s in _named(site)]
+    # Filled by the controller (signed_in.py).
+    out += [{"type": "ipset", "name": f"who_{r.id}", "options": {
+        "name": f"who_{r.id}", "match": ["src_mac"], "timeout": SIGNED_IN, "maxelem": MOST}} for r in site.firewall.rules if r.users]
     # Filled by files/lcc-sets.
     out += [{"type": "ipset", "name": s, "options": {"name": s, "family": f"ipv{v}", "match": ["net"]}} for x in site.firewall.used for v in (4, 6) for s in [f"list_{x.name}_{v}"]]
     if _named(site):

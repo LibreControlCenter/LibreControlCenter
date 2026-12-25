@@ -63,6 +63,11 @@ sites; the way back is in `docs/operating.md`, "A new version".
   networks are left out, and the router keeps them over a restart. One may have 100,000 networks,
   which takes 20 MB of the router's memory. If a list is missing or old, that is told: a rule
   that refuses by it refuses nobody until it is there. Countries come from ipdeny.com.
+- A rule can allow something to a user, `src_user: [anna]`: whatever device somebody is signed in
+  with as `anna`, at a Wi-Fi or a port with 802.1X. The controller tells the router who that is, up
+  to half a minute after the login. If the controller is away, the rule is closed after ten
+  minutes, so only rules that allow can have it. What was opened before stays open. Users of
+  somebody else's RADIUS server do not count, because nobody here has checked their names.
 - A rule or a port forward that nobody has used on 90 days is said, on the overview. Only what lets
   somebody through counts, and only days on which the router was asked.
 - Other programs can report a device, a virus scanner for example (`POST /findings`). Such a

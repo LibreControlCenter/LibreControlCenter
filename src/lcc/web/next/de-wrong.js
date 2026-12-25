@@ -534,6 +534,16 @@ export const WRONG = [
     "{0}: mit Namen braucht es dest, also wo die Webseiten sind",
   ],
   ["{0}: either names or {1}", "{0}: entweder Namen oder {1}"],
+  ["{0}: {1} is not the name of a user", "{0}: {1} ist kein Benutzername"],
+  [
+    "{0}: users are only for what is allowed. Whoever should reach less gets a network of their own with the login",
+    "{0}: Benutzer gibt es nur bei dem, was erlaubt wird. Wer weniger erreichen soll, bekommt mit dem Zugang ein eigenes Netzwerk",
+  ],
+  [
+    "{0}: with users it needs src, the network they are in",
+    "{0}: mit Benutzern braucht es src, also das Netzwerk, in dem sie sind",
+  ],
+  ["{0}: either users or {1}", "{0}: entweder Benutzer oder {1}"],
   ["{0}: a rule can have one list", "{0}: eine Regel kann eine Liste haben"],
   ["list {0}: give it an address or countries", "Liste {0}: gib ihr eine Adresse oder Länder"],
   ["two lists have the same name", "zwei Listen heißen gleich"],
