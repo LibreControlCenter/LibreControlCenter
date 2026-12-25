@@ -1,9 +1,14 @@
 """Known clients under a new MAC address: what the controller makes of what it
 sees, and what the router is told. The router's own part is in tests/lab."""
+import subprocess
+import time
+
 import pytest
+from fastapi.testclient import TestClient
 
 from lcc import apart, credentials, findings, moves
 from lcc.load import edit_site, load_site
+from lcc.server import Config, create_app
 from lcc.store import Store
 from test_credentials import one
 from test_features import files, root  # noqa: F401
@@ -177,6 +182,25 @@ def test_what_was_said_about_it_goes_with_it(root):   # noqa: F811
     assert not findings.fine(moves.overlay(site, s), f) and apart.macs_of(site, NEW) == [NEW]
     s.put_learned([{"mac": NEW, "client": "phone", "how": "password", "at": 1, "last": 1, "says": ""}])
     assert findings.fine(moves.overlay(site, s), f) and apart.macs_of(site, NEW) == apart.macs_of(site, PHONE) == [PHONE, NEW]
+
+
+def test_what_is_said_now_counts_for_the_next_address(root):   # noqa: F811
+    edit_site(root / "s", phone)
+    for args in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "start"]):
+        subprocess.run(["git", "-C", str(root), *args], check=True)
+    app = create_app(Config(root, monitor_interval=0, demo=True))
+    api, ctl = TestClient(app), app.state.controller
+    s = ctl.store("s")
+    s.put_learned([{"mac": NEW, "client": "phone", "how": "password", "at": 1, "last": 1, "says": ""}])
+    now = int(time.time())
+    findings.book(ctl.running("s"), s, [findings._hit("scan", "probing", "ports", "likely", now, "suspect", NEW, "192.0.2.9", "phone", "192.0.2.10")])
+    assert api.post(f"/api/sites/s/findings/{s.findings('1 = 1')[0]['id']}/fine").status_code == 200
+    assert [x.who for x in ctl.running("s").detection.fine] == [PHONE]
+    # Isolated under one address and again under the next: it is once, and one tap ends it.
+    for mac in (PHONE, NEW):
+        assert api.post("/api/sites/s/isolated", json={"mac": mac}).status_code == 200
+    assert [x["macs"] for x in apart.listed(ctl, "s", ctl.running("s"))] == [[PHONE, NEW]]
+    assert api.delete(f"/api/sites/s/isolated/{NEW}").status_code == 200 and apart.listed(ctl, "s", ctl.running("s")) == []
 
 
 def test_a_client_elsewhere_changes_nothing(root):   # noqa: F811

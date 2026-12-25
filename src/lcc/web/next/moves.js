@@ -2,10 +2,14 @@
 // which addresses they were.
 import { Err, Pick, again, api, html, items, store, toast, useSaver } from "./base.js";
 import { loc, tr } from "./lang.js";
+import { macsIn } from "./net.js";
 
 export const movable = (c) => items("wlans").some((w) => w.ppsk && (w.network === c.network || w.assign_network));
 export const ownPassword = (c) => ((store.live || {}).credentials || []).find((g) => g.client === c.name);
 export const learnedOf = (c) => ((store.live || {}).learned || []).filter((x) => x.client === c.name);
+// The client with this address, today's or one from before.
+export const byMac = (mac) =>
+  items("clients").find((c) => macsIn(c).includes(mac) || learnedOf(c).some((x) => x.mac === mac));
 const day = (t) =>
   new Date(t * 1000).toLocaleString(loc, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const belongs = async (id, client) => {

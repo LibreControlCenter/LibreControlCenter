@@ -89,6 +89,7 @@ def isolate(ctl: Any, name: str, site: Site, mac: str, seconds: int, by: Any = N
     who = next((x.title or x.name for x in site.clients if mac in site.macs_of(x)), None) or c.get("hostname") or (finding or {}).get("who") or mac
     with store.lock:
         have = noted(store, now)
+        mac = next((m for m in macs_of(site, mac) if m in have), mac)      # once for each device, whatever address it has
         if mac not in have and len(have) >= MOST:
             raise ValueError("too many are isolated already")
         had = have.get(mac)
@@ -242,7 +243,7 @@ def listed(ctl: Any, name: str, site: Site) -> list[dict]:
         via, there = x.get("via") or {}, mac in (gateway.get("macs") or {}) or bool(ctl.sim)
         off = via.get("port") and ((snaps.get(via.get("device")) or {}).get("apart") or {}).get("ports", {}).get(via["port"])
         beside = via.get("port") and not off and not ctl.sim
-        out.append({"mac": mac, "name": x["name"], "until": x["until"], "since": x["since"], "by_itself": not x["by"], "finding": x["finding"],
+        out.append({"mac": mac, "macs": macs_of(site, mac), "name": x["name"], "until": x["until"], "since": x["since"], "by_itself": not x["by"], "finding": x["finding"],
                     "cut": "not yet" if not there else "partly" if beside else "yes"})
     return sorted(out, key=lambda x: x["until"])
 
@@ -258,7 +259,7 @@ def add(app: FastAPI, ctl: Any) -> None:
         f = next(iter(ctl.store(site).findings("id = ?", (finding,))), None) if finding else None
         isolate(ctl, site, s, mac, (hours or s.detection.hours) * 3600, request.state.user or "", f, request.client.host if request.client else None)
         at_once(ctl, site, s)
-        return next(x for x in listed(ctl, site, s) if x["mac"] == mac)
+        return next(x for x in listed(ctl, site, s) if mac in x["macs"])
 
     @app.delete("/api/sites/{site}/isolated/{mac}")
     def free(site: str, mac: str, request: Request) -> dict:

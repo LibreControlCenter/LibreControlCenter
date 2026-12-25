@@ -17,7 +17,6 @@ import {
   href,
   html,
   item,
-  items,
   may,
   saveSecret,
   Switch,
@@ -31,6 +30,7 @@ import {
 } from "./base.js";
 import { Find, counted, useBy } from "./filter.js";
 import { Logs } from "./fwlog.js";
+import { byMac } from "./moves.js";
 import { Page } from "./parts.js";
 import { Day, Sheet } from "./parts.js";
 import { dayName } from "./usage.js";
@@ -78,8 +78,7 @@ export const seen = () => +(localStorage.getItem("lcc.seen." + store.site) || 0)
 
 // Where an event leads.
 export const place = (e) => {
-  const c =
-    e.who && (item("clients", e.who) || items("clients").find((x) => [x.mac, ...(x.macs || [])].includes(e.who)));
+  const c = e.who && (item("clients", e.who) || byMac(e.who));
   return c
     ? href("devices", c.name)
     : e.kind === "new"

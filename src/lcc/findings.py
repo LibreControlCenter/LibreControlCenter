@@ -253,7 +253,8 @@ def add(app: FastAPI, ctl: Any) -> None:
         if not f:
             raise KeyError(f"no finding {number}")
         if not fine(s, f):
-            who = f["whose"] if MAC.match(f["whose"]) else f["ip"] or None
+            # Of a phone that changes its address, the one from the settings: that one stays.
+            who = next((c.mac.lower() for c in s.clients if f["whose"] in s.macs_of(c)), f["whose"]) if MAC.match(f["whose"]) else f["ip"] or None
 
             def change(doc: Any) -> None:
                 have = sitedoc.to_json(doc.get("detection") or {})
