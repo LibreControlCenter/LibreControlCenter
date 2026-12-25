@@ -71,6 +71,14 @@ def detectors(site: Site, gateway: dict, now: float, was: dict | None = None) ->
                 out.append(_one("rules", age < OLD, f"its rules are {_days(age)} days old"))
             if site.intrusion.key and i.get("own") is not None:
                 out += _own(i)
+    lists = gateway.get("name_lists")
+    if site.detection.names and lists:
+        there = [x for x in lists if x["at"]]
+        old = [x for x in there if now - x["at"] >= OLD]
+        why = next((x["why"] for x in lists if x["why"] and x not in there), "") or next((f"the list is {_days(now - x['at'])} days old" for x in old), "")
+        # Just switched on, and nothing went wrong yet: they are on their way.
+        out.append(_one("names", None if not there and not why else len(there) == len(lists) and not old, why or "a list is not here yet"))
+        out.append(_one("all names", not gateway.get("names_cut"), "there are more than the router can note"))
     t, b = site.threat_blocking, gateway.get("blocklists")
     if t.enabled:
         feeds = t.feeds + (["country"] if t.countries else [])
@@ -93,8 +101,9 @@ def detectors(site: Site, gateway: dict, now: float, was: dict | None = None) ->
 
 
 WRONG = {"snort": "Nobody looks for known attacks: {why}", "packets": "Not every packet is looked at for known attacks: {why}",
-         "rules": "Nobody looks for new attacks: {why}", "own rules": "Only the free rules for known attacks are in use: {why}"}
-RIGHT = {"snort": "Known attacks are looked for again", "packets": "Every packet is looked at for known attacks again", "rules": "The rules for known attacks are new again", "own rules": "The rules of your own key for known attacks are in use"}
+         "rules": "Nobody looks for new attacks: {why}", "names": "Dangerous names are not looked for: {why}", "all names": "Not every name that is looked up is looked at: {why}",
+         "own rules": "Only the free rules for known attacks are in use: {why}"}
+RIGHT = {"names": "Dangerous names are looked for again", "all names": "Every name that is looked up is looked at again", "snort": "Known attacks are looked for again", "packets": "Every packet is looked at for known attacks again", "rules": "The rules for known attacks are new again", "own rules": "The rules of your own key for known attacks are in use"}
 
 
 def watch(site: Site, store: Store, found: list[dict], turned: Callable[[str, bool | None], tuple[str, float] | None], event: Callable[..., Any], now: float) -> None:

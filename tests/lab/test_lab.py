@@ -11,6 +11,7 @@ import hashlib
 import io
 import json
 import os
+import random
 import re
 import shutil
 import signal
@@ -1458,6 +1459,62 @@ def test_a_decoy_at_an_address_nobody_has(home):
     home.api("PUT", "/sections/detection", {})
     j = home.apply()
     assert j["state"] == "ok" and "10.77.10.9" not in r.ssh("ip addr; nft list ruleset; ls /etc/lcc; cat /etc/config/network"), j["log"][-1500:]
+
+
+def test_what_is_looked_up(home):
+    """Names on a list, made-up ones and data in names are found in what dnsmasq writes down, and the rest is forgotten."""
+    r, bad = home.router, "http://127.0.0.1:9/bad.txt"
+    (home.tmp / "data").mkdir(exist_ok=True)
+    for url, names in {bad: "bad.example\n", "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/doh-onlydomains.txt": "dns.example\n"}.items():
+        (home.tmp / "data" / f"names-{hashlib.sha256(url.encode()).hexdigest()[:16]}.gz").write_bytes(gzip.compress((json.dumps({"at": int(time.time())}) + "\n" + names).encode()))
+    home.api("PUT", "/sections/dns", (home.api("GET", "").get("dns") or {}) | {"servers": ["127.0.0.1#5399"], "https": []})
+    home.api("PUT", "/sections/detection", {"names": True, "lists": [bad]})
+    ask_there = "dnsmasq -C /dev/null --no-resolv --no-hosts --port=5399 --listen-address=127.0.0.1 --bind-interfaces --address=/bad.example/9.9.9.77 --address=/good.example/9.9.9.78 --address=/dns.example/9.9.9.79 --local=/gone.example/ --local=/example.net/ --local=/zz/ -x /tmp/there.pid"
+    r.ssh(ask_there)
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
+    r.stay(how="busy")
+    r.ssh("ip netns exec c ip route add default via 10.77.10.1; ip netns exec c ping -c 1 -W 3 10.77.10.1")
+    found = lambda: {f["kind"]: (f["subject"], f["whose"], f["severity"], f["evidence"]) for f in home.api("GET", "/findings")["list"]}      # noqa: E731
+    log = lambda: str(found()) + r.ssh("cat /tmp/lcc-names.log | tail -n 40; ls -la /tmp/lcc-names*; ps w | grep names; cat /etc/config/dhcp | head -40; logread | tail -20", check=False)       # noqa: E731
+
+    def until(what, seconds: float = 40):
+        end = time.time() + seconds
+        while not (got := what()) and time.time() < end:
+            time.sleep(1)
+        return got
+
+    def ask(names, kind="a"):                          # its SSH takes no more than 9000 letters at once
+        return "".join(r.ssh(f"for n in {' '.join(names[i:i + 80])}; do ip netns exec c nslookup -type={kind} $n 10.77.10.1; done 2>&1", 60, check=False) for i in range(0, len(names), 80))
+    assert "9.9.9.77" in ask(["www.bad.example"]) and "9.9.9.78" in ask(["fine.good.example"]) and "9.9.9.79" in ask(["dns.example"]), log()
+    assert until(lambda: {"name", "own-dns"} <= set(found())), print(log())
+    assert found()["name"][:3] == ("bad.example", "02:00:00:00:00:77", "likely") and found()["name"][3]["others"] == ["www.bad.example"], found()
+    assert found()["own-dns"][:3] == ("dns.example", "02:00:00:00:00:77", "look"), found()
+    odd = lambda n, k: ["".join(random.Random(i).choices("bcdfghjkmnpqrtvwxz0123456789", k=k)) for i in range(n)]      # noqa: E731
+    said = ask([f"q{x}.zz" for x in odd(30, 13)])
+    assert "NXDOMAIN" in said, said[-500:]
+    assert until(lambda: "made-up" in found()), print(log())
+    said = ask([f"{x}.tunnel.example.net" for x in odd(320, 45)], "txt")
+    assert until(lambda: "hidden" in found()), print(said.count("NXDOMAIN"), said[-700:], log())
+    assert found()["hidden"][0] == "example.net", found()
+    assert [e["text"].split(" ", 1)[1] for e in home.api("GET", "/events") if e["kind"] == "attack"][::-1] == [
+        "looked up bad.example, which is on a list of dangerous names", "looks up many made-up names that do not exist, like malware that searches for its server",
+        "looks up so many long names under example.net that data may be hidden in them"]
+    assert "fine.good.example" not in json.dumps([home.api("GET", x) for x in ("/live", "/findings", "/events")])
+    # While nobody reads it, it does not fill the memory; and that is told.
+    blind = lambda: [d["id"] for d in home.api("GET", "/live")["detectors"] if d["ok"] is False]             # noqa: E731
+    assert not {"names", "all names"} & set(blind()), home.api("GET", "/live")["detectors"]
+    home.kill()
+    r.ssh("sed -i 's/8000000/20000/; s/:-20}/:-1}/' /etc/lcc/names.sh; /etc/init.d/lcc-names restart; sleep 1")
+    ask(odd(150, 9))
+    time.sleep(2)
+    assert int(r.ssh("wc -c < /tmp/lcc-names.log")) < 20_000 and r.ssh("ls /tmp/lcc-names.log.cut"), log()
+    home.serve()
+    assert until(lambda: "all names" in blind()) and until(lambda: "all names" not in blind(), 60), log()
+    r.ssh(ask_there, check=False)
+    home.api("PUT", "/sections/detection", {})
+    j = home.apply()
+    assert j["state"] == "ok" and "names.sh" not in r.ssh("ls /etc/lcc /etc/rc.d; ps w; grep -c logqueries /etc/config/dhcp || true"), j["log"][-1500:]
 
 
 # A provider for names that notes what it is told.

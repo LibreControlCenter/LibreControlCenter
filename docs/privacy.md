@@ -19,6 +19,7 @@ replaced.
 | When a client was there, by the hour, with its signal | yes | 90 days | "Data retention" |
 | First and last time an address was seen | yes | 90 days after the last time | "Data retention" |
 | How much a client used, by the hour | no | 90 days | "Data retention" |
+| Dangerous names a device looked up, and nothing else of what it looked up | no | 90 days | `detection.names` |
 | Which names it looked up | no, per network | 90 days | "Data retention" |
 | What happened: new, came, went, blocked | yes | 90 days | "Data retention", "What to report" |
 | Connections the firewall refused, with source and destination | yes | 30 days | "Time and log" |
@@ -31,6 +32,12 @@ replaced.
 
 Not kept at all: what somebody reads or writes, which pages of a website, and
 connections that were let through.
+
+With `detection.names` the controller looks at the names that devices in all networks look
+up. The router notes them in its memory for half a minute, the controller compares them with
+its lists in its own memory, and then both forget them. Only what was found is kept. The lists
+come from GitHub once a day, or from where `detection.lists` says; nobody there learns which
+names are looked up here.
 
 ## Who sees it
 

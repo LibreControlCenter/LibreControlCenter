@@ -573,7 +573,7 @@ class Intrusion(Strict):
 class Fine(Strict):
     """Something that was found and is meant to be like that here: it is still
     noted, but nobody is told and nothing is done about it."""
-    kind: Literal["malware", "attack", "address", "login", "dhcp", "air", "scan", "access", "upload", "router", "decoy"]
+    kind: Literal["malware", "attack", "address", "login", "dhcp", "air", "scan", "access", "upload", "router", "decoy", "name", "made-up", "hidden", "own-dns"]
     who: str | None = None                 # the MAC or the address of a device; without it, everybody
     what: str | None = Field(None, max_length=200)         # the number of a rule, the name of a list, a device: what the finding is about
     note: str | None = Field(None, max_length=200)
@@ -589,15 +589,29 @@ class Fine(Strict):
             raise ValueError(f"{value!r} is neither a MAC nor an address") from None
 
 
+def _web_address(value: str) -> str:
+    if not re.match(r"^https?://\S+\Z", value):
+        raise ValueError(f"{value!r} is not a web address")
+    return value
+
+
 class Detection(Strict):
     """What is looked for besides, and what becomes of the findings (findings.py)."""
     # Addresses that nobody has, best one in each network, outside of what is given out. The
     # router answers for them and refuses everything. Whoever knocks there is looking around.
     decoys: list[ipaddress.IPv4Address] = Field([], max_length=50)
+    # Look at the names that all networks look up: whether they stand on a list of dangerous
+    # ones, or look like malware that searches for its server or hides data in them. Nothing
+    # of that is kept but what was found; `history.names` is what keeps them.
+    names: bool = False
+    # Lists of dangerous names, one in each line. The controller fetches them once a day.
+    lists: list[str] = Field(["https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.mini-onlydomains.txt"], max_length=10)
     fine: list[Fine] = Field([], max_length=500)
     # "Test the detection" asks this server for a harmless page. Any that answers without
     # encryption will do, also one of your own on the internet.
     test: str = Field("http://example.com", pattern=r"^http://[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
+
+    _check_lists = field_validator("lists")(lambda v: [_web_address(x) for x in v])
 
 
 class AdBlocking(Strict):
@@ -610,13 +624,7 @@ class AdBlocking(Strict):
 
     _check_domains = field_validator("allowed", "blocked")(lambda v: [_host(x) for x in v])
 
-    @field_validator("lists")
-    @classmethod
-    def _lists(cls, value):
-        for v in value:
-            if not re.match(r"^https?://\S+\Z", v):
-                raise ValueError(f"{v!r} is not a web address")
-        return value
+    _check_lists = field_validator("lists")(lambda v: [_web_address(x) for x in v])
 
 
 class Route(Strict):
@@ -1480,6 +1488,11 @@ class Site(Strict):
     def counts(self) -> bool:
         """The gateway counts who uses how much: for the history or for a time limit."""
         return self.history.usage or any(x.minutes for x in self.limits)
+
+    @property
+    def notes_names(self) -> bool:
+        """The gateway writes down which names are looked up, until the controller has read them."""
+        return bool(self.history.names) or self.detection.names
 
     @property
     def ranked(self) -> bool:

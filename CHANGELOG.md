@@ -22,6 +22,15 @@ sites; the way back is in `docs/operating.md`, "A new version".
 - `detection.decoys` are addresses that nobody has. The router answers for them and refuses
   everything. Whoever knocks at three doors of one, or at two of them within ten minutes, is
   told; once is only noted, because a program that shows what is in the network does that.
+- `detection.names` looks at the names that devices look up, in all networks. It finds names on
+  a list of dangerous ones (HaGeZi's Threat Intelligence Feeds, about 125,000 names, fetched
+  every day; `detection.lists` takes others), a device that asks for many made-up names that do
+  not exist, and data hidden in long names. A device that asks a DNS server of its own,
+  encrypted, is noted: what else it looks up cannot be seen. Compared in memory and forgotten,
+  only what was found is kept. To block the names of the list as well, add it to the lists of
+  the ad blocking.
+- The list of names that were looked up cannot fill the router's memory any more while the
+  controller is away. That concerned "DNS queries" under "Data retention".
 - None of these settings is on the page yet.
 
 ## 0.6.0 (not released)

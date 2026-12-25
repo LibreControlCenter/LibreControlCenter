@@ -412,22 +412,42 @@ if (fs.access('/var/run/nlbwmon.sock')) {
 		out.usage[lc(r[0])] = [r[2], r[4]];
 }
 
-// Names looked up since the last poll: address → name → [asked, blocked].
-// Read once, then gone from the device.
-const NAMES = '/tmp/lcc-names.log';
+// Names looked up since the last poll: address → name → [asked, blocked, how often
+// there was no such name, asked for something else than an address]. Read once, then
+// gone from the device. Whoever asks for more than anybody can read is cut short.
+const NAMES = '/tmp/lcc-names.log', EACH = 2000, ALL = 20000;
 if (fs.access(NAMES)) {
 	out.names = {};
-	let f = fs.open(NAMES, 'r'), line;
+	let f = fs.open(NAMES, 'r'), line, many = {}, all = 0;
+	if (fs.access(NAMES + '.cut')) {
+		out.names_cut = true;
+		fs.unlink(NAMES + '.cut');
+	}
 	while ((line = f.read('line')) != null && line != '') {
-		let m = match(line, /: [0-9]+ ([0-9a-f.:]+)\/[0-9]+ (query\[(A|AAAA|HTTPS)\]|config|\/[^ ]*) ([^ ]+) (from|is)( NXDOMAIN| 0\.0\.0\.0)?/);
+		let m = match(line, /: [0-9]+ ([0-9a-f.:]+)\/[0-9]+ (query\[([A-Za-z0-9=]+)\]|config|reply|cached|\/[^ ]*) (<name unprintable>|[^ ]+) (from|is)( NXDOMAIN| 0\.0\.0\.0)?/);
 		if (!m)
 			continue;
-		let asked = substr(m[2], 0, 5) == 'query';
-		if (!asked && !m[6])
+		let asked = substr(m[2], 0, 5) == 'query', gone = m[2] == 'reply' || m[2] == 'cached';
+		if (!asked && !m[6] || gone && m[6] != ' NXDOMAIN')
 			continue;
-		let e = (out.names[m[1]] ??= {})[lc(m[4])] ??= [0, 0];
-		if (!asked)
+		let of = (out.names[m[1]] ??= {}), name = lc(m[4]);
+		if (!of[name]) {
+			if ((many[m[1]] ??= 0) >= EACH)
+				continue;
+			if (all >= ALL) {
+				out.names_cut = true;
+				continue;
+			}
+			many[m[1]]++;
+			all++;
+		}
+		let e = of[name] ??= [0, 0, 0, 0];
+		if (gone)
+			e[2]++;
+		else if (!asked)
 			e[1]++;
+		else if (m[3] != 'A' && m[3] != 'AAAA' && m[3] != 'HTTPS')
+			e[3]++;
 		else if (m[3] == 'A')
 			e[0]++;           // the same question comes once more for IPv6
 		else

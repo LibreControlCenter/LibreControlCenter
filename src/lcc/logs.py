@@ -195,6 +195,11 @@ class Logs:
         events += [self._attacks.agreed(site, store, f, now) for f in findings.book(site, store, hits) if f["last"] > now - WITHIN]
         return events
 
+    def looked_up(self, site: Site, store: Store, hits: list[dict], now: float) -> list[dict]:
+        """What names.py found in one poll, as `take` does it with a log."""
+        events = [e for h in findings.together(hits) if h["severity"] != "look" and not findings.fine(site, h) and (e := self._attacks.looked_up(site, store, h, now))]
+        return events + [self._attacks.agreed(site, store, f, now) for f in findings.book(site, store, hits)]
+
     @staticmethod
     def _wrongs(site: Site, device: str, ip: str, by_ip: dict[str, dict], at: float) -> dict:
         return findings.login(device, ip, by_ip.get(ip), ip in by_ip or attacks._ours(site, ip), at)

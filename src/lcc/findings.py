@@ -27,7 +27,7 @@ AGREE = 3600
 OTHERS = 5                                 # addresses at the other end that are kept
 # MITRE ATT&CK, for whoever sorts by it.
 TECHNIQUE = {"malware": "T1071", "address": "T1071", "attack": "T1190", "login": "T1110", "dhcp": "T1557.003", "air": "T1557.004",
-             "scan": "T1046", "access": "T1078", "upload": "T1048", "router": "T1557.002", "decoy": "T1018"}
+             "scan": "T1046", "access": "T1078", "upload": "T1048", "router": "T1557.002", "decoy": "T1018", "name": "T1071.004", "made-up": "T1568.002", "hidden": "T1048.003", "own-dns": "T1572"}
 
 
 def _hit(kind: str, family: str, subject: Any, severity: str, at: float, role: str, mac: str | None, ip: str, who: str, other: str = "", **more: Any) -> dict:
@@ -87,6 +87,28 @@ def router(network: str, p: dict, at: float) -> dict:
     return _hit("router", "others", network, "likely", at, "suspect", p["mac"], p["src"], p["who"] or p["mac"])
 
 
+def name(c: dict, ip: str, listed: str, asked: str, cut: bool, at: float) -> dict:
+    """`c`: the client, as far as it is known. `cut`: it got no answer."""
+    return _hit("name", "names", listed, "likely", at, "suspect", c.get("mac"), ip, _called(c, ip), asked, cut=cut)
+
+
+def made_up(c: dict, ip: str, asked: list[str], at: float) -> dict:
+    return _hit("made-up", "names", "made-up", "likely", at, "suspect", c.get("mac"), ip, _called(c, ip), tried=len(asked)) | {"others": asked[:OTHERS]}
+
+
+def hidden(c: dict, ip: str, under: str, n: int, at: float) -> dict:
+    return _hit("hidden", "names", under, "likely", at, "suspect", c.get("mac"), ip, _called(c, ip), under, tried=n)
+
+
+def own_dns(c: dict, ip: str, listed: str, asked: str, at: float) -> dict:
+    """It asks a server of its own, encrypted: what else it looks up nobody sees here. That is no fault."""
+    return _hit("own-dns", "names", listed, "look", at, "suspect", c.get("mac"), ip, _called(c, ip), asked)
+
+
+def _called(c: dict, ip: str) -> str:
+    return c.get("name") or c.get("hostname") or ip
+
+
 def fine(site: Site, f: dict) -> bool:
     """Whether the site says that this is meant to be so."""
     return any(x.kind == f["kind"] and x.who in (None, f["whose"], f["ip"]) and x.what in (None, f["subject"]) for x in site.detection.fine)
@@ -136,6 +158,9 @@ def _agree(site: Site, store: Store, f: dict) -> dict | None:
     for o in store.findings("whose = ? and role = 'suspect' and state = 'open' and test = 0 and last between ? and ?", (f["whose"], f["last"] - AGREE, f["last"] + AGREE)):
         # A program that shows what is in the network tries many doors, and Snort finds some of what it sends: only malware counts beside that.
         if "probing" in (o["family"], f["family"]) and "malware" not in (o["kind"], f["kind"]):
+            continue
+        # A click on one bad link looks up a listed name and reaches for a listed address: that is one thing and not two.
+        if {o["family"], f["family"]} == {"names", "addresses"}:
             continue
         if o["family"] in APART and o["family"] != f["family"] and o["severity"] != "look" and not fine(site, o):
             fresh = "sure" not in (f["severity"], o["severity"])

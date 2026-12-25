@@ -107,11 +107,11 @@ def test_once_a_day_and_kept(tmp_path):
     assert again.of(KEY, (3, 13, 3, 0))[:2] == (at, digest) and again.of(KEY, (3, 1, 84, 0))[1] != digest
     # One day it does not work: the old ones stay, it is said why, and tried again an hour later.
     s.renew(KEY, now + 90_000)
-    assert s.why == {KEY: "snort.org answers 503"} and s.of(KEY, (3, 13, 3, 0))[0] == at
+    assert s.packs.why == {KEY: "snort.org answers 503"} and s.of(KEY, (3, 13, 3, 0))[0] == at
     s.renew(KEY, now + 90_060)
     assert len(asked) == 2
     s.renew(KEY, now + 94_000)
-    assert len(asked) == 3 and not s.why and s.of(KEY, (3, 13, 3, 0))[0] == int(now + 94_000)
+    assert len(asked) == 3 and not s.packs.why and s.of(KEY, (3, 13, 3, 0))[0] == int(now + 94_000)
     f, = tmp_path.iterdir()
     assert KEY not in f.name and f.stat().st_mode & 0o077 == 0 and KEY not in gzip.decompress(f.read_bytes()).decode()
 

@@ -133,6 +133,7 @@ for svc in "$@"; do
 	dial)     /etc/init.d/lcc-dial enable; /etc/init.d/lcc-dial restart ;;
 	intrusion) /etc/init.d/lcc-intrusion enable; /etc/init.d/lcc-intrusion restart ;;
 	lists)    /etc/init.d/lcc-lists enable; /etc/init.d/lcc-lists restart ;;
+	names)    /etc/init.d/lcc-names enable; /etc/init.d/lcc-names restart ;;
 	ports)    /etc/init.d/lcc-ports enable; /etc/init.d/lcc-ports restart ;;
 	stand)    /etc/init.d/lcc-stand enable; /etc/init.d/lcc-stand restart ;;
 	welcome)  /etc/init.d/lcc-welcome enable; /etc/init.d/lcc-welcome restart ;;
@@ -158,7 +159,7 @@ for svc in "$@"; do
 			[ "$what" = file ] || continue
 			grep -qxF "file $name" /etc/lcc/own && continue
 			[ "$name" = /etc/init.d/lcc-credentials ] && { "$name" stop; "$name" disable; rm -f /etc/lcc/credentials /var/run/lcc-*.psk; }
-			case "$name" in /etc/init.d/lcc-hours | /etc/init.d/lcc-lines | /etc/init.d/lcc-dial | /etc/init.d/lcc-intrusion | /etc/init.d/lcc-lists | /etc/init.d/lcc-stand) "$name" stop; "$name" disable ;;
+			case "$name" in /etc/init.d/lcc-hours | /etc/init.d/lcc-lines | /etc/init.d/lcc-dial | /etc/init.d/lcc-intrusion | /etc/init.d/lcc-lists | /etc/init.d/lcc-names | /etc/init.d/lcc-stand) "$name" stop; "$name" disable ;;
 			/etc/init.d/lcc-ports) "$name" stop; "$name" disable; ucode /etc/lcc/ports.uc stop ;;
 			/etc/init.d/lcc-welcome) "$name" stop; "$name" disable; rm -f /etc/lcc/vouchers /etc/lcc/vouchers.used ;; esac
 			[ "$name" = /etc/lcc/radius/radiusd.conf ] && rm -rf /etc/lcc/radius

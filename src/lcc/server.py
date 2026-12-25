@@ -48,7 +48,7 @@ from . import adopt as adoption
 from . import actions
 from . import doc as sitedoc
 from . import state
-from . import across, advice, agree, air, allowance, attacks, backup, config, credentials, ddns, drift, exits, figures, findings, firmware, inside, join, links, logs, mesh, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, start, stolen, syslog, trial, vouchers
+from . import across, advice, agree, air, allowance, attacks, backup, config, credentials, ddns, drift, exits, figures, findings, firmware, inside, join, links, logs, mesh, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, start, stolen, syslog, trial, vouchers
 from .model import Connect
 from .monitor import Monitor
 from .store import Store
@@ -141,6 +141,7 @@ class Controller:
                                daily=self.daily, onward=self.pass_on, settle=self.after_poll)
         self.signatures = signatures.Signatures(None if cfg.demo else self.data)
         self.monitor.refused = self.signatures.said
+        self.names = self.monitor.names = names.Names(None if cfg.demo else self.data)
         self.rollouts = rollouts.Rollouts(self)
         self.second: second.First | None = None      # there is another controller, and this is the first
         self.closed: str | None = None                # why nothing may be changed here any more
@@ -172,6 +173,7 @@ class Controller:
         if any(n.welcome for n in site.networks):
             vouchers.settle(self, name, site, snaps, now)
         signatures.settle(self, name, site, snaps, now)
+        names.settle(self, site, now)
 
     # --- sites ---------------------------------------------------------------
 

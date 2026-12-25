@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import air, detect, findings, health, limit
+from . import air, detect, findings, health, limit, names as looked
 from .alerts import Watch
 from .checks import PROBE
 from .credentials import login_wlans, name_them, needs
@@ -115,6 +115,7 @@ class Monitor:
         self._poll = poll or (lambda site, name: ssh_poll(site, name, ssh, self._control, log=self._read.get((site.id, name), -1)))
         self._read: dict[tuple[str, str], int] = {}    # (site, device) → the last line of its log that is here
         self.refused: Callable[[Site], str | None] = lambda site: None      # why it does not have the rules of its own key
+        self.names: looked.Names | None = None          # what names are looked up, against the lists
         self.logs = Logs()
         self.logs.own = own_key(ssh.key)
         stores: dict[str, Store] = {}
@@ -155,9 +156,13 @@ class Monitor:
         said = {n: got for n, r in results.items() if isinstance(r, dict) and (got := r.pop("log", None))}
         for n, got in said.items():
             got["clock"] = results[n].get("time")
+        # Who looked up what is not for the page, nor for anybody who asks how the devices are.
+        asked = {n: got for n, r in results.items() if isinstance(r, dict) and (got := r.pop("names", None))}
         for r in results.values():
             if isinstance(r, dict) and r.get("intrusion"):
                 r["intrusion"]["refused"] = self.refused(site)
+            if isinstance(r, dict) and self.names and site.detection.names:
+                r["name_lists"] = self.names.state(site)
         with self._lock:
             states = self.state.setdefault(name, {})
             for gone in set(states) - {d.name for d in site.devices}:
@@ -183,7 +188,7 @@ class Monitor:
             snap = gw.snap if gw and gw.snap and gw.error is None and gw.last_seen == now else {}
             fresh = {n: st.snap for n, st in states.items() if st.error is None and st.last_seen == now}
         name_them(self.store(name), seen["clients"])
-        self._book(name, site, seen, snap, now)
+        self._book(name, site, seen, snap, asked.get(site.gateway.name) or {}, now)
         self._log(name, site, seen, said, now)
         if self.settle:
             self.settle(name, site, seen, fresh, now)
@@ -203,7 +208,7 @@ class Monitor:
             if events:
                 self.watch.tell(site, events, now)
 
-    def _book(self, name: str, site: Site, seen: dict, snap: dict, now: float) -> None:
+    def _book(self, name: str, site: Site, seen: dict, snap: dict, asked: dict, now: float) -> None:
         """What this poll adds to the site's memory, and whom it concerns."""
         store = self.store(name)
         self._stands_in(site, store, now)
@@ -222,16 +227,20 @@ class Monitor:
             if store.note("uploads") != str(hour):
                 store.note("uploads", str(hour))
                 findings.book(site, store, detect.uploads(store, hour))
-        if site.history.names and snap.get("names"):
+        found: list[dict] = []
+        if asked and site.notes_names:
             by_ip = {c["ip"]: c for c in seen["clients"] if c.get("ip")}
-            by_ip |= {n["ip"]: {"mac": n["mac"], "network": by_ip.get(n["ip"], {}).get("network")}
+            called = {mac: c.name for c in site.clients for mac in c.all_macs}
+            by_ip |= {n["ip"]: {"mac": n["mac"], "name": called.get(n["mac"]), "network": by_ip.get(n["ip"], {}).get("network")}
                       for n in snap.get("neighbours", []) if n["ip"] not in by_ip}
             nets = {n.name: n.address.network for n in site.networks if n.name in site.history.names}
-            store.names(now, [(by_ip[ip]["mac"], n, a, min(a, b)) for ip, names in snap["names"].items() if ip in by_ip
-                              and any(_inside(ip, net) for net in nets.values()) for n, (a, b) in names.items()])
+            store.names(now, [(by_ip[ip]["mac"], n, a, min(a, b)) for ip, theirs in asked.items() if ip in by_ip
+                              and any(_inside(ip, net) for net in nets.values()) for n, (a, b, *_) in theirs.items() if a or b])
+            if self.names and site.detection.names:
+                found = self.names.judge(site, asked, by_ip, now)
         if seen["clients"]:
             store.note("watching", "1")
-        self.watch.tell(site, self.watch.look(site, store, seen, new, first, now), now)
+        self.watch.tell(site, self.watch.look(site, store, seen, new, first, now) + self.logs.looked_up(site, store, found, now), now)
         if self.onward:
             self.onward(name, site)
         day = str(int(now // 86400))

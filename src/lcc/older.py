@@ -65,6 +65,8 @@ NEW = {
     "0.7.0": {
         "intrusion.key": "more rules for known attacks, with a key of one's own",
         "intrusion.between": "known attacks from one network to another",
+        "detection.names": "looking at the names that are looked up",
+        "detection.lists": "lists of dangerous names",
         "detection.decoys": "addresses that are only there as a decoy",
     },
 }

@@ -15,24 +15,19 @@ from __future__ import annotations
 
 import gzip
 import hashlib
-import json
-import os
 import re
 import tarfile
 import threading
-import time
 import urllib.error
 import urllib.request
-from collections import Counter
 from pathlib import Path
 from typing import IO, Any, Callable, Iterable
 
 from . import transport
+from .fetched import Daily
 from .model import Site
 
 URL = "https://www.snort.org/rules/Talos_LightSPD.tar.gz?oinkcode="
-DAY = 86400
-AGAIN = 3600                               # after one that failed
 LEAST = 5000                               # fewer than that is not the pack
 MOST = 300 << 20                           # bytes: what it may be at most, taken apart
 FOLDER = re.compile(r"^lightspd/rules/(\d+(?:\.\d+){1,3})/[^/]+\.rules$")
@@ -150,74 +145,30 @@ def fetch(key: str, seconds: float = 60) -> list[tuple[Version, str]]:
 class Signatures:
     """The rules as they were last fetched, on the disk, one pack for each key."""
     def __init__(self, folder: Path | None, get: Callable[[str], list[tuple[Version, str]]] = fetch) -> None:
-        self.folder, self.get = folder, get
-        self.why: dict[str, str] = {}                  # key → what went wrong last time
-        self.refused: dict[str, str] = {}              # site → and with its router
+        self.packs = Daily(folder, "snort", lambda key: [f"{'.'.join(map(str, v))} {rule}" for v, rule in get(key)])
+        self.refused: dict[str, str] = {}              # site → what went wrong with its router
         self.lock, self.busy = threading.Lock(), set[str]()
-        self._tried: dict[str, float] = {}
         self._ready: dict[tuple[str, Version], tuple[int, str, bytes]] = {}
-        self._going: set[str] = set()
         self._lock = threading.Lock()
 
     def said(self, site: Site) -> str | None:
         """Why the router of this site may not have the rules of its key, or only old ones."""
-        return self.why.get(site.intrusion.key or "") or self.refused.get(site.id)
-
-    def _file(self, key: str) -> Path | None:
-        return self.folder / f"snort-{hashlib.sha256(key.encode()).hexdigest()[:16]}.rules.gz" if self.folder else None
-
-    def _load(self, key: str) -> tuple[int, list[tuple[Version, str]]] | None:
-        f = self._file(key)
-        try:
-            if not f:
-                return None
-            with gzip.open(f, "rt") as t:
-                return int(json.loads(t.readline())["at"]), [(version(v), rule) for v, _, rule in (x.rstrip("\n").partition(" ") for x in t)]
-        except (OSError, EOFError, ValueError, KeyError):
-            return None
-
-    def _at(self, key: str) -> int:
-        f = self._file(key)
-        try:
-            return int(f.stat().st_mtime) if f else 0
-        except OSError:
-            return 0
+        return self.packs.why.get(site.intrusion.key or "") or self.refused.get(site.id)
 
     def renew(self, key: str, now: float) -> None:
-        """Fetches them, unless they are new. Not more often than once an hour, whatever happens."""
-        with self._lock:
-            if now - self._at(key) < DAY or now - self._tried.get(key, 0) < AGAIN or key in self._going:
-                return
-            self._going.add(key)
-            self._tried[key] = now
-        try:
-            rules, f = self.get(key), self._file(key)
-            if f:
-                new = f.with_suffix(".new")
-                with gzip.open(new, "wt", compresslevel=6) as t:
-                    t.write(json.dumps({"at": int(now)}) + "\n")
-                    t.writelines(f"{'.'.join(map(str, v))} {rule}\n" for v, rule in rules)
-                new.chmod(0o600)
-                new.replace(f)
-                os.utime(f, (now, now))
+        if self.packs.renew(key, now):
             with self._lock:
-                self.why.pop(key, None)
                 self._ready = {k: v for k, v in self._ready.items() if k[0] != key}
-        except (RuntimeError, OSError) as e:
-            self.why[key] = str(e) if isinstance(e, RuntimeError) else type(e).__name__
-        finally:
-            with self._lock:
-                self._going.discard(key)
 
     def of(self, key: str, snort: Version) -> tuple[int, str, bytes] | None:
         """When they were fetched, their digest, and the rules for this version, packed."""
-        at = self._at(key)
+        at = self.packs.at(key)
         got = self._ready.get((key, snort))
         if got and got[0] == at:
             return got
-        if not at or not (had := self._load(key)):
+        if not at or not (had := self.packs.load(key)):
             return None
-        picked = "\n".join(pick(had[1], snort)) + "\n"
+        picked = "\n".join(pick([(version(v), rule) for v, _, rule in (x.partition(" ") for x in had)], snort)) + "\n"
         packed = gzip.compress(picked.encode(), 6, mtime=0)
         out = at, hashlib.sha256(packed).hexdigest(), packed
         with self._lock:
