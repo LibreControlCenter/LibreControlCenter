@@ -585,7 +585,8 @@ sign-ins of that account.
 
 ## When something was found
 
-The page for it is not there yet; the calls stand in `/api/openapi.json` (`docs/api.md`).
+It is under "What needs doing" in the menu. For programs the calls stand in
+`/api/openapi.json` (`docs/api.md`).
 
 1. **See how sure it is.** "Sure" is malware traffic that Snort's makers would cut off anywhere,
    or two detectors that look at different things and mean the same device within an hour.

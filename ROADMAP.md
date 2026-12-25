@@ -154,13 +154,9 @@ faults are gone and its check runs in the gate of step 6.
 ### Threat detection, and what a next generation firewall does
 
 What others offer and what is possible on a router is in `docs/compared.md`. The programs
-behind it are written and come with 0.7.0, after the week of real use; `CHANGELOG.md` has
-them one by one. Still to do:
+behind it came with 0.7.0; `CHANGELOG.md` has them one by one. Still to do:
 
-- a page for the findings, with isolating and "fine here", and the new choices of the
-  firewall in the pages that are there: rules by website, user, country and VPN device, apps
-  and kinds of websites, devices of a network kept apart, learning a device. Until then all
-  of it goes through the programs' interface and the site's file;
+- learning a device on the page. Until then it goes through the programs' interface;
 - all of it on a real router: memory and speed with the large set of Snort's rules, the
   lists of names and countries, and devices kept apart by a real switch chip;
 - two weeks of findings from a real network, to see how many are wrong. Before that nobody

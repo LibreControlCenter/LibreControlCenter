@@ -101,7 +101,7 @@ def test_who_is_gone_leaves_no_rights_behind(doc):
 
 
 def test_an_older_version_does_not_know_them(doc):
-    said = older.not_understood(sitedoc.to_json(doc), "0.6.0")
+    said = older.not_understood(sitedoc.to_json(doc), "0.5.6")
     assert {"rule one: a device of the VPN", "group mine: a device of the VPN"} <= set(said)
 
 
@@ -148,7 +148,7 @@ def test_names_where_they_would_not_work(change, why):
 
 
 def test_an_older_version_does_not_know_names():
-    assert older.not_understood({"firewall": {"rules": [by_name()]}}, "0.6.0") == ["rule tv: the names of websites"]
+    assert older.not_understood({"firewall": {"rules": [by_name()]}}, "0.5.6") == ["rule tv: the names of websites"]
 
 
 # --- lists of addresses --------------------------------------------------------------------
@@ -281,7 +281,7 @@ def test_a_rule_for_a_user():
     fw = next(f.content for f in render(Site.model_validate(s), "gw", load_facts(DEMO).get("gw")) if f.dest == "/etc/config/firewall")
     one = fw.partition("config ipset 'who_r1'")[2].partition("\nconfig ")[0]
     assert "src_mac" in one and "'600'" in one
-    assert older.not_understood(s, "0.6.0") and not older.not_understood(s, "0.7.0")
+    assert older.not_understood(s, "0.5.6") and not older.not_understood(s, "0.7.0")
 
 
 @pytest.mark.parametrize("change, why", [
@@ -422,7 +422,7 @@ def test_an_app_that_goes_first(tmp_path):
 def test_an_older_version_does_not_know_apps():
     d = raw(priority={"first": ["app:clips"]})
     d["dns"] = {"special": [{"who": "lan", "apps": ["clips"], "categories": ["adult"]}]}
-    assert len(older.not_understood(d, "0.6.0")) == 3 and not older.not_understood(d, "0.7.0")
+    assert len(older.not_understood(d, "0.5.6")) == 3 and not older.not_understood(d, "0.7.0")
 
 
 def test_blocking_is_inherited_until_somebody_says_otherwise(tmp_path):

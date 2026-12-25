@@ -4,8 +4,21 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
-## 0.7.0 (not released)
+## 0.7.0 (2026-12-25)
 
+Before you update: this looks for a good deal more, and nearly all of it is off until you switch
+it on. After the update there are changes to apply. With them every Wi-Fi that has fast
+roaming and WPA3 restarts once. If you chose which kinds of messages you get, add "Detection
+does not work" to them.
+
+- A new page, "What needs doing": what was found, the surest first. Each says what it is, how
+  that is known and what else it can be. "Isolate" cuts the device off for a time, "Fine here"
+  means it is meant to be like that, "Done" puts it away. Below that it says which detectors work.
+- "Blocked" has a tab "Detection" with the settings for it, and "Known attacks" takes the key
+  from snort.org.
+- A rule can be about websites, countries, a list, a device of the VPN or who is signed in, all
+  in the sentence of the rule. "DNS filter" of a client, a group or a network blocks apps, kinds
+  of websites and names. "Between its devices" at a network keeps those apart.
 - With a key from snort.org (`intrusion.key`) Snort looks for about 20,000 known attacks
   instead of 700. An account there is free, and the rules then come 30 days after those that
   people pay for. The controller fetches them once a day and picks; the router gets only the
@@ -39,7 +52,7 @@ sites; the way back is in `docs/operating.md`, "A new version".
 - `detection.ports` names networks whose devices are asked once a week which of some hundred
   ports they offer. One that was closed the last time is told. Telnet, Android debugging and a
   few more that malware uses are noted the first time already. `/ports` shows what is open.
-- A device can be isolated, for programs at `/isolated`: for a day, or as long as somebody says,
+- A device can be isolated, with a tap or by a program (`/isolated`): for a day, or as long as somebody says,
   it reaches neither the internet nor another network nor whoever is beside it. Open
   connections end, and it does not get into the Wi-Fi again. It ends by itself or by a tap, and
   a router that was restarted is told again. A device on a cable is cut off from its own network
@@ -89,7 +102,7 @@ sites; the way back is in `docs/operating.md`, "A new version".
   access points are in cannot have it. Not yet tried on a real switch chip.
 - A rule or a port forward that nobody has used on 90 days is said, on the overview. Only what lets
   somebody through counts, and only days on which the router was asked.
-- One device can be learned, for programs at `/learn`: for 14 days it is noted which names it
+- One device can be learned, so far only by programs, at `/learn`: for 14 days it is noted which names it
   looks up and whom it reaches, and then there are rules to look at that let it do exactly
   that and nothing else. Nothing is changed by itself: `/learn/<MAC>` gives the changes, and
   they are saved and applied like any other. The notes are gone a month later, or at once when
@@ -106,14 +119,9 @@ sites; the way back is in `docs/operating.md`, "A new version".
   and when somebody has dealt with it. The names of their fields stay as they are.
 - `docs/operating.md` says what to do with a finding, and what of the BSI's list for detecting
   attacks (DER.1) this covers and what it does not.
-- None of these settings is on the page yet.
-
-## 0.6.0 (not released)
-
 - Known attacks, wishes for addresses on a blocklist, failed logins, foreign DHCP servers
   and foreign access points come together as findings: one for each device and thing, with
-  how often it was seen, since when, and how sure it is. For programs at `/findings`; the
-  page will follow.
+  how often it was seen, since when, and how sure it is. For programs at `/findings`.
 - Two detectors that say the same about a device within an hour are told as "Two different
   signs of malware".
 - `detection.fine` in the site says what is meant to be like that. It is still counted, and
@@ -121,7 +129,7 @@ sites; the way back is in `docs/operating.md`, "A new version".
 - A detector that sees nothing is told, as "Detection does not work", and again when it is
   over: Snort does not run or misses packets, its rules or a blocklist are older than three
   days, a blocklist is missing, or messages do not get through to the web address or by
-  mail. Whoever chose the kinds of messages has to add this one.
+  mail.
 - More that is found, by what the log and the counters say already:
   - a device that is refused at eight addresses in the other networks, or at twelve ports of
     one, within ten minutes;

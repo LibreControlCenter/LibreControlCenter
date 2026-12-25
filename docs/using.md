@@ -158,14 +158,26 @@ history".
 
 "Configuration history", the state before it, restore, "Apply".
 
+### Something under "What needs doing"
+
+Each line there is a device and what was noticed about it, the surest first. Tap it to see how
+that is known, what else it can be, and what to do:
+
+- "Isolate" cuts the device off from everybody for a time and ends by itself.
+- "Fine here" is for what is meant to be like that. It is counted from then on, without a message.
+- "Done" puts it away. If it happens again, it is back.
+
+Below that stands what is looked for, and whether it works. "Test the detection" tries it with a
+harmless request. What is looked for is chosen under "Blocked", "Detection".
+
 ### "Malware traffic" or "Attack on" in the log
 
 The router found something it knows, under "Blocked", "Known attacks". Tap it to see
 which address was at the other end and what the attack is.
 
 It looks for some 700 attacks with the free rules, and for some 20,000 with a key from
-snort.org (`intrusion.key` in the site; an account is free). `intrusion.between` looks at
-what your devices send from one of your networks to another, too.
+snort.org (an account is free). "Also between your networks" looks at what your devices send
+from one of your networks to another, too.
 
 - "Malware traffic at" one of your devices: ban it, or unplug it, until somebody has
   looked at it. A phone or computer needs a scan, a camera or television new software.
