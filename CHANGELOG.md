@@ -54,7 +54,6 @@ sites; the way back is in `docs/operating.md`, "A new version".
   Wi-Fi with fast roaming and WPA3 restarts once when this is applied.
 - The device log does not warn of a key that the radio did not take if the client came in
   all the same: with fast roaming it is there a moment before the client is.
-
 - "Clients do not reach each other" holds between 2.4 and 5 GHz too. Until now it held only
   among those on the same band. Two access points that are linked by cable still let guests
   of the one reach guests of the other.
