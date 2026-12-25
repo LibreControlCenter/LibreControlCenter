@@ -1,6 +1,7 @@
 // Every place and setting, with the words people use for it.
-import { color, href, iconFor, items, nick, store, line } from "./base.js";
+import { color, href, iconFor, items, may, nick, store, line } from "./base.js";
 import { attackWords } from "./attacks.js";
+import { detectionWords } from "./detection.js";
 import { hasLogins, loginLink, loginTitle, loginWords } from "./logins.js";
 import { ipOf, liveOf, netOf, range } from "./map.js";
 import { services } from "./services.js";
@@ -255,6 +256,21 @@ export function index() {
     attackWords(),
     line("attacks"),
     "intrusion detection prevention ids ips snort suricata malware virus hacker",
+    "shield",
+  );
+  if (may("everyday"))
+    add(
+      tr("What needs doing"),
+      tr("what was found"),
+      href("findings"),
+      "findings threats detection isolate quarantine infected alerts security incident report",
+      "shield",
+    );
+  add(
+    tr("Detection"),
+    detectionWords(),
+    line("detection"),
+    "decoy honeypot threat names connections open ports scan isolate automatic never fine",
     "shield",
   );
   add(tr("Foreign DHCP servers"), "", line("guard"), "rogue dhcp guard snooping router advertisement stop", "shield");

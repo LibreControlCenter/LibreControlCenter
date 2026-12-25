@@ -42,6 +42,7 @@ import { Menu, Tabs } from "./menu.js";
 import { title, val } from "./words.js";
 import { Stolen } from "./stolen.js";
 import { FirstSite } from "./newsite.js";
+import { Findings } from "./findings.js";
 import { Later, Sites } from "./sites.js";
 import { Agree, held, heldWords, useAnswer } from "./agree.js";
 import { tr, wrong } from "./lang.js";
@@ -58,6 +59,7 @@ const PAGES = {
   rules: Firewall,
   ports: Forwards,
   blocked: Blocked,
+  findings: Findings,
   users: Users,
   fwlog: FirewallLog,
   devlog: DeviceLog,
@@ -93,6 +95,7 @@ const target = (c) => {
       integrations: "ha",
       threat_blocking: "attackers",
       intrusion: "attacks",
+      detection: "detection",
       system: "time",
       title: "look",
       follows: "follow",

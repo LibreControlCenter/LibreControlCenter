@@ -13,7 +13,7 @@ export const PAGE = {
   vpn: ["vpn", "links", "exits"],
   rules: ["reach", "test", "rules"],
   ports: ["ports"],
-  blocked: ["door", "attackers", "guard", "attacks"],
+  blocked: ["door", "attackers", "guard", "attacks", "detection"],
   users: ["users", "radius"],
   settings: [
     "alerts",

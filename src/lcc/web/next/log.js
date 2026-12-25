@@ -18,6 +18,7 @@ import {
   html,
   item,
   items,
+  may,
   saveSecret,
   Switch,
   store,
@@ -89,8 +90,8 @@ export const place = (e) => {
           ? item("devices", e.who)
             ? line("box", e.who)
             : href("hardware")
-          : e.kind === "attack"
-            ? line("attacks")
+          : (e.kind === "attack" || e.kind === "blind") && may("everyday")
+            ? href("findings")
             : e.kind === "line"
               ? line("internet")
               : e.kind === "applied"

@@ -1,6 +1,6 @@
 // The whole way around, in groups: beside the page on a wide screen, one page
 // of its own on a phone, where the four used most have a place in the bar below.
-import { href, html, items, store, useOpen } from "./base.js";
+import { href, html, items, may, store, useOpen } from "./base.js";
 import { pageOf } from "./route.js";
 import { tr } from "./lang.js";
 
@@ -27,6 +27,7 @@ const MENU = [
   [
     tr("Security"),
     [
+      ["findings", tr("What needs doing"), () => (store.live || {}).open_findings || 0],
       ["rules", tr("Rules")],
       ["ports", tr("Port forwards")],
       ["blocked", tr("Blocked")],
@@ -66,7 +67,7 @@ export function Menu({ at }) {
         html`<div>
           ${group && html`<h6>${group}</h6>`}
           ${l
-            .filter(([k]) => k !== "sites" || store.sites.length > 1)
+            .filter(([k]) => (k !== "sites" || store.sites.length > 1) && (k !== "findings" || may("everyday")))
             .map(([k, t, count]) => (
               html`<a href=${href(k)} aria-current=${now === k ? "page" : undefined}>
                 ${t} ${count && html`<span>${count()}</span>`}

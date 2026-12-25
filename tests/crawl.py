@@ -22,7 +22,7 @@ from pathlib import Path
 
 from playwright.sync_api import Error
 
-PLACES = ["#/" + p for p in ("map", "log", "fwlog", "devlog", "review", "devices", "devices?week", "devices?groups", "hardware", "networks", "wifi", "internet", "dns", "vpn", "rules", "ports", "blocked", "users", "settings", "menu")]
+PLACES = ["#/" + p for p in ("map", "log", "fwlog", "devlog", "review", "devices", "devices?week", "devices?groups", "hardware", "networks", "wifi", "internet", "dns", "vpn", "rules", "ports", "blocked", "findings", "users", "settings", "menu")]
 START = """
 window.__busy = 0; const real = window.fetch;
 window.fetch = (...a) => { window.__busy++; return real(...a).finally(() => setTimeout(() => window.__busy--, 0)); };

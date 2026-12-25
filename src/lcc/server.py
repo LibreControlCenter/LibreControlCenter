@@ -1006,7 +1006,7 @@ def create_app(cfg: Config) -> FastAPI:
         if now:
             ctl.monitor.look_again(site)
         s = load_site(ctl.site_dir(site), cfg.vault_password_file)
-        return {"enabled": True, "credentials": credentials.listed(ctl, site, s), "copy": ctl.copy(site), "allowance": allowance.today(ctl.store(site), s), "isolated": apart.listed(ctl, site, s)} | ctl.monitor.live(site, s)
+        return {"enabled": True, "credentials": credentials.listed(ctl, site, s), "copy": ctl.copy(site), "allowance": allowance.today(ctl.store(site), s), "isolated": apart.listed(ctl, site, s), "open_findings": findings.waiting(s, ctl.store(site))} | ctl.monitor.live(site, s)
 
     @app.get("/api/sites/{site}/history")
     def history(site: str, limit: int = 50) -> list[dict]:

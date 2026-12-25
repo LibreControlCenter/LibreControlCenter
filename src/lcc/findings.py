@@ -206,6 +206,12 @@ def _agree(site: Site, store: Store, f: dict) -> dict | None:
     return None
 
 
+def waiting(site: Site, store: Store) -> int:
+    """How many things there are to do. Two that agree about a device are one."""
+    some = store.findings("state = 'open' and test = 0 and last >= ?", (int(time.time()) - 90 * 86400,))
+    return len({f["whose"] if f["evidence"].get("with") else f["id"] for f in some if not fine(site, f)})
+
+
 def add(app: FastAPI, ctl: Any) -> None:
     @app.get("/api/sites/{site}/findings")
     def found(site: str, state: str = "", days: int = 90, limit: int = 200) -> dict:

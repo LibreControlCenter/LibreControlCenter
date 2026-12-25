@@ -1,4 +1,12 @@
 [
+  ["the router does not find the server", "der Router findet den Server nicht"],
+  ["the router has no ip-full or kmod-veth", "dem Router fehlt ip-full oder kmod-veth"],
+  ["the router gave the test client no address", "der Router hat dem Test-Client keine Adresse gegeben"],
+  ["nothing was sent", "es wurde nichts gesendet"],
+  ["Snort did not find it", "Snort hat es nicht gefunden"],
+  ["the controller did not read it in the router's log", "die Steuerung hat es im Protokoll des Routers nicht gelesen"],
+  ["there is no address to send messages to", "es gibt keine Adresse für Nachrichten"],
+  ["messages about known attacks are switched off", "Nachrichten über bekannte Angriffe sind ausgeschaltet"],
   ["Somebody changed {0} past this controller: {1} and {2} more", "Jemand hat {0} an diesem Controller vorbei geändert: {1} und {2} weitere"],
   ["Somebody changed {0} past this controller: {1}", "Jemand hat {0} an diesem Controller vorbei geändert: {1}"],
   ["Malware traffic at {0}: {1}, cut off", "Verkehr von Schadsoftware bei {0}: {1}, unterbrochen"],

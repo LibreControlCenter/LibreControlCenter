@@ -176,7 +176,7 @@ class Monitor:
             if isinstance(r, dict) and self.apps and r.get("apps") is not None:
                 r["app_lists"] = self.apps.state(site, r["apps"])
             if isinstance(r, dict) and self.names and site.detection.names:
-                r["name_lists"] = self.names.state(site)
+                r.setdefault("name_lists", self.names.state(site))          # the simulated router brings its own
         with self._lock:
             states = self.state.setdefault(name, {})
             for gone in set(states) - {d.name for d in site.devices}:

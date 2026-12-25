@@ -1,5 +1,19 @@
 // Known attacks: whether the router looks for them, and what it found.
-import { Choice, Err, Items, editSection, html, lasted, store, useApi, useSaver, useState } from "./base.js";
+import {
+  Choice,
+  Err,
+  Items,
+  Remove,
+  Secret,
+  Switch,
+  editSection,
+  html,
+  lasted,
+  store,
+  useApi,
+  useSaver,
+  useState,
+} from "./base.js";
 import { href } from "./route.js";
 import { many, tr } from "./lang.js";
 
@@ -89,6 +103,39 @@ function Finding({ f, open, onOpen }) {
   );
 }
 
+// The long list of rules, for whoever has a key, and looking inside as well.
+const More = ({ i }) => (
+  html`
+    ${mode() === "watch" && (
+      html`<${Switch}
+        label="Also between your networks"
+        sub="Otherwise only what goes to the internet or comes from there"
+        on=${!!i.between}
+        onSave=${(v) => editSection("intrusion", { ...i, between: v || undefined })}
+      />`
+    )}
+    <${Secret}
+      label="Key from snort.org"
+      node=${i.key}
+      name="snort_key"
+      onName=${(key) => editSection("intrusion", { ...i, key })}
+      check=${(v) => {
+        if (!/^[0-9A-Za-z]{20,80}$/.test(v))
+          throw new Error(tr("The key is 20 to 80 letters and digits. snort.org calls it Oinkcode."));
+        return v;
+      }}
+      hint="For about 20,000 known attacks instead of 700. The account is free. By Cisco's terms the rules are for your own routers and not to be passed on."
+    />
+    ${i.key && (
+      html`<${Remove}
+        label="Take the key out"
+        sure="Then the router goes on with the free rules."
+        onDo=${() => editSection("intrusion", { ...i, key: undefined })}
+      />`
+    )}
+  `
+);
+
 export function Attacks() {
   const i = store.doc.intrusion || {},
     [open, setOpen] = useState(""),
@@ -105,9 +152,10 @@ export function Attacks() {
           ["block", tr("Cut off")],
         ]}
         hint="The router compares the beginning of every connection with known attacks (Snort). It cannot see into encrypted ones."
-        onSave=${(v) => editSection("intrusion", { ...i, mode: v })}
+        onSave=${(v) => editSection("intrusion", { ...i, mode: v, ...(v === "block" ? { between: undefined } : {}) })}
       />
       <${State} />
+      ${mode() !== "off" && html`<${More} i=${i} />`}
       ${mode() !== "off" || (left && left.length > 0) ? (
         html`
           <h4>Found in 30 days</h4>
