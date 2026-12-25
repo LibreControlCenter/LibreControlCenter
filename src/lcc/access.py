@@ -92,6 +92,7 @@ ROUTES = {
 
     "GET /api/across": SELF,                             # of those sites; what is new only for who may do everything on both
     "POST /api/across/bring": SELF,                      # likewise
+    "GET /api/findings": SELF,                           # of those sites
     "GET /api/rollouts": SELF,                           # of those sites
     "POST /api/rollouts": SELF,                          # asked again for each site, when its turn comes
     "POST /api/rollouts/{rollout}/stop": SELF,
@@ -159,6 +160,7 @@ ROUTES = {
     "GET /api/sites/{site}/source": "everything",
     "GET /api/sites/{site}/paper": "everything",
     "GET /api/sites/{site}/report": "everything",
+    "GET /api/sites/{site}/findings/report": "everyday",
     "GET /api/sites/{site}/clients/{who}/about": "everything",
     "DELETE /api/sites/{site}/clients/{who}/about": "everything",
     "GET /api/sites/{site}/record": "everything",

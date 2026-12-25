@@ -48,7 +48,7 @@ from . import adopt as adoption
 from . import actions
 from . import doc as sitedoc
 from . import state
-from . import across, advice, agree, air, allowance, apart, attacks, backup, config, credentials, ddns, drift, exits, figures, findings, firmware, inside, join, links, logs, mesh, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, start, stolen, syslog, trial, vouchers
+from . import across, advice, agree, air, allowance, apart, attacks, backup, config, credentials, ddns, drift, exits, figures, findings, firmware, inside, join, links, logs, mesh, month, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, start, stolen, syslog, trial, vouchers
 from .model import Connect
 from .monitor import Monitor
 from .store import Store
@@ -891,6 +891,7 @@ def create_app(cfg: Config) -> FastAPI:
     vouchers.add(app, ctl)
     attacks.add(app, ctl)
     findings.add(app, ctl)
+    month.add(app, ctl)
     trial.add(app, ctl)
     stolen.add(app, ctl)
     paper.add(app, ctl)

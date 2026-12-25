@@ -265,6 +265,22 @@ with what happens after the server was named; what was before stays here.
 
 The controller keeps the devices' logs too, for `history.log_days` (30).
 
+Findings go there as well: one line when something is found, one when it gets worse, and
+one when somebody has dealt with it. Their fields keep these names, so rules can be built on
+them:
+
+| Field | What it says |
+|---|---|
+| `finding` | its number at this site |
+| `state` | `open`, `done`, or `fine` for what is meant to be so |
+| `severity` | `sure`, `likely` or `look` |
+| `kind`, `detector` | what was found and by whom, as `calls` by `connections` |
+| `technique` | the number at MITRE ATT&CK |
+| `role` | `suspect`, `target` or `stranger`: whether the device does it, or somebody does it to the device |
+| `device`, `ip`, `name` | which one: its MAC, or its address if the MAC is not known |
+| `subject`, `other` | the rule, name, address or list it is about, and one address or name at the other end |
+| `count`, `first`, `last` | how often, and when, in seconds since 1970 |
+
 ## Backup
 
 `lcc start` with `--backup-to FOLDER` puts all four things from the table into one
@@ -566,6 +582,56 @@ history. If not, it asks as above. Choosing brings the old history back.
 **Nobody can sign in.** On the controller's machine, as its user:
 `lcc user password <sites> NAME --data <data>`. It works at once and ends all
 sign-ins of that account.
+
+## When something was found
+
+The page for it is not there yet; the calls stand in `/api/openapi.json` (`docs/api.md`).
+
+1. **See how sure it is.** "Sure" is malware traffic that Snort's makers would cut off anywhere,
+   or two detectors that look at different things and mean the same device within an hour.
+   "Likely" is one sign. "Look" is odd and mostly harmless.
+2. **Isolate the device if it is sure, and look afterwards.** For a day it reaches nobody.
+   Leave it switched on if somebody is going to examine it: what runs in its memory is gone
+   once it is off. If a doctor's practice or a machine depends on it, ask there first.
+3. **Look what else it did.** The firewall log and the names it looked up, if they are kept,
+   say when it began. The same thing at another device or site is a finding there as well
+   (`/api/findings` shows what several sites have in common).
+4. **Clean it.** For a computer or a phone that means setting it up anew and changing the
+   passwords that were used on it, from another device. A camera or a plug gets its newest
+   firmware and a reset to how it came; if there is no new firmware, put it into a network
+   that reaches only what it needs, or do without it.
+5. **Let it back in, and set the finding to done.** If the same is found again, it opens again.
+
+If it was meant to be so (a network scanner of your own, a backup that sends a lot), say
+"fine here". It is counted from then on and nobody gets a message.
+
+If data of people may have got out, the time to report that runs from the moment somebody
+knows of it: 72 hours under article 33 of the GDPR. Save the findings of the month
+(`/findings/report`) and the logs before they are deleted.
+
+### What of the BSI's list it covers
+
+The German BSI describes what detecting attacks takes in DER.1 of its IT-Grundschutz
+(edition 2023). This is how we read it. It is no audit and no certificate, and most of what
+it asks for is for people to do.
+
+| Requirement | Here | Still yours |
+|---|---|---|
+| A1 a policy for detection | no | to write it |
+| A2 the law on data and works councils | names and connections are compared in memory and forgotten, only findings are kept (`privacy.md`) | to ask the works council and whoever looks after data protection, before it is switched on |
+| A3 who is told, and how | messages by mail, to a web address and to Home Assistant, with a test | who is called when, and a second way for what is urgent |
+| A4, A7 people know what to do | the steps above | training |
+| A5 use what the systems can do | the detectors, each a setting | switching them on, and virus scanners on the computers |
+| A6 look at the logs all the time | every half minute, by itself | somebody whose job it is |
+| A9 detection between networks and at the way out | Snort at the internet line and, with `intrusion.between`, between the networks | what happens inside one network. Programs on the computers see that |
+| A10 open encrypted connections | no | a proxy, if you want one |
+| A11 one place for all logs | everything can go to a log server | the server and its rules |
+| A12 knowledge from outside | lists of addresses and names and Snort's rules, fetched daily | reading the BSI's warnings |
+| A13 audits | a detector that sees nothing is told, a test sets off a harmless finding, a report for each month | going through it regularly |
+| A15 one place that puts things together | findings of different detectors about one device | the same for servers and computers: that is what a SIEM is for |
+| A17 react by itself | with `detection.isolate` and `intrusion.mode: block` | to decide whether that is wanted |
+| A18 whether the detectors are still as they were | a device whose settings were changed past the controller is told | the controller's own computer |
+| A14, A16 staff and extra protection for what matters most | no | all of it |
 
 ## A new version
 

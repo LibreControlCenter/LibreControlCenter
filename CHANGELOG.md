@@ -51,6 +51,13 @@ sites; the way back is in `docs/operating.md`, "A new version".
   report alone is never sure.
 - The list of names that were looked up cannot fill the router's memory any more while the
   controller is away. That concerned "DNS queries" under "Data retention".
+- `/findings/report` is the report of a month, to print and to file: what was found, what
+  became of it, when a detector did not work, and who was isolated. `/api/findings` shows what
+  was found at more than one of your sites.
+- With a log server, findings go there as well: when something is found, when it gets worse
+  and when somebody has dealt with it. The names of their fields stay as they are.
+- `docs/operating.md` says what to do with a finding, and what of the BSI's list for detecting
+  attacks (DER.1) this covers and what it does not.
 - None of these settings is on the page yet.
 
 ## 0.6.0 (not released)
