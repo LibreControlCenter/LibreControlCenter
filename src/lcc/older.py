@@ -62,9 +62,13 @@ NEW = {
         "detection": "what is done with findings",
         "alerts.kinds[]=blind": "alerts about a detector that sees nothing",
     },
+    "0.7.0": {
+        "intrusion.key": "more rules for known attacks, with a key of one's own",
+        "intrusion.between": "known attacks from one network to another",
+    },
 }
 # The steps of accounts.db and of a site's database that a version has.
-DATABASES = {"0.4.0": (1, 1), "0.4.1": (1, 1), "0.4.2": (1, 1), "0.4.3": (1, 1), "0.5.0": (2, 1), "0.5.1": (2, 1), "0.5.2": (2, 1), "0.5.4": (2, 1), "0.5.5": (2, 1), "0.5.6": (2, 1), "0.6.0": (2, 2)}
+DATABASES = {"0.4.0": (1, 1), "0.4.1": (1, 1), "0.4.2": (1, 1), "0.4.3": (1, 1), "0.5.0": (2, 1), "0.5.1": (2, 1), "0.5.2": (2, 1), "0.5.4": (2, 1), "0.5.5": (2, 1), "0.5.6": (2, 1), "0.6.0": (2, 2), "0.7.0": (2, 2)}
 
 
 def number(version: str) -> tuple[int, ...]:

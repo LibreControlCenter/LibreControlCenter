@@ -1,7 +1,6 @@
--- Managed by LibreControlCenter. HOME_NET stands in home.lua: the addresses
--- the provider gives out change.
+-- Managed by LibreControlCenter. HOME_NET and EXTERNAL_NET stand in home.lua:
+-- the addresses the provider gives out change.
 include '/var/run/lcc-intrusion/home.lua'
-EXTERNAL_NET = '!$HOME_NET'
 include '/etc/snort/snort.lua'
 port_scan = nil
 alert_syslog = { level = 'info', facility = 'daemon' }

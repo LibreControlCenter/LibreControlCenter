@@ -202,6 +202,8 @@ cuts off what is sure enough.
 |---|---|---|---|
 | `mode` | `off`, `watch`, `block` | `off` |  |
 | `ignore` | list of number |  | numbers of rules that are wrong here |
+| `key` | text |  | From snort.org, for its much longer list of rules. It stays with the controller. |
+| `between` | yes or no | no | also looks at what goes from one of our networks to another |
 
 ## Detection
 

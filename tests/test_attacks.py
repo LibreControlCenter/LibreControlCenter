@@ -57,7 +57,7 @@ def test_which_attacks(root, tmp_path):
 
 def test_what_a_line_says():
     f = attacks.finding("snort[7]: " + SEEN.format("Cut off: ", "192.168.20.41:38486", "203.0.113.80:80"))
-    assert f == {"sid": 24017, "cut": True, "sure": True, "kind": "malware", "what": "Possible malicious redirect - rebots.php", "proto": "tcp",
+    assert f == {"sid": 24017, "cut": True, "sure": True, "kind": "malware", "answer": False, "what": "Possible malicious redirect - rebots.php", "proto": "tcp",
                  "src": "192.168.20.41", "sport": 38486, "dst": "203.0.113.80", "dport": 80}
     six = attacks.finding("snort[7]: " + SEEN.format("", "2001:db8::5:443", "fd00::7:50000"))
     assert (six["src"], six["sport"], six["dst"], six["dport"], six["cut"]) == ("2001:db8::5", 443, "fd00::7", 50000, False)

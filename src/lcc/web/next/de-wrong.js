@@ -762,6 +762,13 @@ export const WRONG = [
     "{0} einzurichten hat nicht geklappt: {1}. Das Gerät steht schon im Standort, also richte es noch einmal ein",
   ],
   ["setting up {0} did not work: {1}", "{0} einzurichten hat nicht geklappt: {1}"],
+  [
+    "intrusion: between the own networks there is only `watch`, not `block`",
+    "intrusion: zwischen den eigenen Netzen gibt es nur `watch`, nicht `block`",
+  ],
+  ["there are only {0} rules in it", "es sind nur {0} Regeln darin"],
+  ["the pack is bigger than it can be", "das Paket ist größer, als es sein kann"],
+  ["the rules could not be fetched ({0})", "die Regeln konnten nicht geholt werden ({0})"],
   ["it does not say what its SSH keys are", "es sagt nicht, was seine SSH-Schlüssel sind"],
   ["the setup did not work", "die Einrichtung ging schief"],
   [

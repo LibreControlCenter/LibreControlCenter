@@ -11,8 +11,8 @@ unless LibreControlCenter does it already. If something here is wrong, please op
 
 | What | Others | Today | Planned |
 |---|---|---|---|
-| Known attacks | all of them; Omada names over 4,000 rules, UniFi sells 30 to 50 new ones a week | Snort with the free rules that fit, some 700 | more rules with a key of one's own |
-| Attacks between one's own networks | Meraki yes, inside one network no | no | yes |
+| Known attacks | all of them; Omada names over 4,000 rules, UniFi sells 30 to 50 new ones a week | Snort with the free rules that fit, some 700, or some 20,000 with a key of one's own (free at snort.org) | |
+| Attacks between one's own networks | Meraki yes, inside one network no | yes, it tells | |
 | Bad addresses | all of them | yes | also tells when a list is empty |
 | Bad names, made-up names, data hidden in names | Palo Alto, Sophos, Fortinet, for a fee | no | yes, by lists and simple rules |
 | Decoy | UniFi | no | yes |

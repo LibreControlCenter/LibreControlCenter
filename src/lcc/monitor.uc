@@ -169,9 +169,11 @@ for (let br, list in out.fdb) {
 
 // Whoever looks for attacks: does it run, and how old are its rules?
 if (fs.access('/etc/lcc/intrusion.sh')) {
-	let at = '/var/run/lcc-intrusion/', all = fs.stat(at + 'all.tgz');
-	out.intrusion = { runs: output('pidof snort') != '', rules: +(trim(output(`grep -c . ${at}rules 2>/dev/null`) || '') || 0),
-		since: all ? all.mtime : null, why: trim(read(at + 'why') || '') || null };
+	let at = '/var/run/lcc-intrusion/', all = fs.stat(at + 'all.tgz'), says = (name) => trim(read(at + name) || '') || null, set = says('set');
+	out.intrusion = { runs: output('pidof snort') != '', rules: +(says('count') || 0), set, version: says('version'), why: says('why'), less: says('less'),
+		since: set && set != 'free' ? +says('own.at') : all ? all.mtime : null,
+		// Which rules for the site's own key are here; null if it has none.
+		own: match(read('/etc/lcc/intrusion') || '', /\nOWN=1\n/) ? says('own') || '' : null };
 	// What the firewall had for it, and how many of them came into its queue.
 	for (let line in split(output('nft list chain inet lcc_intrusion forward 2>/dev/null') || '', '\n')) {
 		let m = match(line, /counter packets ([0-9]+) .*queue/);

@@ -35,6 +35,8 @@ ELSEWHERE = {
     "Exit.private_key": "comes with the provider's file",
     "Links.private_key": "made by the controller, never shown",
     "Counter.topic": "named after its rule",
+    "Intrusion.key": "not on the page yet: comes with the one for findings (ROADMAP.md, Threat detection, 7)",
+    "Intrusion.between": "not on the page yet, the same",
     "Detection.fine": "not on the page yet: comes with the one for findings (ROADMAP.md, Threat detection, 7)",
 }
 

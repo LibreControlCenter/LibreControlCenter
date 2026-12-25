@@ -6,6 +6,8 @@ A test marked `fault` shows a fault that is there. It is strict: whoever
 repairs one has to take the mark away.
 """
 import base64
+import gzip
+import hashlib
 import io
 import json
 import os
@@ -1360,6 +1362,69 @@ def test_known_attacks(home):
     look("off")
     left = r.ssh("ls /etc/lcc /etc/init.d | grep intrusion; nft list tables | grep intrusion; pidof snort; uci get firewall.@defaults[0].flow_offloading", check=False).split()
     assert left == ["1"], left
+
+
+# What the site's own key would bring, and a server in another network that answers what it is asked.
+OWN = """alert tcp $EXTERNAL_NET any -> $HOME_NET any ( msg:"SERVER-OTHER lab asks"; flow:to_server,established; http_uri; content:"/asks.php",fast_pattern; metadata:policy security-ips drop; service:http; sid:9000011; rev:1; )
+alert tcp $EXTERNAL_NET any -> $HOME_NET any ( msg:"MALWARE-CNC lab answers"; flow:to_client,established; file_data; content:"lab-answers",fast_pattern; metadata:policy balanced-ips drop,policy security-ips drop; service:http; sid:9000012; rev:1; )
+alert tcp $HOME_NET any -> $EXTERNAL_NET any ( msg:"MALWARE-CNC lab calls"; flow:to_server,established; http_uri; content:"/calls.php",fast_pattern; metadata:policy balanced-ips drop,policy security-ips drop; service:http; sid:9000013; rev:1; )
+alert tcp $HOME_NET any -> $EXTERNAL_NET any ( msg:"SERVER-OTHER lab too new"; flow:to_server,established; content:"/calls.php"; option_of_tomorrow; metadata:policy security-ips drop; sid:9000014; rev:1; )
+"""
+SERVER = """ip netns add d; ip link add dd type veth peer name ddc; ip link set ddc netns d; ip link set dd up
+ip netns exec d ip link set ddc address 02:66:00:00:00:d1; ip netns exec d ip link set lo up; ip netns exec d ip link set ddc up
+ubus call network.interface.things add_device '{"name":"dd","vlan":["20:u*"]}'
+ip netns exec d ip addr add 10.77.20.240/24 dev ddc; ip netns exec d ip route add default via 10.77.20.1
+mkdir -p /tmp/d; echo nothing > /tmp/d/asks.php; echo nothing > /tmp/d/calls.php; echo lab-answers > /tmp/d/page
+ip netns exec d uhttpd -p 10.77.20.240:80 -h /tmp/d
+ip netns exec c ip route add default via 10.77.10.1; sleep 2"""
+
+
+def test_rules_of_an_own_key_and_between_the_networks(home):
+    """They come from the controller, a router that lost them gets them again, and what goes from one network to the other is seen in both directions."""
+    r, key = home.router, "0123456789abcdef0123456789abcdef01234567"
+    kept = home.tmp / "data" / f"snort-{hashlib.sha256(key.encode()).hexdigest()[:16]}.rules.gz"
+
+    def ours(rules: str, version: str = "3.0.0.0") -> None:
+        kept.parent.mkdir(exist_ok=True)
+        kept.write_bytes(gzip.compress((json.dumps({"at": int(time.time())}) + "\n" + "".join(f"{'99.0.0.0' if 'tomorrow' in x and version != 'any' else '3.0.0.0'} {x}\n" for x in rules.splitlines())).encode()))
+
+    def until(what, seconds: float = 60):
+        end = time.time() + seconds
+        while not (got := what()) and time.time() < end:
+            time.sleep(1)
+        return got
+    log = lambda: r.ssh("logread | grep -i 'snort\\|intrusion' | tail -n 40; cat /etc/lcc/intrusion; ls -la /var/run/lcc-intrusion; cat /var/run/lcc-intrusion/*.lua; nft list table inet lcc_intrusion", check=False) + (home.tmp / "serve.log").read_text()[-1500:]      # noqa: E731
+    now = lambda: home.api("GET", "/live")["intrusion"] or {}               # noqa: E731
+    found = lambda: {f["subject"]: (f["who"], f["severity"]) for f in home.api("GET", "/findings")["list"]}      # noqa: E731
+    ours(OWN)
+    home.api("PUT", "/sections/intrusion", {"mode": "watch", "key": key, "between": True})
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
+    # This router has 256 MB, and its rules are few.
+    small = "sed -i 's/^LEAST=.*/LEAST=2/; s/^SPARE=.*/SPARE=0/; s#^URL=.*#URL=http://127.0.0.1:9/#' /etc/lcc/intrusion; /etc/init.d/lcc-intrusion restart"
+    r.ssh(small)
+    assert until(lambda: now().get("set") == "security" and now().get("runs")), log()
+    assert now()["rules"] == 3 and now()["own"] and time.time() - now()["since"] < 900, now()
+    assert key not in r.ssh("cat /etc/lcc/intrusion* /var/run/lcc-intrusion/own; logread; ps w")
+    r.stay(how="busy")
+    r.ssh(SERVER)
+    fetch = lambda what: r.ssh(FETCH % f"http://10.77.20.240/{what}").strip() == "gets it"                    # noqa: E731
+    assert until(lambda: fetch("asks.php"), 15), log()
+    assert until(lambda: "9000011" in found()), print(log())
+    assert fetch("page") and fetch("calls.php")
+    assert until(lambda: {"9000012", "9000013"} <= set(found())), print(log())
+    # Asked for the bad thing and got it: the client, not the server. Nothing between two of ours is sure.
+    c = {f["subject"]: f for f in home.api("GET", "/findings")["list"]}
+    assert {c[x]["ip"] for x in ("9000011", "9000012", "9000013")} == {"10.77.10.240"} and {f["severity"] for f in c.values()} == {"likely"}, c
+    # Gone with a restart, and here again without anybody doing anything.
+    r.ssh("/etc/init.d/lcc-intrusion stop; rm -rf /var/run/lcc-intrusion; /etc/init.d/lcc-intrusion start")
+    assert until(lambda: now().get("set") == "security" and now().get("runs")), log()
+    # Rules that Snort cannot start with: the shorter list does.
+    ours(OWN, "any")
+    home.kill()
+    home.serve()
+    assert until(lambda: now().get("set") == "balanced" and now().get("runs") and now().get("less") == "start", 150), log()
+    assert now()["rules"] == 2 and fetch("asks.php")
 
 
 # A provider for names that notes what it is told.

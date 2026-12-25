@@ -558,6 +558,16 @@ class Intrusion(Strict):
     cuts off what is sure enough."""
     mode: Literal["off", "watch", "block"] = "off"
     ignore: list[int] = Field([], max_length=500)          # numbers of rules that are wrong here
+    # From snort.org, for its much longer list of rules. It stays with the controller.
+    key: str | None = Field(None, pattern=r"^[0-9A-Za-z]{20,80}$")
+    between: bool = False                  # also looks at what goes from one of our networks to another
+
+    @model_validator(mode="after")
+    def _between(self):
+        # A rule cuts off wherever it finds something, and nobody knows yet how often it is wrong in here.
+        if self.between and self.mode == "block":
+            raise ValueError("intrusion: between the own networks there is only `watch`, not `block`")
+        return self
 
 
 class Fine(Strict):

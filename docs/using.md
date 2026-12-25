@@ -163,6 +163,10 @@ history".
 The router found something it knows, under "Blocked", "Known attacks". Tap it to see
 which address was at the other end and what the attack is.
 
+It looks for some 700 attacks with the free rules, and for some 20,000 with a key from
+snort.org (`intrusion.key` in the site; an account is free). `intrusion.between` looks at
+what your devices send from one of your networks to another, too.
+
 - "Malware traffic at" one of your devices: ban it, or unplug it, until somebody has
   looked at it. A phone or computer needs a scan, a camera or television new software.
 - "Attack on" a device: somebody outside tried something. That is only possible where a

@@ -39,8 +39,9 @@ def _hit(kind: str, family: str, subject: Any, severity: str, at: float, role: s
 
 def snort(f: dict, at: float) -> dict:
     """`f` as attacks.sides makes it."""
-    severity = "look" if not f["from_inside"] else "sure" if f["kind"] == "malware" and f["sure"] else "likely"
-    return _hit(f["kind"], "snort", f["sid"], severity, at, "suspect" if f["from_inside"] else "target", f["mac"], f["ip"], f["who"], f["other"], what=f["what"], cut=f["cut"])
+    # Between two of ours nobody knows yet how often a rule is wrong, and an answer says less than a question.
+    severity = "look" if not f["from_inside"] else "sure" if f["kind"] == "malware" and f["sure"] and not f.get("whom") and not f.get("answer") else "likely"
+    return _hit(f["kind"], "snort", f["sid"], severity, at, "suspect" if f["from_inside"] else "target", f["mac"], f["ip"], f["who"], f["other"], what=f["what"], cut=f["cut"], whom=f.get("whom"))
 
 
 def address(p: dict, blocklist: str, at: float) -> dict:

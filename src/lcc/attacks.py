@@ -18,7 +18,7 @@ from fastapi import FastAPI
 from .model import MAC, Site
 from .store import Store
 
-LINE = re.compile(r'^snort\[\d+\]: \[(?:1):(?P<sid>\d+):\d+\] "(?:(?P<cut>Cut off: )|(?P<sure>Sure: ))?(?P<kind>[A-Z][A-Z-]*) (?P<what>.*?)" .*?'
+LINE = re.compile(r'^snort\[\d+\]: \[(?:1|7):(?P<sid>\d+):\d+\] "(?:(?P<cut>Cut off: )|(?P<sure>Sure: ))?(?P<answer>Answer: )?(?P<kind>[A-Z][A-Z-]*) (?P<what>.*?)" .*?'
                   r"\{(?P<proto>[^}]+)\} (?P<src>\S+) -> (?P<dst>\S+)$")
 # What banIP writes about somebody inside. Its own list of who failed to log in is not one of the known.
 LISTED = re.compile(r"^banIP/outbound/\w+/(?!blocklist|allowlist)([\w-]+)\.v[46]")
@@ -43,7 +43,7 @@ def finding(text: str) -> dict | None:
     if not m:
         return None
     (src, sport), (dst, dport) = _end(m["src"]), _end(m["dst"])
-    return {"sid": int(m["sid"]), "cut": bool(m["cut"]), "sure": bool(m["cut"] or m["sure"]) and not m["kind"].startswith("PUA"), "kind": "malware" if m["kind"].startswith(MALWARE) else "attack",
+    return {"sid": int(m["sid"]), "cut": bool(m["cut"]), "sure": bool(m["cut"] or m["sure"]) and not m["kind"].startswith("PUA"), "kind": "malware" if m["kind"].startswith(MALWARE) else "attack", "answer": bool(m["answer"]),
             "what": m["what"], "proto": m["proto"].lower(), "src": src, "sport": sport, "dst": dst, "dport": dport}
 
 
@@ -56,17 +56,23 @@ def _ours(site: Site, ip: str) -> bool:
 
 
 def sides(site: Site, f: dict, by_ip: dict[str, dict]) -> dict:
-    """Who of ours it is about, and who is at the other end."""
-    inside = f["src"] in by_ip or _ours(site, f["src"])
-    ip, other = (f["src"], f["dst"]) if inside else (f["dst"], f["src"])
-    c = by_ip.get(ip) or {}
-    return f | {"ip": ip, "mac": c.get("mac"), "who": c.get("name") or c.get("hostname") or ip, "other": other, "from_inside": inside}
+    """Who of ours it is about, and who is at the other end. It is whoever sent
+    it, except for what malware gets as an answer: that one has asked for it."""
+    ours = lambda ip: ip in by_ip or _ours(site, ip)                             # noqa: E731
+    name = lambda ip: (c := by_ip.get(ip) or {}).get("name") or c.get("hostname") or ip      # noqa: E731
+    asked = f.get("answer") and f["kind"] == "malware" and ours(f["dst"])
+    inside = asked or ours(f["src"])
+    ip, other = (f["dst"], f["src"]) if asked or not inside else (f["src"], f["dst"])
+    return f | {"ip": ip, "mac": (by_ip.get(ip) or {}).get("mac"), "who": name(ip), "other": other, "from_inside": inside,
+                "whom": name(other) if inside and ours(other) else None}
 
 
 def words(f: dict) -> str:
     end = ", cut off" if f["cut"] else ""
     if f["kind"] == "malware":
         return f"Malware traffic at {f['who']}: {f['what']}{end}"
+    if f.get("whom"):
+        return f"{f['who']} sends something suspicious to {f['whom']}: {f['what']}{end}"
     if f["from_inside"]:
         return f"Suspicious traffic from {f['who']}: {f['what']}{end}"
     return f"Attack on {f['who']} from {f['other']}: {f['what']}{end}"

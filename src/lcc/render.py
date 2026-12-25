@@ -992,6 +992,9 @@ def _out(c: Ctx) -> str:
 # How much of a connection is looked at: attacks stand at its beginning, and
 # every packet of a big download would cost more than any router has.
 LOOKED_AT = 40
+# KB of memory: what Snort needs without any rules, for each rule, and what has to stay
+# free beside the long list. Measured with 729, 9,984 and 20,772 rules.
+SNORT, A_RULE, SPARE = 81920, 9, 204800
 ATTACKS = "https://www.snort.org/downloads/community/snort3-community-rules.tar.gz"
 
 
@@ -1000,8 +1003,9 @@ def intrusion(c: Ctx) -> list[File]:
     package's knows neither the networks nor what is to happen."""
     i, at = c.site.intrusion, f"/etc/{NS}/intrusion"
     nets = [str(n.address.network) for n in c.site.networks] + ([str(c.site.vpn.address.network)] if c.site.vpn else [])
+    inside = ", ".join(f'"{x}"' for x in [*(f"br-lan.{n.vlan}" for n in c.site.networks), *([c.site.vpn.name] if c.site.vpn else [])])
     conf = (f"# {MANAGED}\nMODE={i.mode}\nIGNORE=\"{' '.join(map(str, sorted(set(i.ignore))))}\"\nURL={ATTACKS}\nWAYS='{_out(c)}'\n"
-            f"FIRST={LOOKED_AT}\nROOM=81920\nLEAST=1000\nHOME4=\"{' '.join(nets)}\"\nDEVICES=\"{' '.join(f'br-lan.{n.vlan}' for n in c.site.networks)}\"\n")
+            f"FIRST={LOOKED_AT}\nROOM={SNORT}\nEACH={A_RULE}\nSPARE={SPARE}\nLEAST=1000\nOWN={1 if i.key else ''}\nBETWEEN='{f'{{ {inside} }}' if i.between else ''}'\nHOME4=\"{' '.join(nets)}\"\nDEVICES=\"{' '.join(f'br-lan.{n.vlan}' for n in c.site.networks)}\"\n")
     return [File(at, conf, ["intrusion"]), File(f"{at}.sh", _static(f"{NS}-intrusion"), ["intrusion"], "0755"),
             File(f"{at}.lua", _static(f"{NS}-intrusion.lua"), ["intrusion"]), File(f"{at}.caps", _static(f"{NS}-intrusion.caps"), ["intrusion"]),
             File(f"/etc/init.d/{NS}-intrusion", _static(f"{NS}-intrusion.init"), ["intrusion"], "0755")]

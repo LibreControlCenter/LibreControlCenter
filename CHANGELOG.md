@@ -4,6 +4,23 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
+## 0.7.0 (not released)
+
+- With a key from snort.org (`intrusion.key`) Snort looks for about 20,000 known attacks
+  instead of 700. An account there is free, and the rules then come 30 days after those that
+  people pay for. The controller fetches them once a day and picks; the router gets only the
+  rules, and never the key. It takes as many as it has memory for: all of them need about
+  250 MB, half of them 150 MB, and 200 MB stay free beside that. Otherwise, or while
+  they cannot be fetched, it goes on with the free ones, and that is told. Cisco's terms:
+  the rules are for your own routers and not to be passed on, and whoever sells a service
+  with them needs a contract.
+- `intrusion.between` looks at what goes from one of your networks to another as well. It
+  only tells, so it goes with `watch` and not with `block`. Nothing that it finds there
+  counts as sure.
+- Malware that comes as the answer of a server is a finding about the device that asked for
+  it. If the server was one of yours, it was blamed on the server until now.
+- Neither setting is on the page yet.
+
 ## 0.6.0 (not released)
 
 - Known attacks, wishes for addresses on a blocklist, failed logins, foreign DHCP servers

@@ -114,6 +114,7 @@ class Monitor:
         weakref.finalize(self, shutil.rmtree, self._control, True)          # with it, or when the program ends
         self._poll = poll or (lambda site, name: ssh_poll(site, name, ssh, self._control, log=self._read.get((site.id, name), -1)))
         self._read: dict[tuple[str, str], int] = {}    # (site, device) → the last line of its log that is here
+        self.refused: Callable[[Site], str | None] = lambda site: None      # why it does not have the rules of its own key
         self.logs = Logs()
         self.logs.own = own_key(ssh.key)
         stores: dict[str, Store] = {}
@@ -154,6 +155,9 @@ class Monitor:
         said = {n: got for n, r in results.items() if isinstance(r, dict) and (got := r.pop("log", None))}
         for n, got in said.items():
             got["clock"] = results[n].get("time")
+        for r in results.values():
+            if isinstance(r, dict) and r.get("intrusion"):
+                r["intrusion"]["refused"] = self.refused(site)
         with self._lock:
             states = self.state.setdefault(name, {})
             for gone in set(states) - {d.name for d in site.devices}:

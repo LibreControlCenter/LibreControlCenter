@@ -22,7 +22,7 @@ replaced.
 | Which names it looked up | no, per network | 90 days | "Data retention" |
 | What happened: new, came, went, blocked | yes | 90 days | "Data retention", "What to report" |
 | Connections the firewall refused, with source and destination | yes | 30 days | "Time and log" |
-| Known attacks: which device, which address outside, which attack | no | 30 days | "Blocked", "Known attacks" |
+| Known attacks: which device, which address at the other end, which attack | no | 30 days | "Blocked", "Known attacks" |
 | Findings: which device, what was found, the last addresses at the other end, how often | yes | 90 days after the last time | "Data retention" |
 | The devices' own logs, with addresses of clients | yes | 30 days | "Time and log" |
 | From which device somebody logged in to the router or an access point, and with which key | yes | 90 days after the last time | "Data retention" |
