@@ -25,6 +25,7 @@ COLLECTIONS: dict[str, tuple[tuple[str, ...], str]] = {
     "wlans": (("wifi", "wlans"), "id"),
     "rules": (("firewall", "rules"), "id"),
     "redirects": (("firewall", "redirects"), "id"),
+    "lists": (("firewall", "lists"), "name"),
     "devices": (("devices",), "name"),
 }
 SECTIONS = {"name", "title", "follows", "banned", "limits", "priority", "management_network", "system", "dns", "wifi", "radius", "firewall", "threat_blocking", "intrusion", "detection",
@@ -355,6 +356,9 @@ def remove(doc: Any, collection: str, key: str) -> None:
         names = ((doc.get("dns") or {}).get("names") or []) if collection == "clients" else []
         for i in reversed([i for i, n in enumerate(names) if n.get("client") == key]):
             del names[i]
+    elif collection == "lists":
+        if used := [r["id"] for _, r in _named(doc) for f in ("src_list", "dest_list") if key in ([v] if isinstance(v := r.get(f), str) else v or [])]:
+            raise ValueError(f"the list {key} is used by {', '.join(used)}. Without it those rules would be for everybody")
     elif collection in ("rules", "redirects"):
         counters = _ha(doc).get("counters") or []
         for i in reversed([i for i, c in enumerate(counters) if c["rule"] == key]):

@@ -145,7 +145,11 @@ for svc in "$@"; do
 		pidof hostapd >/dev/null || /etc/init.d/wpad start
 		wifi reload ;;
 	dhcp)     names; if pidof odhcpd >/dev/null; then /etc/init.d/odhcpd reload; else /etc/init.d/odhcpd restart; fi ;;
-	firewall) fw4 -q reload; [ -e /etc/lcc/guard.nft ] || nft delete table bridge lcc 2>/dev/null ;;
+	firewall) fw4 -q reload; [ -e /etc/lcc/guard.nft ] || nft delete table bridge lcc 2>/dev/null
+		# Lists of addresses that no rule names any more (lcc-sets): fw4 leaves them where they are.
+		[ -e /etc/lcc/sets ] || nft -t list table inet fw4 | sed -n 's/^\tcounter lcc_\(.*\)_\([0-9a-f]\{16\}\) {$/\1 \2/p' | while read -r l d; do
+			nft "delete counter inet fw4 lcc_${l}_$d; delete set inet fw4 list_${l}_4; delete set inet fw4 list_${l}_6"
+		done ;;
 	cut)      /etc/lcc/cut.sh reset ;;
 	rpcd)     /etc/init.d/rpcd reload; /etc/init.d/uhttpd restart ;;
 	avahi)    /etc/init.d/avahi-daemon restart ;;
@@ -163,6 +167,7 @@ for svc in "$@"; do
 			/etc/init.d/lcc-ports) "$name" stop; "$name" disable; ucode /etc/lcc/ports.uc stop ;;
 			/etc/init.d/lcc-welcome) "$name" stop; "$name" disable; rm -f /etc/lcc/vouchers /etc/lcc/vouchers.used ;; esac
 			[ "$name" = /etc/lcc/radius/radiusd.conf ] && rm -rf /etc/lcc/radius
+			[ "$name" = /etc/lcc/sets ] && rm -rf /etc/lcc/sets.d
 			rm -f "$name"
 			case "$name" in
 			/etc/nftables.d/*) fw4 -q reload ;;

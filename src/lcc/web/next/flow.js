@@ -33,6 +33,8 @@ const EXTRA = [
   "limit",
   "ipset",
   "dest_name",
+  "src_list",
+  "dest_list",
   "mark",
   "extra",
   "start_time",

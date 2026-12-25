@@ -48,7 +48,7 @@ from . import adopt as adoption
 from . import actions
 from . import doc as sitedoc
 from . import state
-from . import across, advice, agree, air, allowance, apart, attacks, backup, config, credentials, ddns, doors, drift, exits, figures, findings, firmware, inside, join, links, logs, mesh, month, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, start, stolen, syslog, trial, vouchers
+from . import across, advice, agree, air, allowance, apart, attacks, backup, config, credentials, ddns, doors, drift, exits, figures, findings, firmware, inside, join, links, lists, logs, mesh, month, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, start, stolen, syslog, trial, vouchers
 from .model import Connect
 from .monitor import Monitor
 from .store import Store
@@ -141,6 +141,7 @@ class Controller:
                                daily=self.daily, onward=self.pass_on, settle=self.after_poll)
         self.signatures = signatures.Signatures(None if cfg.demo else self.data)
         self.monitor.refused = self.signatures.said
+        self.lists = self.monitor.lists = lists.Lists(None if cfg.demo else self.data)
         self.names = self.monitor.names = names.Names(None if cfg.demo else self.data)
         self.apart = apart.Neighbours()
         self.apart_lock, self.apart_busy = threading.Lock(), set[str]()
@@ -176,6 +177,7 @@ class Controller:
             vouchers.settle(self, name, site, snaps, now)
         signatures.settle(self, name, site, snaps, now)
         names.settle(self, site, now)
+        lists.settle(self, name, site, snaps, now)
         apart.settle(self, name, site, seen, snaps, now)
         doors.settle(self, name, site, seen, now)
 
@@ -1327,7 +1329,7 @@ def _qr(text: str) -> str | None:
 
 def _singular(collection: str) -> str:
     return {"networks": "network", "clients": "client", "groups": "group", "wlans": "WLAN", "rules": "rule",
-            "redirects": "port forward", "devices": "device"}.get(collection, collection)
+            "redirects": "port forward", "devices": "device", "lists": "list"}.get(collection, collection)
 
 
 def _describe(o: dict) -> str:

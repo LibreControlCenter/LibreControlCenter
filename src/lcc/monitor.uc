@@ -295,11 +295,16 @@ if (arp) {
 // Packets each firewall rule has matched (fw4 counts every rule it writes).
 out.rules = {};
 if (fs.access('/usr/sbin/nft')) {
-	let p = fs.popen('nft -j list table inet fw4 2>/dev/null', 'r');
+	let p = fs.popen('nft -j -t list table inet fw4 2>/dev/null', 'r');
 	let doc = p ? json(p.read('all') || '{}') : {};
 	p?.close();
+	// Which list of addresses is in it (files/lcc-sets).
+	if (fs.access('/etc/lcc/sets'))
+		out.sets = {};
 	for (let item in doc.nftables ?? []) {
-		let r = item.rule;
+		let r = item.rule, m = out.sets && item.counter && match(item.counter.name, /^lcc_(.+)_([0-9a-f]+)$/);
+		if (m)
+			out.sets[m[1]] = m[2];
 		if (!r?.comment || !match(r.comment, /^!fw4: /))
 			continue;
 		let pk = 0;

@@ -426,6 +426,18 @@ class _Ordered(Strict):
                 raise ValueError(f"{self.id}: {k} takes one value, not {len(v)}")
         return self
 
+    @model_validator(mode="after")
+    def _one_set(self):
+        # fw4 looks into one set for each rule.
+        if self.lists_of and ("ipset" in self.options or len(self.lists_of) > 1):
+            raise ValueError(f"{self.id}: a rule can have one list")
+        return self
+
+    @property
+    def lists_of(self) -> dict[str, str]:
+        """Which list it has for which end."""
+        return {k.removesuffix("_list"): str(v[0] if isinstance(v, list) else v) for k in ("src_list", "dest_list") if (v := self.options.get(k))}
+
     @classmethod
     def allowed(cls) -> set[str]:
         return RULE_KEYS
@@ -437,11 +449,12 @@ class _Ordered(Strict):
 
 class Rule(_Ordered):
     """Beside fw4's options `dest_name`: websites and everything below them,
-    `example.org`. The router notes the addresses it answers with."""
+    `example.org`. The router notes the addresses it answers with. `src_list` or
+    `dest_list`: one of the `lists`."""
 
     @classmethod
     def allowed(cls) -> set[str]:
-        return RULE_KEYS | {"dest_name"}
+        return RULE_KEYS | {"dest_name", "src_list", "dest_list"}
 
     @classmethod
     def lists(cls) -> set[str]:
@@ -461,19 +474,42 @@ class Rule(_Ordered):
             raise ValueError(f"{self.id}: names are only for what is allowed. What nobody should reach is blocked by its name in the DNS")
         if not self.options.get("dest"):
             raise ValueError(f"{self.id}: with names it needs dest, where the websites are")
-        if other := {"dest_ip", "ipset"} & set(self.options):
+        if other := {"dest_ip", "ipset", "src_list", "dest_list"} & set(self.options):
             raise ValueError(f"{self.id}: either names or {sorted(other)[0]}")
         return self
 
 
 class Redirect(_Ordered):
+    """Beside fw4's options `src_list`: one of the `lists`, for who may come in."""
+
     @classmethod
     def allowed(cls) -> set[str]:
-        return REDIRECT_KEYS
+        return REDIRECT_KEYS | {"src_list"}
 
     @classmethod
     def lists(cls) -> set[str]:
         return REDIRECT_LISTS
+
+
+class AddressList(Strict):
+    """Addresses that rules can name: countries, or a list that somebody publishes.
+    Fetched every day. Private ones and those of the site's own networks are left out."""
+    name: str = Field(max_length=40)
+    title: Title | None = None
+    url: str | None = Field(None, pattern=r"^https://[^\s\x00-\x1f]{4,500}$")        # one network or address in each line
+    countries: list[Annotated[str, Field(pattern=r"^[A-Z]{2}$")]] = Field([], max_length=60)    # two letters each
+
+    _check_name = field_validator("name")(_name)
+
+    @model_validator(mode="after")
+    def _one(self):
+        if bool(self.url) == bool(self.countries):
+            raise ValueError(f"list {self.name}: give it an address or countries")
+        return self
+
+    @property
+    def sources(self) -> list[str]:
+        return [self.url] if self.url else sorted(set(self.countries))
 
 
 class Forwarding(Strict):
@@ -485,8 +521,15 @@ class Firewall(Strict):
     forwardings: list[Forwarding] = []
     rules: list[Rule] = []
     redirects: list[Redirect] = []
+    lists: list[AddressList] = Field([], max_length=20)
     log: bool = True                       # every connection that is refused
     only_our_dhcp: bool = False            # somebody else's answers do not get from port to port
+
+    @property
+    def used(self) -> list[AddressList]:
+        """The lists that a rule names."""
+        names = {n for r in [*self.rules, *self.redirects] for n in r.lists_of.values()}
+        return [x for x in self.lists if x.name in names]
 
 
 # --- Services ------------------------------------------------------------------
@@ -1387,7 +1430,13 @@ class Site(Strict):
             for z in (f.src, f.dest):
                 if z not in zones:
                     raise ValueError(f"forwarding {f.src}->{f.dest}: unknown zone {z!r}")
+        lists = [x.name for x in self.firewall.lists]
+        if len(lists) != len(set(lists)):
+            raise ValueError("two lists have the same name")
         for r in [*self.firewall.rules, *self.firewall.redirects]:
+            for x in r.lists_of.values():
+                if x not in lists:
+                    raise ValueError(f"rule {r.id}: there is no list {x!r}")
             for key in ("src", "dest"):
                 z = r.options.get(key)
                 if z is not None and z not in zones:

@@ -2783,3 +2783,55 @@ def test_a_rule_for_a_website(home):
     assert "2001:db8::7" in r.ssh("nslookup -type=aaaa good.example 127.0.0.1 >/dev/null; nft list set inet fw4 to_site_6"), log()
     # A lock that somebody keeps would stop every later start.
     assert r.ssh("flock -n /var/run/fw4.lock echo free").strip() == "free"
+
+
+def test_a_rule_by_a_list(home):
+    """A list gets to the router, a rule goes by it, and it is there again after the firewall and the router have started anew, without the controller."""
+    from lcc.lists import Lists
+    r, url = home.router, "https://lists.example/bad.txt"
+    nets = [f"203.0.113.{i}" for i in range(0, 64, 2)] + ["2001:db8:7::/48", "10.77.10.0/24"]
+    Lists(home.tmp / "data", lambda _: nets).kept.renew(url, time.time())
+    first = home.api("GET", "")["firewall"]["rules"][0]["id"]
+    home.api("POST", "/changes", {"message": "lab", "ops": [
+        {"op": "put", "collection": "lists", "key": "bad", "value": {"name": "bad", "url": url}},
+        {"op": "put", "collection": "rules", "key": "out", "before": first, "value": {"name": "Out", "src": "lan", "dest": "wan", "proto": "tcp", "dest_list": "bad", "target": "REJECT"}}]})
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
+
+    def until(what, seconds: float = 40):
+        end = time.time() + seconds
+        while not (got := what()) and time.time() < end:
+            time.sleep(1)
+        return got
+    ok = lambda: [d["ok"] for d in home.api("GET", "/live")["detectors"] if d["id"] == "addresses:bad"]     # noqa: E731
+    log = lambda: str(home.api("GET", "/live")["detectors"]) + r.ssh("ls -l /etc/lcc/sets.d; nft -t list table inet fw4 | grep -A4 'list_bad\\|counter lcc'; nft list set inet fw4 list_bad_4; logread | grep -v dropbear | tail -15; cat /tmp/lcc-sets.err", check=False)     # noqa: E731
+    assert until(lambda: ok() == [True]), log()
+    r.ssh(BESIDE)
+
+    def refused(address: str) -> bool:
+        r.ssh("nft reset counters table inet fw4 >/dev/null; nft reset rules table inet fw4 >/dev/null 2>&1", check=False)
+        r.ssh(f"ip netns exec k1 uclient-fetch -T 1 -q -O - http://{address}/", check=False)
+        return "packets 0 " not in next(x for x in r.ssh("nft list chain inet fw4 forward_lan").splitlines() if '"!fw4: Out"' in x and "@list_bad_4" in x)
+    assert refused("203.0.113.4") and not refused("203.0.113.5"), log()
+    # A network of the site stands in the list, and is not in the firewall.
+    assert "10.77." not in r.ssh("nft list set inet fw4 list_bad_4") and "2001:db8:7::/48" in r.ssh("nft list set inet fw4 list_bad_6")
+    j = home.apply()
+    assert j["state"] == "ok" and not j["result"]["gw"]["write"], j["log"][-1500:]
+    r.ssh("fw4 -q reload")
+    assert refused("203.0.113.6"), log()
+    nets[0] = "203.0.113.201"
+    os.utime(Lists(home.tmp / "data").kept.file(url), (1, 1))
+    home.kill()
+    Lists(home.tmp / "data", lambda _: nets).kept.renew(url, time.time())
+    r.ssh("fw4 -q restart")
+    assert refused("203.0.113.6") and refused("203.0.113.0"), r.ssh("nft list set inet fw4 list_bad_4")
+    r.reboot()
+    assert "203.0.113.6" in r.ssh("nft list set inet fw4 list_bad_4")
+    home.serve()
+    assert until(lambda: "203.0.113.201" in (got := r.ssh("nft list set inet fw4 list_bad_4")) and "203.0.113.0," not in got), log()
+    assert r.ssh("ls /etc/lcc/sets.d | wc -l").strip() == "1"
+    home.api("POST", "/changes", {"message": "lab", "ops": [{"op": "remove", "collection": "rules", "key": "out"}, {"op": "remove", "collection": "lists", "key": "bad"}]})
+    j = home.apply()
+    assert j["state"] == "ok" and until(lambda: not ok()), j["log"][-1500:]
+    left = r.ssh("ls /etc/lcc; nft -t list table inet fw4 | grep 'list_\\|lcc_bad'; true")
+    assert "list_bad" not in left and "sets" not in left, left

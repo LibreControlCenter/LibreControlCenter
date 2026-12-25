@@ -37,6 +37,7 @@ from . import air, detect, findings, flows, health, limit, names as looked
 from .alerts import Watch
 from .checks import PROBE
 from .credentials import login_wlans, name_them, needs
+from .lists import Lists
 from .logs import Logs, own_key
 from .model import BUNDLE, Site
 from .render import MESH
@@ -117,6 +118,7 @@ class Monitor:
         self._read: dict[tuple[str, str], int] = {}    # (site, device) → the last line of its log that is here
         self.refused: Callable[[Site], str | None] = lambda site: None      # why it does not have the rules of its own key
         self.flows = flows.Flows()
+        self.lists: Lists | None = None                 # addresses for rules of the firewall
         self.names: looked.Names | None = None          # what names are looked up, against the lists
         self.logs = Logs()
         self.logs.own = own_key(ssh.key)
@@ -167,6 +169,8 @@ class Monitor:
         for r in results.values():
             if isinstance(r, dict) and r.get("intrusion"):
                 r["intrusion"]["refused"] = self.refused(site)
+            if isinstance(r, dict) and self.lists and r.get("sets") is not None:
+                r["address_lists"] = self.lists.state(site, r["sets"])
             if isinstance(r, dict) and self.names and site.detection.names:
                 r["name_lists"] = self.names.state(site)
         with self._lock:

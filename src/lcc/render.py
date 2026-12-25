@@ -96,13 +96,21 @@ def _fw_rules(site: Site, r) -> list[tuple[str, dict]]:
     """A rule as fw4 knows it. One with names is about a set of addresses, and a
     set is for IPv4 or for IPv6. No other rule has a capital in its id."""
     o = _fw_options(site, r)
-    if not o.pop("dest_name", None):
+    if o.pop("dest_name", None):
+        name = f"to_{r.id}_%d"
+    elif r.lists_of:
+        (end, which), = r.lists_of.items()
+        del o[f"{end}_list"]
+        name = f"list_{which}_%d {end}"
+    else:
         return [(r.id, o)]
-    return [(r.id if v == 4 else f"{r.id}_V6", o | {"family": f"ipv{v}", "ipset": f"to_{r.id}_{v}"}) for v in _versions(r)]
+    return [(r.id if v == 4 else f"{r.id}_V6", o | {"family": f"ipv{v}", "ipset": name % v}) for v in _versions(r)]
 
 
 def _versions(r) -> list[int]:
-    return [v for v in (4, 6) if r.options.get("family", "any") in ("any", f"ipv{v}")]
+    """Also what the addresses in it are: clients are known by their IPv4 address."""
+    said = [str(x) for k in ("src_ip", "dest_ip", "src_dip") if (v := r.options.get(k)) for x in (v if isinstance(v, list) else [v])]
+    return [v for v in (4, 6) if r.options.get("family", "any") in ("any", f"ipv{v}") and (not said or any((":" in x and x[0] != "@") == (v == 6) for x in said))]
 
 
 def _named(site: Site) -> list[str]:
@@ -998,11 +1006,12 @@ def firewall(c: Ctx) -> list[dict]:
     out += _dns_redirects(site)
     for r in site.firewall.redirects:
         if not _names_nobody(site, r):
-            out.append({"type": "redirect", "name": r.id,
-                        "options": _both(site, r) | _fw_options(site, r)})
+            out += [{"type": "redirect", "name": ident, "options": _both(site, r) | o} for ident, o in _fw_rules(site, r)[:1]]
     out += guard
     out += [{"type": "ipset", "name": s, "options": {
         "name": s, "family": f"ipv{s[-1]}", "match": ["dest_ip"], "timeout": KEPT, "maxelem": MOST}} for s in _named(site)]
+    # Filled by files/lcc-sets.
+    out += [{"type": "ipset", "name": s, "options": {"name": s, "family": f"ipv{v}", "match": ["net"]}} for x in site.firewall.used for v in (4, 6) for s in [f"list_{x.name}_{v}"]]
     if _named(site):
         out.append({"type": "include", "name": "lcc_names", "options": {"type": "nftables", "path": f"/etc/{NS}/names.nft", "position": "chain-prepend", "chain": "forward"}})
     if site.detection.decoys:
@@ -1278,7 +1287,7 @@ done
 # A connection handed to the fast path never comes by here again; reloading
 # the firewall brings it back.
 case "$what" in ban|pause{"|spent" if timed else ""}{"|unwelcome" if guests else ""}) fw4 -q reload ;; esac
-{_asked_anew(site)}exit 0
+{_asked_anew(site)}{'[ -z "$what" ] && /etc/lcc/sets.sh fill 1000>&-' + chr(10) if site.firewall.used else ""}exit 0
 """
 
 
@@ -1496,7 +1505,7 @@ def own_list(c: Ctx, files: list[File]) -> str:
                                             f"/etc/{NS}/welcome.json", f"/etc/{NS}/welcome.uc", f"/etc/init.d/{NS}-welcome",
                                             f"/usr/lib/sqm/{NS}.qos", *(f"/etc/{NS}/intrusion{x}" for x in ("", ".sh", ".lua", ".caps")), f"/etc/init.d/{NS}-intrusion",
                                             f"/etc/{NS}/lists.sh", f"/etc/init.d/{NS}-lists", f"/etc/{NS}/names.sh", f"/etc/init.d/{NS}-names",
-                                            f"/etc/{NS}/guard.nft", f"/etc/{NS}/decoy.nft", COUNTS, f"/etc/{NS}/stand.sh", f"/etc/init.d/{NS}-stand", f"/etc/hotplug.d/iface/90-{NS}-here"}
+                                            f"/etc/{NS}/guard.nft", f"/etc/{NS}/decoy.nft", f"/etc/{NS}/names.nft", f"/etc/{NS}/sets", f"/etc/{NS}/sets.sh", COUNTS, f"/etc/{NS}/stand.sh", f"/etc/init.d/{NS}-stand", f"/etc/hotplug.d/iface/90-{NS}-here"}
     out = [f"file {f.dest}" for f in files if f.dest in mine or f.dest.startswith((f"/etc/{NS}/uci.d/", f"/etc/{NS}/spare/"))]
     pk = c.site.packages.get(c.dev.role)
     theirs = tuple(p.partition("-")[0] for p in (pk.install if pk else []))      # what the site has for itself stays
@@ -1663,6 +1672,9 @@ def _files(site: Site, device: str, facts: dict | None = None, standing: bool = 
             files.append(File(f"/etc/{NS}/fw4-quiet.nft", quiet_nft(c), ["firewall"]))
         if site.detection.decoys:
             files.append(File(f"/etc/{NS}/decoy.nft", decoy_nft(c), ["firewall"]))
+        if named := site.firewall.used:
+            files += [File(f"/etc/{NS}/sets", f"# {MANAGED}\n" + "".join(f"{x.name}\n" for x in named), ["firewall"]),
+                      File(f"/etc/{NS}/sets.sh", _static(f"{NS}-sets"), ["firewall"], "0755")]
         if _named(site):
             files.append(File(f"/etc/{NS}/names.nft", names_nft(c), ["firewall"]))
         files.append(File(f"/etc/{NS}/cut.sh", cut_sh(c), ["cut"], "0755"))

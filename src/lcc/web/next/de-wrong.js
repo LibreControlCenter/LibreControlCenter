@@ -534,6 +534,14 @@ export const WRONG = [
     "{0}: mit Namen braucht es dest, also wo die Webseiten sind",
   ],
   ["{0}: either names or {1}", "{0}: entweder Namen oder {1}"],
+  ["{0}: a rule can have one list", "{0}: eine Regel kann eine Liste haben"],
+  ["list {0}: give it an address or countries", "Liste {0}: gib ihr eine Adresse oder Länder"],
+  ["two lists have the same name", "zwei Listen heißen gleich"],
+  ["rule {0}: there is no list {1}", "Regel {0}: es gibt keine Liste {1}"],
+  [
+    "the list {0} is used by {1}. Without it those rules would be for everybody",
+    "die Liste {0} wird von {1} benutzt. Ohne sie würden diese Regeln für alle gelten",
+  ],
   ["group {0}: {1} is how a device of the VPN is called", "Gruppe {0}: mit {1} fangen die Geräte im VPN an"],
   [
     "{0}: {1} has a device of the VPN in it, and only rules of the firewall know those",
@@ -804,6 +812,8 @@ export const WRONG = [
   ["the server answers {0}", "der Server antwortet {0}"],
   ["it could not be fetched ({0})", "sie konnte nicht geholt werden ({0})"],
   ["it is bigger than it can be", "sie ist größer, als sie sein kann"],
+  ["nobody knows a country {0}", "ein Land {0} kennt niemand"],
+  ["there are no addresses in it", "es stehen keine Adressen darin"],
   ["there are no names in it", "es stehen keine Namen darin"],
   ["there are only {0} rules in it", "es sind nur {0} Regeln darin"],
   ["the pack is bigger than it can be", "das Paket ist größer, als es sein kann"],

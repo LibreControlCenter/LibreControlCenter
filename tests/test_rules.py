@@ -1,12 +1,15 @@
 """Rules of the firewall by who and where: a device of the VPN."""
 
+import gzip
+import ipaddress
 import shutil
+import time
 from pathlib import Path
 
 import pytest
 
 from lcc import doc as sitedoc
-from lcc import older, wireguard
+from lcc import health, lists, older, wireguard
 from lcc.advice import advice
 from lcc.load import _rt, load_facts, load_site
 from lcc.model import Site
@@ -144,3 +147,90 @@ def test_names_where_they_would_not_work(change, why):
 
 def test_an_older_version_does_not_know_names():
     assert older.not_understood({"firewall": {"rules": [by_name()]}}, "0.6.0") == ["rule tv: the names of websites"]
+
+
+# --- lists of addresses --------------------------------------------------------------------
+
+EU = {"name": "eu", "countries": ["DE", "AT"]}
+
+
+def listed(*rules, lists_=(EU,)):
+    s = load_site(DEMO).model_dump(mode="json", exclude_defaults=True)
+    s["firewall"]["rules"] += rules
+    s["firewall"]["lists"] = [*lists_]
+    return s
+
+
+def test_a_rule_by_countries():
+    net = load_site(DEMO).networks[0].name
+    s = listed(rule(src="wan", dest=net, src_list="eu"), rule(id="r2", src=net, dest="wan", dest_list=["eu"], src_ip="@" + load_site(DEMO).clients[0].name))
+    fw = config(s, "/etc/config/firewall")
+    one = lambda i: fw.partition(f"config rule '{i}'")[2].partition("\nconfig ")[0]        # noqa: E731
+    assert "option ipset 'list_eu_4 src'" in one("r1") and "option ipset 'list_eu_6 src'" in one("r1_V6") and "option ipset 'list_eu_4 dest'" in one("r2")
+    assert not one("r2_V6") and "config ipset 'list_eu_6'" in fw and "src_list" not in fw           # a client is known by its IPv4 address
+    assert config(s, "/etc/lcc/sets").splitlines()[1:] == ["eu"] and "sets.sh fill" in config(s, "/etc/lcc/cut.sh")
+    s["firewall"]["rules"] = s["firewall"]["rules"][:-2]
+    assert "list_eu" not in config(s, "/etc/config/firewall") and not config(s, "/etc/lcc/sets") and "sets.sh" not in config(s, "/etc/lcc/cut.sh")
+
+
+def test_a_port_for_a_country_only():
+    s = load_site(DEMO)
+    d = listed()
+    d["firewall"]["redirects"] = [*d["firewall"].get("redirects", []), {"id": "web", "name": "Web", "src": "wan", "src_dport": 443, "dest": s.networks[0].name, "dest_ip": "@" + s.clients[0].name, "proto": "tcp", "src_list": "eu", "target": "DNAT"}]
+    got = config(d, "/etc/config/firewall").partition("config redirect 'web'")[2].partition("\nconfig ")[0]
+    assert "option ipset 'list_eu_4 src'" in got and "option family 'ipv4'" in got
+
+
+@pytest.mark.parametrize("change, why", [
+    ({"rules": [rule(src="wan", dest=None, src_list="us")]}, "there is no list"), ({"rules": [rule(src_list="eu", dest_list="eu")]}, "can have one list"),
+    ({"rules": [rule(src_list="eu", dest_name="example.org")]}, "either names or"), ({"rules": [rule(src_list="eu", ipset="x")]}, "can have one list"),
+    ({"lists_": [EU, EU]}, "the same name"), ({"lists_": [{"name": "x"}]}, "an address or countries"), ({"lists_": [EU | {"url": "https://example.org/x"}]}, "an address or countries"),
+    ({"lists_": [{"name": "x", "url": "http://example.org/x"}]}, "url"), ({"lists_": [{"name": "x", "countries": ["de"]}]}, "countries")])
+def test_lists_that_would_not_work(change, why):
+    s = listed(*[{k: v for k, v in r.items() if v is not None} | {"src": "wan"} for r in change.get("rules", [])], lists_=change.get("lists_", (EU,)))
+    with pytest.raises(ValueError, match=why):
+        Site.model_validate(s)
+
+
+def test_a_list_that_is_used_stays():
+    d = _rt().load("firewall: {rules: [{id: a, src: wan, src_list: eu}], lists: [{name: eu, countries: [DE]}, {name: us, countries: [US]}]}")
+    sitedoc.remove(d, "lists", "us")
+    with pytest.raises(ValueError, match="used by a"):
+        sitedoc.remove(d, "lists", "eu")
+
+
+def test_what_stands_in_a_list():
+    assert lists.read("# x\n192.0.2.7\n198.51.100.0/24 ; SBL1\n\n2001:DB8::/32,x\n0.0.0.0/0\n::/0\nnothing\n203.0.113.9/24\n") == ["192.0.2.7/32", "198.51.100.0/24", "2001:db8::/32", "203.0.113.0/24"]
+
+
+def test_nobody_in_here_is_on_a_list(tmp_path):
+    there = {"DE": ["9.0.0.0/8", "10.0.0.0/8", "192.0.0.0/8", "2a00::/16"], "AT": ["9.9.9.0/24", "fd00::/8", "10.1.2.3/32"]}
+    got = lists.Lists(tmp_path, there.__getitem__)
+    s = Site.model_validate(listed(rule(src="wan", src_list="eu", dest=load_site(DEMO).networks[0].name)))
+    x = s.firewall.used[0]
+    assert got.of(s, x) == ("", b"", "") and got.state(s, {}) == [{"name": "eu", "at": 0, "why": "", "there": ""}]
+    now = time.time()
+    assert got.kept.renew("DE", now) and got.kept.renew("AT", now)
+    digest, packed, why = got.of(s, x)
+    nets = [ipaddress.ip_network(n) for n in gzip.decompress(packed).decode().split()]
+    assert not why and len(digest) == 16 and ipaddress.ip_network("9.0.0.0/8") in nets and ipaddress.ip_network("9.9.9.0/24") not in nets
+    inside = lambda a: any(ipaddress.ip_address(a) in n for n in nets)     # noqa: E731
+    assert [inside(a) for a in ("9.9.9.9", "192.5.5.5", "2a00::1", "192.168.1.1", "10.1.2.3", "fd00::1", "192.168.10.1")] == [True, True, True, False, False, False, False]
+    assert got.of(s, x)[0] == digest
+
+
+def test_a_list_that_cannot_be_fetched_is_told(tmp_path):
+    def get(what):
+        raise RuntimeError("the server answers 500")
+    got = lists.Lists(tmp_path, get)
+    s = Site.model_validate(listed(rule(src="wan", src_list="eu", dest=load_site(DEMO).networks[0].name)))
+    now = time.time()
+    got.kept.renew("DE", now)
+    up = {"system": {"uptime": 9999}}
+    said = lambda there: [(d["ok"], d["why"]) for d in health.detectors(s, up | {"address_lists": there}, now) if d["id"] == "addresses:eu"]     # noqa: E731
+    assert said(got.state(s, {})) == [(False, "the server answers 500")]
+    assert said([{"name": "eu", "at": now, "why": "", "there": "ab"}]) == [(True, "")]
+    assert said([{"name": "eu", "at": now, "why": "", "there": ""}]) == [(False, "it is not on the router yet")]
+    # One that is there and was fetched the day before yesterday still counts.
+    assert said([{"name": "eu", "at": now - 2 * 86400, "why": "the server answers 500", "there": "ab"}]) == [(True, "")]
+    assert said([{"name": "eu", "at": now - 9 * 86400, "why": "the server answers 500", "there": "ab"}]) == [(False, "the server answers 500")]

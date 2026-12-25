@@ -81,6 +81,11 @@ def detectors(site: Site, gateway: dict, now: float, was: dict | None = None) ->
         out.append(_one("all names", not gateway.get("names_cut"), "there are more than the router can note"))
     if site.detection.connections and gateway.get("flows_read") is not None:
         out.append(_one("connections", gateway["flows_read"] and not gateway.get("flows_cut"), "there are more than the router can count" if gateway["flows_read"] else "the router does not show them"))
+    for x in gateway.get("address_lists") or []:
+        # A rule that refuses by a list that is not there refuses nobody.
+        age = now - x["at"]
+        why = "" if x["there"] and age < OLD else x["why"] or (f"it is {_days(age)} days old" if x["there"] else "it is not on the router yet")
+        out.append(_one(f"addresses:{x['name']}", None if young and why else not why, why))
     t, b = site.threat_blocking, gateway.get("blocklists")
     if t.enabled:
         feeds = t.feeds + (["country"] if t.countries else [])
@@ -120,7 +125,8 @@ def watch(site: Site, store: Store, found: list[dict], turned: Callable[[str, bo
             continue
         bad, name = got[0] == "bad", d["id"].partition(":")[2]
         if name:
-            text = f"The blocklist {name} does not work: {d['why']}" if bad else f"The blocklist {name} works again"
+            what = f"list {name} for rules of the firewall" if d["id"].startswith("addresses:") else f"blocklist {name}"
+            text = f"The {what} does not work: {d['why']}" if bad else f"The {what} works again"
         else:
             text = WRONG[d["id"]].format(why=d["why"]) if bad else RIGHT[d["id"]]
         event("blind", text, got[0], detector=d["id"], at=got[1] if bad else now)

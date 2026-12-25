@@ -179,6 +179,7 @@ are the controller's to know (credentials.py).
 | `forwardings` | list of [Forwarding](#forwarding) |  |  |
 | `rules` | list of [Rule](#rule) |  |  |
 | `redirects` | list of [Redirect](#redirect) |  |  |
+| `lists` | list of [AddressList](#addresslist) |  |  |
 | `log` | yes or no | yes | every connection that is refused |
 | `only_our_dhcp` | yes or no | no | somebody else's answers do not get from port to port |
 
@@ -535,13 +536,28 @@ A switch, an access point of another make, ... that may ask ours.
 ## Rule
 
 Beside fw4's options `dest_name`: websites and everything below them,
-`example.org`. The router notes the addresses it answers with.
+`example.org`. The router notes the addresses it answers with. `src_list` or
+`dest_list`: one of the `lists`.
 
-`id` is a short name of its own. Beside it stand the options of OpenWrt's firewall, with the same meaning as there: `dest`, `enabled`, `extra`, `family`, `ipset`, `limit`, `limit_burst`, `log`, `log_limit`, `mark`, `name`, `src`, `start_date`, `start_time`, `stop_date`, `stop_time`, `target`, `utc_time`, and as a list or a single one `dest_ip`, `dest_name`, `dest_port`, `icmp_type`, `monthdays`, `proto`, `src_ip`, `src_mac`, `src_port`, `weekdays`.
+`id` is a short name of its own. Beside it stand the options of OpenWrt's firewall, with the same meaning as there: `dest`, `dest_list`, `enabled`, `extra`, `family`, `ipset`, `limit`, `limit_burst`, `log`, `log_limit`, `mark`, `name`, `src`, `src_list`, `start_date`, `start_time`, `stop_date`, `stop_time`, `target`, `utc_time`, and as a list or a single one `dest_ip`, `dest_name`, `dest_port`, `icmp_type`, `monthdays`, `proto`, `src_ip`, `src_mac`, `src_port`, `weekdays`.
 
 ## Redirect
 
-`id` is a short name of its own. Beside it stand the options of OpenWrt's firewall, with the same meaning as there: `dest`, `dest_ip`, `dest_port`, `enabled`, `extra`, `family`, `icmp_type`, `ipset`, `limit`, `limit_burst`, `log`, `log_limit`, `mark`, `name`, `reflection`, `reflection_src`, `src`, `src_dport`, `src_ip`, `src_port`, `start_date`, `start_time`, `stop_date`, `stop_time`, `target`, `utc_time`, and as a list or a single one `monthdays`, `proto`, `reflection_zone`, `src_mac`, `weekdays`.
+Beside fw4's options `src_list`: one of the `lists`, for who may come in.
+
+`id` is a short name of its own. Beside it stand the options of OpenWrt's firewall, with the same meaning as there: `dest`, `dest_ip`, `dest_port`, `enabled`, `extra`, `family`, `icmp_type`, `ipset`, `limit`, `limit_burst`, `log`, `log_limit`, `mark`, `name`, `reflection`, `reflection_src`, `src`, `src_dport`, `src_ip`, `src_list`, `src_port`, `start_date`, `start_time`, `stop_date`, `stop_time`, `target`, `utc_time`, and as a list or a single one `monthdays`, `proto`, `reflection_zone`, `src_mac`, `weekdays`.
+
+## AddressList
+
+Addresses that rules can name: countries, or a list that somebody publishes.
+Fetched every day. Private ones and those of the site's own networks are left out.
+
+| Setting | Takes | If not said | |
+|---|---|---|---|
+| `name` | text | must |  |
+| `title` | text |  |  |
+| `url` | text |  | one network or address in each line |
+| `countries` | list of text |  | two letters each |
 
 ## Fine
 

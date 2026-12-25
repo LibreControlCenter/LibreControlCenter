@@ -74,6 +74,7 @@ NEW = {
         "detection.hours": "how long a device is isolated",
         "detection.never": "devices that are never isolated",
         "detection.decoys": "addresses that are only there as a decoy",
+        "firewall.lists": "lists of addresses for rules",
     },
 }
 # The steps of accounts.db and of a site's database that a version has.
