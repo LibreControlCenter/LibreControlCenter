@@ -1596,9 +1596,6 @@ done"""
 def test_which_ports_are_open(home):
     """A device is asked which ports it offers, and the one that is new is found. What is no device says so."""
     r, mac = home.router, "02:66:00:00:00:11"
-    home.api("PUT", "/sections/detection", {"ports": ["lan"]})
-    j = home.apply()
-    assert j["state"] == "ok", j["log"][-1500:]
     r.ssh(BESIDE)
     r.ssh("ip netns exec k1 ping -c 2 -W 3 10.77.10.1")
 
@@ -1607,6 +1604,11 @@ def test_which_ports_are_open(home):
         while not (got := what()) and time.time() < end:
             time.sleep(1)
         return got
+    # It has to be there before anybody is asked: whoever comes later has its turn an hour later.
+    assert until(lambda: any(c["mac"] == mac and c.get("ip") for c in home.api("GET", "/live")["clients"])), home.api("GET", "/live")["clients"]
+    home.api("PUT", "/sections/detection", {"ports": ["lan"]})
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
     # By itself first: the controller asks whoever is there.
     ports = lambda: {x["mac"]: [p["port"] for p in x["open"]] for x in home.api("GET", "/ports")["list"]}      # noqa: E731
     assert until(lambda: ports().get(mac) == [80]), (ports(), r.ssh("logread | tail -20", check=False), home.api("GET", "/live")["clients"])
