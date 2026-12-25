@@ -214,6 +214,7 @@ What is looked for besides, and what becomes of the findings (findings.py).
 | `decoys` | list of text |  | Addresses that nobody has, best one in each network, outside of what is given out. The router answers for them and refuses everything. Whoever knocks there is looking around. |
 | `names` | yes or no | no | Look at the names that all networks look up: whether they stand on a list of dangerous ones, or look like malware that searches for its server or hides data in them. Nothing of that is kept but what was found; `history.names` is what keeps them. |
 | `lists` | list of text | `['https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.mini-onlydomains.txt']` | Lists of dangerous names, one in each line. The controller fetches them once a day. |
+| `connections` | yes or no | no | Look at who is connected with whom, in all networks: a device that calls an address like clockwork though no name led there (that needs `names` as well, for a day), one that tries the same port at many addresses, one that brings mail to many servers itself. Nothing of that is kept but what was found. |
 | `isolate` | `off`, `sure` | `off` | A device with a finding that is sure is isolated by itself, for so many hours. It may be the wrong one, so first say here who never is, best also the device you look at this with. |
 | `hours` | 1 to 720 | `24` |  |
 | `never` | list of text |  | "@client" or "@group" |
@@ -545,7 +546,7 @@ noted, but nobody is told and nothing is done about it.
 
 | Setting | Takes | If not said | |
 |---|---|---|---|
-| `kind` | `malware`, `attack`, `address`, `login`, `dhcp`, `air`, `scan`, `access`, `upload`, `router`, `decoy`, `name`, `made-up`, `hidden`, `own-dns`, `report` | must |  |
+| `kind` | `malware`, `attack`, `address`, `login`, `dhcp`, `air`, `scan`, `access`, `upload`, `router`, `decoy`, `name`, `made-up`, `hidden`, `own-dns`, `calls`, `many`, `mail`, `report` | must |  |
 | `who` | text |  | the MAC or the address of a device; without it, everybody |
 | `what` | text |  | the number of a rule, the name of a list, a device: what the finding is about |
 | `note` | text |  |  |

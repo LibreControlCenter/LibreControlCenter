@@ -66,6 +66,7 @@ NEW = {
         "intrusion.key": "more rules for known attacks, with a key of one's own",
         "intrusion.between": "known attacks from one network to another",
         "detection.names": "looking at the names that are looked up",
+        "detection.connections": "looking at the connections",
         "detection.lists": "lists of dangerous names",
         "detection.isolate": "isolating a device by itself",
         "detection.hours": "how long a device is isolated",

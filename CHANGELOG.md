@@ -29,6 +29,13 @@ sites; the way back is in `docs/operating.md`, "A new version".
   encrypted, is noted: what else it looks up cannot be seen. Compared in memory and forgotten,
   only what was found is kept. To block the names of the list as well, add it to the lists of
   the ad blocking.
+- `detection.connections` looks at who is connected with whom, in all networks. It finds a
+  device that calls an address every few minutes or hours, like clockwork, though no name led
+  there (that needs `detection.names` as well, and a day to learn which addresses belong to
+  names); one that tries the same port at 20 addresses within an hour, on the internet or in
+  the other networks; and one that brings mail to five servers itself. The gateway's list of
+  connections is read every half minute, looked at in memory and forgotten. It has not been
+  tried on a busy network yet, so it is off by itself.
 - A device can be isolated, for programs at `/isolated`: for a day, or as long as somebody says,
   it reaches neither the internet nor another network nor whoever is beside it. Open
   connections end, and it does not get into the Wi-Fi again. It ends by itself or by a tap, and

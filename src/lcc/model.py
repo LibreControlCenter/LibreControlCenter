@@ -573,7 +573,7 @@ class Intrusion(Strict):
 class Fine(Strict):
     """Something that was found and is meant to be like that here: it is still
     noted, but nobody is told and nothing is done about it."""
-    kind: Literal["malware", "attack", "address", "login", "dhcp", "air", "scan", "access", "upload", "router", "decoy", "name", "made-up", "hidden", "own-dns", "report"]
+    kind: Literal["malware", "attack", "address", "login", "dhcp", "air", "scan", "access", "upload", "router", "decoy", "name", "made-up", "hidden", "own-dns", "calls", "many", "mail", "report"]
     who: str | None = None                 # the MAC or the address of a device; without it, everybody
     what: str | None = Field(None, max_length=200)         # the number of a rule, the name of a list, a device: what the finding is about
     note: str | None = Field(None, max_length=200)
@@ -606,6 +606,11 @@ class Detection(Strict):
     names: bool = False
     # Lists of dangerous names, one in each line. The controller fetches them once a day.
     lists: list[str] = Field(["https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.mini-onlydomains.txt"], max_length=10)
+    # Look at who is connected with whom, in all networks: a device that calls an address like
+    # clockwork though no name led there (that needs `names` as well, for a day), one that tries
+    # the same port at many addresses, one that brings mail to many servers itself. Nothing of
+    # that is kept but what was found.
+    connections: bool = False
     # A device with a finding that is sure is isolated by itself, for so many hours. It may be
     # the wrong one, so first say here who never is, best also the device you look at this with.
     isolate: Literal["off", "sure"] = "off"

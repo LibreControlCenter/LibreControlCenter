@@ -433,15 +433,24 @@ out.asker = split(getenv('SSH_CONNECTION') ?? '', ' ')[0] || null;
 // Names looked up since the last poll: address → name → [asked, blocked, how often
 // there was no such name, asked for something else than an address]. Read once, then
 // gone from the device. Whoever asks for more than anybody can read is cut short.
+// With the connections it also counts which addresses belong to a name.
 const NAMES = '/tmp/lcc-names.log', EACH = 2000, ALL = 20000;
 if (fs.access(NAMES)) {
 	out.names = {};
+	let answers = {};
 	let f = fs.open(NAMES, 'r'), line, many = {}, all = 0;
 	if (fs.access(NAMES + '.cut')) {
 		out.names_cut = true;
 		fs.unlink(NAMES + '.cut');
 	}
 	while ((line = f.read('line')) != null && line != '') {
+		if (want.flows) {
+			let a = match(line, / (reply|cached|config|\/[^ ]*) [^ ]+ is ([0-9a-f.:]+)\n?$/);
+			if (a) {
+				answers[a[2]] = true;
+				continue;
+			}
+		}
 		let m = match(line, /: [0-9]+ ([0-9a-f.:]+)\/[0-9]+ (query\[([A-Za-z0-9=]+)\]|config|reply|cached|\/[^ ]*) (<name unprintable>|[^ ]+) (from|is)( NXDOMAIN| 0\.0\.0\.0)?/);
 		if (!m)
 			continue;
@@ -473,6 +482,53 @@ if (fs.access(NAMES)) {
 	}
 	f.close();
 	fs.writefile(NAMES, '');
+	if (want.flows)
+		out.answers = keys(answers);
+}
+
+// What is connected right now: address → "tcp <to> <port>" → [how many nobody
+// answered, the ports it is called from …]. Only of those next to this device and
+// of the given addresses (VPN); names and the time are not worth the words.
+const FLOWS = '/proc/net/nf_conntrack', MOST = 10000;
+if (want.flows) {
+	let ours = {}, f = fs.open(FLOWS, 'r'), line, all = 0;
+	for (let a in want.flows)
+		ours[a] = true;
+	for (let n in out.neighbours)
+		ours[n.ip] = true;
+	out.six = {};
+	for (let l in split(output('ip -6 neigh show 2>/dev/null') ?? '', '\n')) {
+		let m = match(l, /^([0-9a-f:]+) dev ([^ ]+) .*lladdr ([0-9a-f:]{17})/);
+		if (m && substr(m[1], 0, 4) != 'fe80') {
+			out.six[m[1]] = m[3];
+			ours[m[1]] = true;
+		}
+	}
+	out.flows = f ? {} : null;
+	while (f && (line = f.read('line')) != null && line != '') {
+		// Its own way comes first, then the one of the answers.
+		let proto = match(line, /^[^ ]+ +[0-9]+ (tcp|udp) /)?.[1];
+		let m = match(split(line, ' src=')[1] ?? '', /^([^ ]+) dst=([^ ]+) sport=([0-9]+) dport=([0-9]+)/);
+		if (!proto || !m || m[4] == '53' || m[4] == '123')
+			continue;
+		let from = m[1], to = m[2];
+		if (index(from, ':') >= 0) {
+			from = arrtoip(iptoarr(from) ?? []) ?? from;     // written out in full there
+			to = arrtoip(iptoarr(to) ?? []) ?? to;
+		}
+		if (!ours[from])
+			continue;
+		if (++all > MOST) {
+			out.flows_cut = true;
+			break;
+		}
+		let one = ((out.flows[from] ??= {})[`${proto} ${to} ${m[4]}`] ??= [0]);
+		if (index(line, '[UNREPLIED]') >= 0)
+			one[0]++;
+		if (length(one) < 60)
+			push(one, +m[3]);
+	}
+	f?.close();
 }
 
 print(sprintf('%J\n', out));

@@ -28,7 +28,8 @@ AGREE = 3600
 OTHERS = 5                                 # addresses at the other end that are kept
 # MITRE ATT&CK, for whoever sorts by it.
 TECHNIQUE = {"malware": "T1071", "address": "T1071", "attack": "T1190", "login": "T1110", "dhcp": "T1557.003", "air": "T1557.004",
-             "scan": "T1046", "access": "T1078", "upload": "T1048", "router": "T1557.002", "decoy": "T1018", "name": "T1071.004", "made-up": "T1568.002", "hidden": "T1048.003", "own-dns": "T1572"}
+             "scan": "T1046", "access": "T1078", "upload": "T1048", "router": "T1557.002", "decoy": "T1018", "name": "T1071.004", "made-up": "T1568.002", "hidden": "T1048.003", "own-dns": "T1572",
+             "calls": "T1071", "many": "T1046", "mail": "T1071.003"}
 
 
 def _hit(kind: str, family: str, subject: Any, severity: str, at: float, role: str, mac: str | None, ip: str, who: str, other: str = "", **more: Any) -> dict:
@@ -104,6 +105,20 @@ def hidden(c: dict, ip: str, under: str, n: int, at: float) -> dict:
 def own_dns(c: dict, ip: str, listed: str, asked: str, at: float) -> dict:
     """It asks a server of its own, encrypted: what else it looks up nobody sees here. That is no fault."""
     return _hit("own-dns", "names", listed, "look", at, "suspect", c.get("mac"), ip, _called(c, ip), asked)
+
+
+def calls(c: dict, ip: str, to: str, port: int, every: int, sure_of_it: bool, at: float) -> dict:
+    """The same address again and again, like clockwork, and no name led there. `sure_of_it`: it asks us for names otherwise."""
+    return _hit("calls", "connections", to, "likely" if sure_of_it else "look", at, "suspect", c.get("mac"), ip, _called(c, ip), to, port=port, every=every)
+
+
+def many(c: dict, ip: str, port: int, outside: bool, tried: list[str], at: float) -> dict:
+    """The same door at many addresses. A program that shows what is there does that as well."""
+    return _hit("many", "probing", f"{'internet' if outside else 'inside'}:{port}", "likely", at, "suspect", c.get("mac"), ip, _called(c, ip), port=port, tried=len(tried)) | {"others": tried[:OTHERS]}
+
+
+def mail(c: dict, ip: str, to: list[str], at: float) -> dict:
+    return _hit("mail", "connections", "mail", "likely", at, "suspect", c.get("mac"), ip, _called(c, ip), tried=len(to)) | {"others": to[:OTHERS]}
 
 
 def report(c: dict, by: str, what: str, at: float) -> dict:

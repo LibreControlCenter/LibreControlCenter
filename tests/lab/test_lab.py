@@ -1518,6 +1518,43 @@ def test_what_is_looked_up(home):
     assert j["state"] == "ok" and "names.sh" not in r.ssh("ls /etc/lcc /etc/rc.d; ps w; grep -c logqueries /etc/config/dhcp || true"), j["log"][-1500:]
 
 
+def test_who_is_connected_with_whom(home):
+    """What the router says about its connections is right, one that tries the same port at many addresses is found, and the rest is forgotten."""
+    r = home.router
+    home.api("PUT", "/sections/dns", (home.api("GET", "").get("dns") or {}) | {"servers": ["127.0.0.1#5399"], "https": []})
+    home.api("PUT", "/sections/detection", {"names": True, "connections": True, "lists": []})
+    r.ssh("dnsmasq -C /dev/null --no-resolv --no-hosts --port=5399 --listen-address=127.0.0.1 --bind-interfaces --address=/good.example/9.9.9.78 -x /tmp/there.pid")
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
+    r.stay(how="busy")
+    r.ssh("ip netns exec c ip route add default via 10.77.10.1; ip netns exec c ping -c 1 -W 3 10.77.10.1")
+    knock = "for i in $(seq 1 25); do (ip netns exec c uclient-fetch -T 2 -q -O - http://%s:%s/ >/dev/null 2>&1 &); done; sleep 1"
+
+    def until(what, seconds: float = 40):
+        end = time.time() + seconds
+        while not (got := what()) and time.time() < end:
+            time.sleep(1)
+        return got
+    found = lambda: {f["subject"]: f for f in home.api("GET", "/findings")["list"] if f["kind"] == "many"}      # noqa: E731
+    seen = lambda: [d for d in home.api("GET", "/live")["detectors"] if d["id"] == "connections"]              # noqa: E731
+    assert until(lambda: [d["ok"] for d in seen()] == [True]), seen()
+    r.ssh(knock % ("10.77.20.$((i + 100))", 8080))
+    log = lambda: str(home.api("GET", "/findings")) + r.ssh("grep -c . /proc/net/nf_conntrack; grep -c dport=23 /proc/net/nf_conntrack; grep dport=23 /proc/net/nf_conntrack | head -3; sysctl net.netfilter | grep tcp_timeout; ip -6 neigh show; logread | tail -15", check=False)       # noqa: E731
+    r.ssh(knock % ("9.9.$i.78", 23))
+    assert until(lambda: "internet:23" in found()), log()
+    f = found()["internet:23"]
+    assert (f["whose"], f["severity"], f["evidence"]["tried"] >= 20) == ("02:00:00:00:00:77", "likely", True), f
+    # The router's own words, while nobody else asks for them.
+    home.kill()
+    r.ssh("ip netns exec c nslookup www.good.example 10.77.10.1; ip netns exec c uclient-fetch -T 2 -q -O - http://9.9.9.78:4444/", check=False)
+    said = json.loads(r.ssh("cat > /tmp/m.uc; ucode /tmp/m.uc '{\"flows\":[]}'; rm /tmp/m.uc", given=(Path(__file__).parents[2] / "src/lcc/monitor.uc").read_text()))
+    mine = said["flows"]["10.77.10.240"]
+    assert "9.9.9.78" in said["answers"] and "tcp 9.9.9.78 4444" in mine and not any(k.endswith(" 53") for k in mine), (said["answers"], mine)
+    assert mine["tcp 9.9.9.78 4444"][0] == 1 and len(mine["tcp 9.9.9.78 4444"]) == 2 and set(said["flows"]) <= {n["ip"] for n in said["neighbours"]} | set(said["six"]), said["flows"].keys()
+    home.serve()
+    assert "9.9.9.78" not in json.dumps([home.api("GET", x) for x in ("/live", "/findings", "/events")])
+
+
 # Two in the same network and one in another, with a page each. The first one's comes after a while.
 BESIDE = r"""set -e
 i=0; for n in "lan 10 10.77.10" "lan 10 10.77.10" "things 20 10.77.20"; do set -- $n; i=$((i + 1))

@@ -17,7 +17,7 @@ unless LibreControlCenter does it already. If something here is wrong, please op
 | Bad names, made-up names, data hidden in names | Palo Alto, Sophos, Fortinet, for a fee | yes, by lists and simple rules | |
 | Decoy | UniFi | yes | |
 | Isolate a device | Fortinet at the switch and the access point, Sophos through its program on the PC | yes, for a time, also inside its network. Behind a switch of somebody else it still reaches its neighbours there | a button for it on the page |
-| Learn how a device behaves | Palo Alto for things, Firewalla from 30 or 180 days | no | only uploads and regular calls home |
+| Learn how a device behaves | Palo Alto for things, Firewalla from 30 or 180 days | only uploads and regular calls to an address without a name | |
 | Foreign access points | Meraki, Aruba, Mist | yes | |
 | Say when the detection itself does not work | not found, not looked for specially | yes | |
 

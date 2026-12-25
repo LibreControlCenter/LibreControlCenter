@@ -196,7 +196,7 @@ class Logs:
         return findings.numbered(store, events) + [self._attacks.agreed(site, store, f, now) for f in agreed if f["last"] > now - WITHIN]
 
     def looked_up(self, site: Site, store: Store, hits: list[dict], now: float) -> list[dict]:
-        """What names.py found in one poll, as `take` does it with a log."""
+        """What names.py and flows.py found in one poll, as `take` does it with a log."""
         events = [e | {"hit": h} for h in findings.together(hits) if h["severity"] != "look" and not findings.fine(site, h) and (e := self._attacks.looked_up(site, store, h, now))]
         agreed = findings.book(site, store, hits)
         return findings.numbered(store, events) + [self._attacks.agreed(site, store, f, now) for f in agreed]

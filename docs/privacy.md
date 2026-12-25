@@ -20,6 +20,7 @@ replaced.
 | First and last time an address was seen | yes | 90 days after the last time | "Data retention" |
 | How much a client used, by the hour | no | 90 days | "Data retention" |
 | Dangerous names a device looked up, and nothing else of what it looked up | no | 90 days | `detection.names` |
+| Addresses a device called like clockwork, tried in numbers or brought mail to, and nothing else of its connections | no | 90 days | `detection.connections` |
 | That a device was isolated, and by whom | when it happens | 90 days | "Data retention" |
 | Which names it looked up | no, per network | 90 days | "Data retention" |
 | What happened: new, came, went, blocked | yes | 90 days | "Data retention", "What to report" |
@@ -39,6 +40,12 @@ up. The router notes them in its memory for half a minute, the controller compar
 its lists in its own memory, and then both forget them. Only what was found is kept. The lists
 come from GitHub once a day, or from where `detection.lists` says; nobody there learns which
 names are looked up here.
+
+With `detection.connections` the controller reads every half minute which devices are
+connected with which addresses. It remembers in its memory only which addresses belong to
+names (two days), when a device called an address without a name (a day), and at which
+addresses it tried the ports that malware tries, or that of mail (an hour). A restart of the
+controller forgets all of it.
 
 ## Who sees it
 

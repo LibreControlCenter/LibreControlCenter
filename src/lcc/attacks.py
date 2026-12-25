@@ -131,14 +131,20 @@ class Told:
         return store.event("attack", f"{p['who'] or p['src']} knocks at the doors of {p['dst']}, which is only there as a decoy", "bad", p["mac"] or None, now, ip=p["src"], other=p["dst"])
 
     def looked_up(self, site: Site, store: Store, h: dict, now: float) -> dict | None:
-        """What names.py found."""
+        """What names.py and flows.py found."""
         if not self.new(site, h["ip"], f"{h['kind']} {h['subject']}", now):
             return None
-        who, what = h["who"], h["subject"]
+        who, what, more = h["who"], h["subject"], h["more"]
+        if h["family"] != "names":
+            said = (f"{who} calls {what} every {round(more['every'] / 60)} minutes, and no name led there, like malware that waits for orders" if h["kind"] == "calls" else
+                    f"{who} brings mail to many servers itself, like a device that sends spam" if h["kind"] == "mail" else
+                    f"{who} tries port {more['port']} at many addresses on the internet, like malware that spreads" if what.startswith("internet") else
+                    f"{who} tries port {more['port']} at many addresses in the other networks where nobody answers")
+            return store.event("attack", said, "bad", h["whose"] if MAC.match(h["whose"]) else None, now, ip=h["ip"], other=(h["others"] or [""])[0])
         said = (f"{who} looks up many made-up names that do not exist, like malware that searches for its server" if h["kind"] == "made-up" else
                 f"{who} sends questions that are no names, and data may be hidden in them" if what == "?" else
                 f"{who} looks up so many long names under {what} that data may be hidden in them" if h["kind"] == "hidden" else
-                f"{who} looked up {what}, which is on a list of dangerous names" + (", and got no answer" if h["more"].get("cut") else ""))
+                f"{who} looked up {what}, which is on a list of dangerous names" + (", and got no answer" if more.get("cut") else ""))
         return store.event("attack", said, "bad", h["whose"] if MAC.match(h["whose"]) else None, now, ip=h["ip"], other=what)
 
     def router(self, site: Site, store: Store, device: str, p: dict, now: float) -> dict | None:
