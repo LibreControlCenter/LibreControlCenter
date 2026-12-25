@@ -8,7 +8,6 @@ import {
   dflt,
   editSection,
   html,
-  items,
   netName,
   netOpts,
   nick,
@@ -17,6 +16,7 @@ import {
   whos,
 } from "./base.js";
 import { kindTitle } from "./findings.js";
+import { byMac } from "./moves.js";
 import { list } from "./net.js";
 import { tr } from "./lang.js";
 
@@ -32,7 +32,7 @@ export const detectionWords = () => {
 
 // Whom a "fine here" is about: a MAC or an address, or everybody.
 const whom = (f) => {
-  const c = f.who && items("clients").find((x) => [x.mac, ...list(x.macs)].includes(f.who));
+  const c = f.who && byMac(f.who);
   return c ? nick(c.name) : f.note || f.who || tr("everybody");
 };
 

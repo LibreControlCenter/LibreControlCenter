@@ -167,6 +167,7 @@ for svc in "$@"; do
 	wireless)
 		pidof hostapd >/dev/null || /etc/init.d/wpad start
 		wifi reload ;;
+	moves)    /etc/init.d/lcc-moves enable; ucode /etc/lcc/moves.uc; /etc/init.d/lcc-moves restart ;;
 	dhcp)     names; if pidof odhcpd >/dev/null; then /etc/init.d/odhcpd reload; else /etc/init.d/odhcpd restart; fi ;;
 	firewall) fw4 -q reload; [ -e /etc/lcc/guard.nft ] || nft delete table bridge lcc 2>/dev/null
 		alone

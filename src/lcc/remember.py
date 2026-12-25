@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Body, FastAPI, Request
 from fastapi.responses import Response
 
-from . import credentials, state
+from . import credentials, moves, state
 from .load import _rt, _yaml, load_secrets, load_site, whole
 from .model import MAC, Site
 from .store import HOUR, Store
@@ -40,7 +40,7 @@ def periods(site: Site, now: float | None = None) -> dict[str, tuple[float, floa
 def _macs(site: Site, who: str) -> list[str]:
     for c in site.clients:
         if c.name == who:
-            return c.all_macs
+            return site.macs_of(c)
     if MAC.match(who):
         return [who.lower()]
     raise KeyError(f"no client {who!r}")
@@ -52,7 +52,7 @@ def everybody(site: Site, store: Store, period: str) -> dict:
     if period not in spans:
         raise ValueError(f"no period {period!r}")
     since, until = spans[period]
-    name = {m: c.name for c in site.clients for m in c.all_macs}
+    name = {m: c.name for c in site.clients for m in site.macs_of(c)}
     known, rows = store.known(), {}
     for mac, (down, up) in store.totals(since, until).items():
         k = known.get(mac, {})
@@ -120,7 +120,7 @@ def lately(site: Site, store, days: int = 1) -> dict:
     step = HOUR if days == 1 else 3 * HOUR
     n = days * 86400 // step
     since = (int(time.time()) // step - n + 1) * step
-    whose = {m.lower(): c.name for c in site.clients for m in c.all_macs}
+    whose = {m.lower(): c.name for c in site.clients for m in site.macs_of(c)}
     down, up, clients, here = [0] * n, [0] * n, {}, {}
     for mac, hour, d, u in store.by_hour(since):
         i = (hour - since) // step
@@ -153,7 +153,7 @@ def lately(site: Site, store, days: int = 1) -> dict:
 
 def add(app: FastAPI, ctl: Any) -> None:
     def load(site: str) -> Site:
-        return load_site(ctl.site_dir(site), ctl.cfg.vault_password_file)
+        return moves.overlay(load_site(ctl.site_dir(site), ctl.cfg.vault_password_file), ctl.store(site))
 
     @app.get("/api/sites/{site}/usage")
     def usage(site: str, request: Request, period: str = "today") -> dict:

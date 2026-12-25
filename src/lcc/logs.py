@@ -18,7 +18,7 @@ from typing import Any, Callable, Iterable, Iterator
 
 from fastapi import FastAPI
 
-from . import attacks, detect, findings, said
+from . import attacks, detect, findings, moves, said
 from .load import load_site
 from .model import Site
 from .store import Store
@@ -279,7 +279,7 @@ def story(site: Site, store: Store, live: dict, snaps: dict[str, dict], since: i
         if c.get("ip"):
             here[c["ip"]] = c.get("name") or c.get("hostname")
     for c in site.clients:
-        names |= dict.fromkeys(c.all_macs, c.name)
+        names |= dict.fromkeys(site.macs_of(c), c.name)
         if c.network and c.host:
             here[site.client_ip(c.name)] = c.name
     here |= {site.peer_ip(p): p.name for p in (site.vpn.peers if site.vpn else [])}
@@ -337,7 +337,7 @@ def story(site: Site, store: Store, live: dict, snaps: dict[str, dict], since: i
 
 def add(app: FastAPI, ctl: Any) -> None:
     def site_of(site: str) -> Site:
-        return load_site(ctl.site_dir(site), ctl.cfg.vault_password_file)
+        return moves.overlay(load_site(ctl.site_dir(site), ctl.cfg.vault_password_file), ctl.store(site))
 
     @app.get("/api/sites/{site}/log/firewall")
     def firewall(site: str, q: str = "", network: str = "", action: str = "", seconds: int = 86400,

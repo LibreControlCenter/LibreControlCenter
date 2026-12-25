@@ -62,8 +62,10 @@ export function taken(doc, net) {
 // Wi-Fi or port. Everything that asks this asks here.
 export const macsIn = (c) => [c.mac, ...(c.macs || [])].map((m) => m.toLowerCase());
 export const seenAs = (live, c) => {
-  const macs = macsIn(c);
-  return ((live || {}).clients || []).find((l) => macs.includes(l.mac)) || null;
+  const macs = macsIn(c),
+    all = (live || {}).clients || [];
+  // Its own address first, then one it was recognised under.
+  return all.find((l) => macs.includes(l.mac)) || all.find((l) => l.moved && l.name === c.name) || null;
 };
 export const placeOf = (doc, live, c, l = seenAs(live, c)) =>
   l && l.network && doc.networks.some((n) => n.name === l.network) ? l.network : c.network;

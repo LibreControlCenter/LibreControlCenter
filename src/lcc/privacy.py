@@ -14,7 +14,7 @@ from typing import Any
 
 from fastapi import Body, FastAPI, Request
 
-from . import detect, doors, learn
+from . import detect, doors, learn, moves
 from .load import load_site
 from .remember import _macs, _zone
 from .store import Store
@@ -29,7 +29,7 @@ def _where(macs: list[str], who: str) -> dict[str, tuple[str, list[str]]]:
     return {"usage": (f"mac in {some}", macs), "here": (f"mac in {some}", macs), "names": (f"mac in {some}", macs), "known": (f"mac in {some}", macs),
             "events": (f"who = ? or who in {some} or {named}", [who, *macs, *like]),
             "packets": (f"mac in {some} or who = ? or whom = ?", [*macs, who, who]), "log": (named, like),
-            "findings": (f"whose in {some} or who = ?", [*macs, who])}
+            "findings": (f"whose in {some} or who = ?", [*macs, who]), "learned": (f"mac in {some} or client = ?", [*macs, who])}
 
 
 def about(site: Any, store: Store, who: str) -> dict:
@@ -70,7 +70,7 @@ def forget(site: Any, store: Store, who: str) -> dict[str, int]:
 
 def add(app: FastAPI, ctl: Any) -> None:
     def load(site: str) -> Any:
-        return load_site(ctl.site_dir(site), ctl.cfg.vault_password_file)
+        return moves.overlay(load_site(ctl.site_dir(site), ctl.cfg.vault_password_file), ctl.store(site))
 
     @app.get("/api/sites/{site}/clients/{who}/about")
     def told(site: str, who: str) -> dict:

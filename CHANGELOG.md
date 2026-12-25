@@ -17,6 +17,17 @@ sites; the way back is in `docs/operating.md`, "A new version".
 - A device that has only just come and at once looks up a dangerous name is named in the
   finding. If the router was slow, the finding was about a bare address, and then the same
   thing was found once more at the device.
+- A phone that takes a new MAC address every day stays the same client if it joins with a
+  password of its own: name and history, its address, pauses, limits and rules. The router
+  does that as it joins, without the controller and without an apply. Which client a password
+  belongs to is found out if no setting depends on that client; otherwise its page asks.
+  There is also what it was recognised under, and each can be taken back. If two devices
+  turn up with one password, it stops counting, and that is told.
+- In a Wi-Fi with one password for all, a known client is recognised by the name it gives
+  itself, but only if no setting depends on it: anybody can take a name. That is for the page
+  and the history. Its fixed address and its rules still go by the MAC address.
+- Clients in networks with individual passwords get their address from another file on the
+  router than before, so the first plan shows them.
 
 ## 0.7.0 (2026-12-25)
 

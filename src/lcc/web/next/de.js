@@ -516,6 +516,7 @@ export default {
   "client": "Client",
   "Client isolation": "Clients trennen",
   "Client let in, paused or banned": "Client zugelassen, pausiert oder gesperrt",
+  "Client recognised under a new address, or not": "Client unter neuer Adresse erkannt oder nicht",
   "Client limit": "Höchstzahl Clients",
   "Clients": "Clients",
   "clients": "Clients",
@@ -2793,4 +2794,28 @@ export default {
   "Stop and forget": "Beenden und löschen",
   "Everything that was noted about it is deleted. Rules you took stay.":
     "Alles, was über das Gerät notiert wurde, wird gelöscht. Übernommene Regeln bleiben.",
+  "Is the password “{0}” only for this device?": "Ist das Passwort „{0}“ nur für dieses Gerät?",
+  " Then the router recognises it by that when its MAC address changes, and it keeps its IP address, rules and limits.":
+    " Dann erkennt der Router es daran, wenn sich seine MAC-Adresse ändert, und es behält IP-Adresse, Regeln und Limits.",
+  "Yes, only this one": "Ja, nur dieses",
+  "No, others use it too": "Nein, andere nutzen es auch",
+  "Phones make up a new MAC address, some every day. If this one has a Wi-Fi password of its own, the router recognises it by that as it joins, and everything stays as it is.":
+    "Handys denken sich neue MAC-Adressen aus, manche jeden Tag. Hat dieses ein eigenes WLAN-Passwort, erkennt der Router es daran beim Verbinden, und alles bleibt, wie es ist.",
+  "Its own password": "Eigenes Passwort",
+  "Recognised under": "Erkannt unter",
+  "connected now": "gerade verbunden",
+  "by its password": "an seinem Passwort",
+  "by its name": "an seinem Namen",
+  "you said so": "von dir gesagt",
+  "From now on that address is a stranger": "Ab jetzt ist diese Adresse unbekannt",
+  "That's not it": "Das ist es nicht",
+  "Changing MAC address": "Wechselnde MAC-Adresse",
+  "recognised by the password “{0}”": "erkannt am Passwort „{0}“",
+  "a new address is a stranger": "eine neue Adresse ist unbekannt",
+  "Belongs to": "Gehört zu",
+  "nobody in particular": "niemand Bestimmtem",
+  "Whoever joins with it is this client, whatever its MAC address: with its IP address, rules and limits.":
+    "Wer sich damit verbindet, ist dieses Gerät, egal mit welcher MAC-Adresse: mit seiner IP-Adresse, seinen Regeln und Limits.",
+  "Same name, new address. It has rules or limits, so check that it is really yours. Takes an apply":
+    "Gleicher Name, neue Adresse. Es hat Regeln oder Limits, also prüf, ob es wirklich deins ist. Muss angewendet werden",
 };

@@ -250,6 +250,72 @@ def test_a_password_of_ones_own(phone):
     assert "Clara" not in [g["name"] for g in phone.api("/credentials")]
 
 
+OUTSIDE = """() => [...document.querySelectorAll(".elsewhere, .pane, .opt-in, .sheet")].map((e) => {
+  const copy = e.cloneNode(true); copy.querySelectorAll("option, .qr, .pass").forEach((x) => x.remove()); return copy.textContent; }).join(" ")"""
+
+
+def test_a_phone_with_a_new_address(phone):
+    """Whether a password is only its own is asked once. Then there is a list of
+    the addresses it was recognised under, and one of them can be taken back."""
+    ctl, mac, ben = phone.app.state.controller, "02:c1:00:00:00:03", "02:c1:00:00:00:02"
+    put = lambda key, **value: {"op": "put", "collection": "clients", "key": key, "value": value}      # noqa: E731
+    body = {"message": "a test", "ops": [
+        put("claras-tab", mac=mac, network="visitors", host=60), put("phone-ben", mac="02:be:00:00:00:77", network="lan", host=71),
+        {"op": "section", "section": "limits", "value": [{"who": "@claras-tab", "minutes": 120}, {"who": "@phone-ben", "minutes": 90}]}]}
+    urllib.request.urlopen(urllib.request.Request(f"{phone.base}api/sites/demo/changes", json.dumps(body).encode(), {"content-type": "application/json"}))
+    ctl.monitor.poll_site("demo")
+    whose = lambda: next(g for g in phone.api("/credentials") if g["id"] == "p1clara").get("client")       # noqa: E731
+    now = int(time.time())
+    ctl.store("demo").put_learned([{"mac": "a6:09:ff:9b:d0:bd", "client": "claras-tab", "how": "password", "at": now - 90, "last": now - 90, "says": ""}])
+
+    # With brackets around all that can be translated, only names are left.
+    phone.open("#/map")
+    phone.page.evaluate("() => localStorage.setItem('lcc.look', JSON.stringify({lang: 'xx'}))")
+    for where in ("#/devices/claras-tab", "#/devices/claras-tab?moves", "#/wifi?logins:visitors:p1clara", f"#/devices?add-device:{ben.replace(':', '%3A')}"):
+        phone.open(where)
+        said = phone.page.evaluate(OUTSIDE)
+        while (less := re.sub(r"⟦[^⟦⟧]*⟧", " ", said)) != said:
+            said = less
+        words = set(re.findall(r"[^\W\d_]{3,}", re.sub(r"\S+[.:]\S+", " ", said.lower()))) - {"clara", "claras", "tab", "demo", "visitors", "lan", "phone", "ben", "plumber", "dbm", "mbit", "kbit", *time.strftime("%b %B").lower().split()}
+        assert not words, (where, words)
+    phone.page.evaluate("() => localStorage.clear()")
+
+    phone.open("#/devices/claras-tab")
+    assert not whose() and "Is the password “Clara” only for this device?" in phone.page.locator("main").inner_text()
+    phone.tap("No, others use it too")
+    phone.wait(900)
+    ctl.monitor.poll_site("demo")
+    phone.open("#/devices/claras-tab")
+    assert not whose() and not phone.page.get_by_text("only for this device?").count()          # not asked twice
+    ctl.store("demo").note("crowd:p1clara", "")
+    phone.open("#/devices/claras-tab")
+    phone.tap("Yes, only this one")
+    phone.wait(900)
+    assert whose() == "claras-tab" and not phone.page.get_by_text("only for this device?").count()
+
+    phone.open("#/devices/claras-tab?moves")
+    row = phone.page.locator(".opt-row", has_text="a6:09:ff:9b:d0:bd")
+    assert "by its password" in row.inner_text()
+    row.get_by_role("button").tap()
+    phone.wait(900)
+    assert not row.count() and [x["how"] for x in ctl.store("demo").learned() if x["mac"] == "a6:09:ff:9b:d0:bd"] == ["not"]
+    phone.page.get_by_label("Its own password").select_option(label="None")
+    phone.wait(900)
+    assert not whose()
+    phone.open("#/wifi?logins:visitors:p1clara")
+    phone.page.get_by_label("Belongs to").select_option(value="claras-tab")
+    phone.wait(900)
+    assert whose() == "claras-tab"
+
+    # Anybody can take a name. With limits on it, it is said what depends on the yes.
+    phone.open(f"#/devices?add-device:{ben.replace(':', '%3A')}")
+    it = phone.page.locator(".sheet button", has_text="It is phone-ben")
+    assert "It has rules or limits" in it.inner_text() and not phone.client("phone-ben").get("macs")
+    it.tap()
+    phone.wait(900)
+    assert phone.client("phone-ben")["macs"] == [ben]
+
+
 def test_a_certificate(phone):
     phone.open("#/security?users")
     phone.tap("Add a user or device", exact=False)

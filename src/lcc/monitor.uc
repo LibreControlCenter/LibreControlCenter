@@ -259,6 +259,10 @@ if (fs.access('/sys/class/net/mesh0'))
 if (want.logins && fs.access('/etc/lcc/credentials.sh'))
 	out.credentials = split(output('md5sum /etc/lcc/credentials 2>/dev/null') || 'none', ' ')[0];
 
+// Known clients that came with a new address (lcc-moves.uc).
+if (fs.access('/etc/lcc/moves.uc'))
+	out.moves = filter(split(read('/var/run/lcc-moves') || '', '\n'), (l) => length(l));
+
 // Logical interfaces (networks) as netifd sees them.
 out.interfaces = {};
 for (let i in (conn.call('network.interface', 'dump') ?? {}).interface ?? [])

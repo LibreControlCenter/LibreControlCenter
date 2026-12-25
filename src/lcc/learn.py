@@ -21,6 +21,7 @@ from typing import Any
 from fastapi import Body, FastAPI, Request
 
 from .model import MAC, Rule, Site
+from .moves import random
 from .names import NAME, of
 from .store import Store
 
@@ -52,7 +53,7 @@ def about(store: Store, macs: list[str], drop: bool = False) -> list[dict]:
 
 
 def _client(site: Site, mac: str) -> Any:
-    return next((c for c in site.clients if mac in c.all_macs), None)
+    return next((c for c in site.clients if mac in site.macs_of(c)), None)
 
 
 def look(site: Site, store: Store, asked: dict[str, dict[str, list[int]]] | None, flows: dict[str, dict[str, list[int]]] | None,
@@ -64,7 +65,7 @@ def look(site: Site, store: Store, asked: dict[str, dict[str, list[int]]] | None
         if not have:
             return []
         was, over = json.dumps(have), []
-        ways = {m: x for mac, x in have.items() if (c := _client(site, mac)) for m in c.all_macs}
+        ways = {m: x for mac, x in have.items() if (c := _client(site, mac)) for m in site.macs_of(c)}
         ours = (f".{site.dns.domain}", ".in-addr.arpa", ".ip6.arpa")
         mine = {str(n.address.ip) for n in site.networks} | ({str(site.vpn.address.ip)} if site.vpn else set())
         for ip in {*(asked or {}), *(flows or {})}:
@@ -170,6 +171,8 @@ def proposal(site: Site, mac: str, x: dict) -> dict:
         but.append("it asks a DNS server of its own, so its addresses are not known by name and may change")
     if x["to"]:
         but.append("some addresses have no name, and they may change")
+    if names and c in site.movers and random(c.mac):
+        but.append("under a new MAC address its websites are refused, because rules with names go by the one in the settings")
     # Another one's may begin the same: `cam` and `cam-2`.
     old = {r.id for r in site.firewall.rules if r.id.startswith(ident + "_") and r.options.get("src_mac") in (base["src_mac"], [base["src_mac"]])}
     first = next((r.id for r in site.firewall.rules if r.id not in old and r.id not in dict(rules)), None)
@@ -215,7 +218,7 @@ def add(app: FastAPI, ctl: Any) -> None:
         if not c:
             raise ValueError("only a device that has a name here can be learned, because the rules name it")
         with store.lock:
-            have = {m: x for m, x in noted(store).items() if m not in c.all_macs}
+            have = {m: x for m, x in noted(store).items() if m not in s.macs_of(c)}
             if len(have) >= ATONCE:
                 raise ValueError(f"not more than {ATONCE} at once")
             have[mac] = {"name": c.name, "since": round(now), "until": round(now + days * DAY), "done": False,

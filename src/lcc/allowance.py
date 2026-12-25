@@ -35,7 +35,7 @@ def day(site: Site, now: float) -> tuple[str, float]:
 
 
 def macs(site: Site, x: Limit) -> set[str]:
-    return {m for c in site.people(x.who) for m in c.all_macs}
+    return {m for c in site.people(x.who) for m in site.macs_of(c)}
 
 
 def timed(site: Site) -> list[Limit]:

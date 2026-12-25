@@ -196,11 +196,43 @@ Both are about the internet; other networks in the house stay as fast as they ar
   midnight, by the clock of the site.
 - The controller does the counting. While it is off nothing is counted; who is
   out already stays out until midnight.
-- A phone that makes up a new MAC address is somebody new and has no limit. Where
-  that matters, let new devices wait for a yes.
+- A phone that makes up a new MAC address is somebody new and has no limit, unless
+  it joins with a password of its own (next section). Where that matters, let new
+  devices wait for a yes.
 - Setting a limit needs the right "everything"; giving more time for today is
   "everyday". Whoever has that can also take a client out of a group, and so out of
   the group's limit.
+
+## Phones with a new MAC address
+
+Many phones make up their MAC address, some a new one every day. How LCC still
+knows them depends on the Wi-Fi:
+
+- **With a password of its own** (`ppsk`). The router recognises the client by the
+  password as it joins, also while the controller is off. Address, pauses, bans,
+  limits and rules go with it. A client no rule, limit or role depends on gets its
+  password by itself the first time it joins with it. For any other its page asks,
+  or pick it under "Belongs to" at the password.
+- **With one password for all.** There is only the name the device gives itself, and
+  anybody can take a name. So this is done by itself only for a client that nothing
+  depends on, that is not there under its own address, and only for its name,
+  history and pauses. Its fixed address and its rules go by the MAC address. For a
+  client with rights the new device's page offers "It is ...": that writes the
+  address into the settings and takes an apply.
+
+Only addresses that were made up are recognised this way, never the one a device was
+built with. If two devices are there at once with one password, or one comes with
+another name, the password stops counting and that is told. Under "Changing MAC
+address" on the client's page is what it was recognised under, with "That's not it"
+for each. The newest eight count.
+
+Two things stay with the MAC address in the settings: a firewall rule that names
+both this client and a website, list or country, and a Wi-Fi that is only for some
+or not for some.
+
+A gateway with Wi-Fi of its own does it as the phone joins. On an access point
+elsewhere the controller finds out at its next look. Until then the phone is a
+stranger there, and it has another address until it asks for one again.
 
 ## A public name
 

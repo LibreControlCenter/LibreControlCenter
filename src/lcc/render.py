@@ -72,6 +72,52 @@ def _ref(site: Site, key: str, value):
     return one(value)
 
 
+def _movers_macs(site: Site) -> set[str]:
+    return {m for cl in site.movers for m in cl.all_macs}
+
+
+def _set_of(macs: list[str]) -> str:
+    """The same addresses are the same set, wherever they stand."""
+    return "mac_" + hashlib.sha256(" ".join(sorted(macs)).encode()).hexdigest()[:8]
+
+
+def _fw_sets(site: Site, sections: list[dict]) -> list[dict]:
+    """Whoever may come with another address tomorrow stands in a set, where
+    the router can add that one by itself. Everything else stays as it is."""
+    theirs, sets = _movers_macs(site), {}
+    for s in sections:
+        o = s["options"]
+        if s["type"] not in ("rule", "redirect") or "ipset" in o or not (macs := o.get("src_mac")):
+            continue
+        macs = [macs] if isinstance(macs, str) else macs
+        but = all(m.startswith("!") for m in macs)
+        macs = [m.lstrip("!") for m in macs] if but else macs
+        if any(m.startswith("!") for m in macs) or not theirs & set(macs):
+            continue
+        name = _set_of(macs)
+        sets[name] = {"type": "ipset", "name": name, "options": {"name": name, "match": ["src_mac"], "entry": sorted(set(macs))}}
+        del o["src_mac"]
+        o["ipset"] = f"!{name}" if but else name
+    return [*sets.values(), *sections] if sets else sections
+
+
+def _cut_sets(site: Site, lines: str) -> tuple[str, dict[str, list[str]]]:
+    """The same for the table of cut.sh."""
+    theirs, sets = _movers_macs(site), {}
+
+    def one(m: re.Match) -> str:
+        macs = sorted(set(m[2].split(", ")))
+        if not theirs & set(macs):
+            return m[0]
+        sets[_set_of(macs)] = macs
+        return f"{m[1]}@{_set_of(macs)}"
+    return re.sub(r"(ether saddr (?:!= )?){ ((?:[0-9a-f]{2}:){5}[0-9a-f]{2}(?:, (?:[0-9a-f]{2}:){5}[0-9a-f]{2})*) }", one, lines), sets
+
+
+def movers_list(site: Site) -> str:
+    return f"# {MANAGED}\n" + "".join(f"{cl.name} {site.client_ip(cl.name)} {f'own_{cl.section}' if cl.options else '-'} {','.join(cl.all_macs)}\n" for cl in site.movers)
+
+
 def _names_nobody(site: Site, r) -> bool:
     """About a group nobody is in. Without its addresses it would be a rule
     for everybody."""
@@ -570,7 +616,7 @@ def dhcp(c: Ctx) -> list[dict]:
         "local": f"/{site.dns.domain}/", "domain": site.dns.domain,
         "expandhosts": 1, "nonegcache": 0, "cachesize": site.dns.cachesize,
         "authoritative": 1, "readethers": 1, "leasefile": "/tmp/dhcp.leases",
-        "dhcphostsfile": f"/etc/{NS}/dhcp-hosts",
+        "dhcphostsfile": f"/var/run/{NS}-hosts" if site.movers else f"/etc/{NS}/dhcp-hosts",
         "resolvfile": "/tmp/resolv.conf.d/resolv.conf.auto", "nonwildcard": 1,
         "localservice": 1, "ednspacket_max": 1232, "filter_aaaa": 0, "filter_a": 0,
     }}]
@@ -632,10 +678,14 @@ def dhcp(c: Ctx) -> list[dict]:
             "leasetrigger": "/usr/sbin/odhcpd-update", "loglevel": 4,
             "piodir": "/tmp/odhcpd-piodir", "hostsdir": "/tmp/hosts"}},
     ]
+    movers = {cl.name for cl in site.movers}
     for cl in site.clients:
-        out.append({"type": "host", "name": f"host_{cl.section}", "options": {
-            "name": cl.name, "mac": cl.all_macs if cl.macs else cl.mac,
-            "ip": site.client_ip(cl.name), "dns": 1, **({"tag": f"own_{cl.section}"} if cl.options else {})}})
+        if cl.name in movers:              # its address comes from lcc-moves, here is only its name
+            out.append({"type": "domain", "name": f"host_{cl.section}", "options": {"name": cl.name, "ip": site.client_ip(cl.name)}})
+        else:
+            out.append({"type": "host", "name": f"host_{cl.section}", "options": {
+                "name": cl.name, "mac": cl.all_macs if cl.macs else cl.mac,
+                "ip": site.client_ip(cl.name), "dns": 1, **({"tag": f"own_{cl.section}"} if cl.options else {})}})
         if cl.options:
             out.append({"type": "tag", "name": f"own_{cl.section}", "options": {"dhcp_option": cl.options}})
     # Access points and switches: a DNS name in the management network.
@@ -1163,7 +1213,7 @@ def firewall(c: Ctx) -> list[dict]:
                 "type": "nftables", "path": f"/etc/{NS}/fw4-forward-pre.nft",
                 "position": "chain-prepend", "chain": "forward"}},
         ]
-    return out
+    return _fw_sets(site, out)
 
 
 def quiet_nft(c: Ctx) -> str:
@@ -1361,6 +1411,13 @@ def cut_sh(c: Ctx) -> str:
             *([] if two else [n for n, _ in LINE_CHAINS])]
     lines = "\n".join(x for x in [spent, *chains, *ways, *two, *_speed_rules(site), *ranks, *gates, *greet, fill("banned", [b.mac for b in site.banned]),
                                   fill("known", [m for cl in site.clients for m in cl.all_macs])] if x)
+    lines, who = _cut_sets(site, lines)
+    sets += "".join(f"add set inet lcc {n} {{ type ether_addr; }}\nadd element inet lcc {n} {{ {', '.join(macs)} }}\n" for n, macs in who.items())
+    after = """	for x in $(nft list table inet lcc 2>/dev/null | sed -n 's/^[[:space:]]*set \\(mac_[0-9a-f]*\\) {.*/\\1/p'); do
+		case " %s " in *" $x "*) ;; *) nft delete set inet lcc "$x" 2>/dev/null ;; esac
+	done
+	ucode /etc/lcc/moves.uc sets
+""" % " ".join(who) if site.movers else ""
     door = """	welcome) nft delete element inet lcc "in_$vlan" "{ $m }" 2>/dev/null
 	       nft add element inet lcc "in_$vlan" "{ $m timeout ${secs}s }" ;;
 	unwelcome) nft delete element inet lcc "in_$vlan" "{ $m }" 2>/dev/null ;;
@@ -1403,7 +1460,7 @@ case "$what" in
 reset)
 	build "flush set inet lcc banned
 flush set inet lcc known"
-	{"for x in " + " ".join(gone) + "; do nft delete chain inet lcc $x 2>/dev/null; done" + chr(10) + chr(9) if gone else ""}if [ "$(cat /var/run/lcc-ways 2>/dev/null)" != "{sign}" ]; then
+	{"for x in " + " ".join(gone) + "; do nft delete chain inet lcc $x 2>/dev/null; done" + chr(10) + chr(9) if gone else ""}{after.lstrip() + chr(9) if after else ""}if [ "$(cat /var/run/lcc-ways 2>/dev/null)" != "{sign}" ]; then
 		echo "{sign}" > /var/run/lcc-ways
 		fw4 -q reload
 		echo f > /proc/net/nf_conntrack
@@ -1412,7 +1469,7 @@ flush set inet lcc known"
 {SPLIT if share else ""}pause{"|spent" if timed else ""}) secs="$1"; shift ;;
 {"welcome) vlan=$1 secs=$2; shift 2 ;;" + chr(10) + "unwelcome) vlan=$1; shift ;;" + chr(10) if guests else ""}esac
 nft list table inet lcc >/dev/null 2>&1 && [ -n "$what" ] || build
-for m in "$@"; do
+{'[ -n "$what" ] || ucode /etc/lcc/moves.uc sets' + chr(10) if after else ""}for m in "$@"; do
 	case "$what" in
 	ban)   nft add element inet lcc banned "{{ $m }}" ;;
 	allow) nft add element inet lcc known "{{ $m }}" ;;
@@ -1570,7 +1627,7 @@ def rpcd(c: Ctx) -> list[dict]:
 
 
 SERVICES = {f"/etc/init.d/{NS}-bridge": f"/etc/rc.d/S99{NS}-bridge", f"/etc/init.d/{NS}-credentials": f"/etc/rc.d/S18{NS}-credentials",
-            f"/etc/init.d/{NS}-hours": f"/etc/rc.d/S18{NS}-hours", f"/etc/init.d/{NS}-lines": f"/etc/rc.d/S21{NS}-lines",
+            f"/etc/init.d/{NS}-moves": f"/etc/rc.d/S18{NS}-moves", f"/etc/init.d/{NS}-hours": f"/etc/rc.d/S18{NS}-hours", f"/etc/init.d/{NS}-lines": f"/etc/rc.d/S21{NS}-lines",
             f"/etc/init.d/{NS}-dial": f"/etc/rc.d/S22{NS}-dial", f"/etc/init.d/{NS}-ports": f"/etc/rc.d/S97{NS}-ports",
             f"/etc/init.d/{NS}-welcome": f"/etc/rc.d/S95{NS}-welcome", f"/etc/init.d/{NS}-stand": f"/etc/rc.d/S98{NS}-stand",
             f"/etc/init.d/{NS}-intrusion": f"/etc/rc.d/S96{NS}-intrusion", f"/etc/init.d/{NS}-lists": f"/etc/rc.d/S97{NS}-lists",
@@ -1635,6 +1692,7 @@ def own_list(c: Ctx, files: list[File]) -> str:
     """What `lcc-reload own` goes by: files of the site's own (one that is
     gone from here goes from the device) and services that run or do not."""
     mine = {x.path for x in c.dev.files} | {f"/etc/{NS}/credentials.sh", f"/etc/{NS}/credentials.uc", f"/etc/init.d/{NS}-credentials",
+                                            f"/etc/{NS}/movers", f"/etc/{NS}/moves.uc", f"/etc/init.d/{NS}-moves",
                                             f"/etc/{NS}/radius/radiusd.conf", "/etc/default/radiusd",
                                             f"/etc/{NS}/hours", f"/etc/{NS}/hours.uc", f"/etc/init.d/{NS}-hours", f"/etc/hotplug.d/ntp/90-{NS}-clock",
                                             f"/etc/{NS}/lines", f"/etc/{NS}/lines.sh", f"/etc/init.d/{NS}-lines",
@@ -1736,7 +1794,7 @@ def packages(site: Site, role: str) -> tuple[list[str], list[str]]:
 
 # --- all files of a device -----------------------------------------------------
 
-ORDER = ["own", "sysctl", "system", "dropbear", "network", "credentials", "radius", "wireless", "ports", "hours", "apps", "dhcp", "firewall", "cut", "lines", "dial", "welcome",
+ORDER = ["own", "sysctl", "system", "dropbear", "network", "credentials", "radius", "wireless", "ports", "hours", "apps", "moves", "dhcp", "firewall", "cut", "lines", "dial", "welcome",
          "adblock-fast", "rpcd", "avahi", "banip", "sqm", "bridge", "intrusion", "lists", "names", "stand"]      # what lcc-reload restarts, one after the other
 
 
@@ -1824,6 +1882,9 @@ def _files(site: Site, device: str, facts: dict | None = None, standing: bool = 
         if _named(site):
             files.append(File(f"/etc/{NS}/names.nft", names_nft(c), ["firewall"]))
         files.append(File(f"/etc/{NS}/cut.sh", cut_sh(c), ["cut"], "0755"))
+        if site.movers:
+            files += [File(f"/etc/{NS}/movers", movers_list(site), ["moves"]), File(f"/etc/{NS}/moves.uc", _static(f"{NS}-moves.uc"), ["moves"]),
+                      File(f"/etc/init.d/{NS}-moves", _static(f"{NS}-moves.init"), ["moves"], "0755")]
         files.append(uci("/etc/config/firewall", firewall(c), ["firewall"]))
         files.append(uci("/etc/config/banip", banip(c), ["banip"]))
         if site.ad_blocking != type(site.ad_blocking)():
@@ -1858,7 +1919,7 @@ def _files(site: Site, device: str, facts: dict | None = None, standing: bool = 
             files.append(File(f"/usr/lib/sqm/{NS}.qos", _static(f"{NS}.qos"), ["sqm"]))
     else:
         files.append(uci("/etc/config/firewall", firewall(c), ["firewall"]))
-    if (site.wifi and any(w.ppsk or w.enterprise and not w.radius for w in _wlans(c))) or c.dev.asks_own or gw and site.own_radius:
+    if (site.wifi and any(w.ppsk or w.enterprise and not w.radius for w in _wlans(c))) or c.dev.asks_own or gw and (site.own_radius or site.movers):
         files += [File(f"/etc/{NS}/credentials.uc", _static(f"{NS}-credentials.uc"), ["credentials"]),
                   File(f"/etc/{NS}/credentials.sh", _static(f"{NS}-credentials.sh"), ["credentials"], "0755"),
                   File(f"/etc/init.d/{NS}-credentials", _static(f"{NS}-credentials.init"), ["credentials"], "0755")]

@@ -127,7 +127,7 @@ def add(app: FastAPI, ctl: Any) -> None:
     def ports(site: str) -> dict:
         """Which ports each device offered the last time, of those that are looked at."""
         s = ctl.running(site)
-        names = {c["mac"]: c.get("name") or c.get("hostname") for c in ctl.monitor.live(site, s)["clients"]} | {m: c.title or c.name for c in s.clients for m in c.all_macs}
+        names = {c["mac"]: c.get("name") or c.get("hostname") for c in ctl.monitor.live(site, s)["clients"]} | {m: c.title or c.name for c in s.clients for m in s.macs_of(c)}
         return {"list": [{"mac": m, "who": names.get(m) or m, "at": x["at"], "open": [{"port": p, "what": NAMES.get(p, ""), "wrong": p in WRONG} for p in x["open"]]}
                          for m, x in sorted(known(ctl.store(site)).items()) if x["open"] is not None]}
 

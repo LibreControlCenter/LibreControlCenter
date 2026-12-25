@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import air, detect, findings, flows, health, learn, limit, names as looked
+from . import air, detect, findings, flows, health, learn, limit, moves, names as looked
 from .alerts import Watch
 from .checks import PROBE
 from .credentials import login_wlans, name_them, needs
@@ -110,7 +110,8 @@ class Monitor:
                  busy: Callable[[str], set[str]], ssh: Ssh, interval: int = 30,
                  poll: Callable[..., dict] | None = None, store: Callable[[str], Store] | None = None,
                  watch: Watch | None = None, daily: Callable[[str], None] | None = None, onward: Callable[[str, Site], None] | None = None,
-                 settle: Callable[[str, Site, dict, dict, float], None] | None = None):
+                 settle: Callable[[str, Site, dict, dict, float], None] | None = None,
+                 moved: Callable[[str, Site, dict, dict, float], list[dict]] | None = None):
         self.sites, self.load, self.busy = sites, load, busy
         self.interval = interval
         self._control = tempfile.mkdtemp(prefix="lcc-ssh-")
@@ -127,7 +128,8 @@ class Monitor:
         stores: dict[str, Store] = {}
         self.store = store or (lambda name: stores.setdefault(name, Store()))
         self.watch = watch or Watch()
-        self.daily, self.settle, self.onward = daily, settle, onward
+        self.daily, self.settle, self.onward, self.moved = daily, settle, onward, moved
+        self._nameless: dict[str, dict[str, dict]] = {}      # site → strangers that did not say a name yet
         self._polled: dict[str, float] = {}
         self._round = time.monotonic()          # when the one who starts the polls last came by
         self.state: dict[str, dict[str, DeviceState]] = {}
@@ -202,6 +204,8 @@ class Monitor:
             snap = gw.snap if gw and gw.snap and gw.error is None and gw.last_seen == now else {}
             fresh = {n: st.snap for n, st in states.items() if st.error is None and st.last_seen == now}
         name_them(self.store(name), seen["clients"])
+        if self.moved:
+            self.watch.tell(site, self.moved(name, site, seen, fresh, now), now)
         self._book(name, site, seen, snap, asked.get(site.gateway.name), connected.get(site.gateway.name) or {}, now)
         self._log(name, site, seen, said, now)
         if self.settle:
@@ -245,7 +249,7 @@ class Monitor:
         by_ip: dict[str, dict] = {}
         if asked and site.notes_names or connected.get("flows"):
             by_ip = {c["ip"]: c for c in seen["clients"] if c.get("ip")}
-            called = {mac: c.name for c in site.clients for mac in c.all_macs}
+            called = {mac: c.name for c in site.clients for mac in site.macs_of(c)}
             by_ip |= {n["ip"]: {"mac": n["mac"], "name": called.get(n["mac"]), "network": by_ip.get(n["ip"], {}).get("network")}
                       for n in snap.get("neighbours", []) if n["ip"] not in by_ip}
             by_mac = {c["mac"]: c for c in seen["clients"]}
@@ -266,7 +270,16 @@ class Monitor:
                 store.event("applied", f"What {who} needs is known: there are rules for it to look at", "info")
         if seen["clients"]:
             store.note("watching", "1")
-        self.watch.tell(site, self.watch.look(site, store, seen, new, first, now) + self.logs.looked_up(site, store, found, now), now)
+        # A new address comes before the name of who has it. One look later there
+        # is a name, or none; whoever waits for a yes need not wait for this.
+        late = list(self._nameless.pop(name, {}).values())
+        if not first:
+            self._nameless[name] = {c["mac"]: dict(c) for c in seen["clients"]
+                                    if c["mac"] in new and not c["known"] and not c.get("hostname") and not c.get("waiting") and moves.random(c["mac"])}
+            new = [m for m in new if m not in self._nameless[name]]
+        is_now = {c["mac"]: c for c in seen["clients"]}
+        late = [is_now.get(c["mac"], c) for c in late]
+        self.watch.tell(site, self.watch.look(site, store, seen, new, first, now, late) + self.logs.looked_up(site, store, found, now), now)
         if self.onward:
             self.onward(name, site)
         day = str(int(now // 86400))
@@ -370,6 +383,7 @@ class Monitor:
         for d, v in out["devices"].items():
             v["load_history"] = loads.get(d, [])
         name_them(self.store(name), out["clients"])
+        moves.hints(site, self.store(name), out["clients"])
         return out
 
 
@@ -657,7 +671,7 @@ def view(site: Site, states: dict[str, DeviceState], history: list, interval: in
         devices[d.name] = out
 
     # --- clients
-    known = {m: c for c in site.clients for m in c.all_macs}
+    known = {m: c for c in site.clients for m in site.macs_of(c)}
     wlans, by_vlan = {w.ssid: w for w in (site.wifi.wlans if site.wifi else [])}, {n.vlan: n.name for n in site.networks}
     clients: dict[str, dict] = {}
 
@@ -739,10 +753,12 @@ def view(site: Site, states: dict[str, DeviceState], history: list, interval: in
         if k:
             c["name"] = k.name
             c.setdefault("network", k.network)
+            if mac not in k.all_macs:
+                c["moved"] = True          # under an address it was not known by when it was entered (lcc.moves)
     # A stranger that calls itself like a known client that is not here under
     # any of its MACs is probably that client with a new (private) MAC. Only a
     # hint: many devices send no name or a generic one.
-    absent = {c.name: c for c in site.clients if not any(m in clients for m in c.all_macs)}
+    absent = {c.name: c for c in site.clients if not any(m in clients for m in site.macs_of(c))}
     by_name = {n.lower(): c for n, c in absent.items()}
     for c in clients.values():
         if not c["known"] and c.get("hostname") and c["hostname"].lower() in by_name:

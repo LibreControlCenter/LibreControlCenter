@@ -164,6 +164,16 @@ export const WRONG = [
   ["there is no network {0}", "es gibt kein Netzwerk {0}"],
   ["a password has 8 to 63 letters, digits or signs", "ein Passwort hat 8 bis 63 Buchstaben, Ziffern oder Zeichen"],
   ["somebody has this password already", "dieses Passwort hat schon jemand"],
+  [
+    "only a known client of a Wi-Fi with individual passwords can have one",
+    "nur ein bekannter Client eines WLANs mit eigenen Passwörtern kann eines haben",
+  ],
+  ["needs a MAC address and a known client", "braucht eine MAC-Adresse und einen bekannten Client"],
+  ["this address is in the settings already", "diese Adresse steht schon in den Einstellungen"],
+  [
+    "settings depend on {0}: add the address there and apply",
+    "von {0} hängen Einstellungen ab: trag die Adresse dort ein und wende sie an",
+  ],
   ["this site has no RADIUS server", "dieser Standort hat keinen RADIUS-Server"],
   ["a password, a login or a certificate", "ein Passwort, ein Zugang oder ein Zertifikat"],
   ["this Wi-Fi has no individual passwords at the moment", "dieses WLAN hat gerade keine eigenen Passwörter"],

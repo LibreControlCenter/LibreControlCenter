@@ -48,7 +48,10 @@ def add(app: FastAPI, ctl: Any) -> None:
         if do not in DO or not macs or not all(MAC.match(m) for m in macs):
             raise ValueError("needs MAC addresses and one of " + ", ".join(DO))
         user = request.state.user
-        name = name or next((c.title or c.name for c in s.clients if set(c.all_macs) & set(macs)), None) \
+        for c in s.clients:                # under every address it had, or the next one is free of it
+            if set(s.macs_of(c)) & set(macs):
+                name, macs = name or c.title or c.name, list(dict.fromkeys([*macs, *s.macs_of(c)]))
+        name = name \
             or next((b.name for b in s.banned if b.mac in macs and b.name), None) or macs[0]
         keep = [{"mac": m, **({"name": name} if name not in macs else {})} for m in macs]
         if do in ("ban", "free"):

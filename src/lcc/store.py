@@ -47,8 +47,12 @@ create table findings (id integer primary key, whose text not null, ip text not 
 create unique index findings_same on findings (whose, role, kind, subject, test);
 create index findings_last on findings (last);
 """
-STEPS = [SCHEMA, FINDINGS]                 # see db.py: only ever added to
-BACK = ["drop table findings;"]            # what takes each step after the first away again
+MOVES = """
+create table owners (id text primary key, client text not null) without rowid;
+create table learned (mac text primary key, client text not null, how text not null, at int not null, last int not null, says text not null) without rowid;
+"""
+STEPS = [SCHEMA, FINDINGS, MOVES]                 # see db.py: only ever added to
+BACK = ["drop table findings;", "drop table learned; drop table owners;"]      # what takes each step after the first away again
 
 
 class Store:
@@ -149,20 +153,47 @@ class Store:
     COLS = ("id", "kind", "wlan", "name", "key", "network", "vlan", "until", "made", "seen", "serial")
 
     def credentials(self) -> list[dict]:
-        return [dict(zip(self.COLS, r)) for r in self._all(f"select {', '.join(self.COLS)} from credentials order by made, name")]
+        """`client`: the known client it is for, if somebody said so."""
+        whose = dict(self._all("select id, client from owners"))
+        return [dict(zip(self.COLS, r)) | {"client": whose.get(r[0], "")} for r in self._all(f"select {', '.join(self.COLS)} from credentials order by made, name")]
 
     def put_credential(self, c: dict) -> None:
         with self.lock, self.db:
             self.db.execute(f"replace into credentials ({', '.join(self.COLS)}) values ({', '.join(':' + x for x in self.COLS)})",
                             {"kind": "password", "wlan": "", "key": "", "network": "", "vlan": 0, "until": 0, "seen": 0, "serial": ""} | c)
+            if c.get("client"):
+                self.db.execute("replace into owners values (?, ?)", (c["id"], c["client"]))
+            else:
+                self.db.execute("delete from owners where id = ?", (c["id"],))
 
     def drop_credential(self, cid: str) -> None:
         with self.lock, self.db:
             self.db.execute("delete from credentials where id = ?", (cid,))
+            self.db.execute("delete from owners where id = ?", (cid,))
 
     def credentials_here(self, now: float, ids: Iterable[str]) -> None:
         with self.lock, self.db:
             self.db.executemany("update credentials set seen = ? where id = ?", [(int(now), i) for i in ids])
+
+    # Addresses known clients had besides the ones in the settings (moves.py).
+
+    LEARNED = ("mac", "client", "how", "at", "last", "says")
+
+    def learned(self) -> list[dict]:
+        return [dict(zip(self.LEARNED, r)) for r in self._all(f"select {', '.join(self.LEARNED)} from learned order by at, mac")]
+
+    def put_learned(self, rows: Iterable[dict]) -> None:
+        with self.lock, self.db:
+            self.db.executemany(f"replace into learned values ({', '.join(':' + x for x in self.LEARNED)})", list(rows))
+
+    def renamed(self, was: str, now: str) -> None:
+        with self.lock, self.db:
+            for t in ("learned", "owners"):
+                self.db.execute(f"update {t} set client = ? where client = ?", (now, was))
+
+    def forget_learned(self, macs: Iterable[str]) -> None:
+        with self.lock, self.db:
+            self.db.executemany("delete from learned where mac = ?", [(m,) for m in macs])
 
     def revoke(self, serial: str, at: float) -> None:
         with self.lock, self.db:
@@ -279,6 +310,7 @@ class Store:
             self.db.execute("delete from events where at < ?", (before,))
             self.db.execute("delete from findings where last < ?", (before,))
             self.db.execute("delete from known where last < ?", (before,))
+            self.db.execute("delete from learned where last < ?", (before,))
 
     # --- reading -------------------------------------------------------------
 

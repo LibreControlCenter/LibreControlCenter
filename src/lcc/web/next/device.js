@@ -35,6 +35,7 @@ import { Reaches } from "./networks.js";
 import { Lines, Sheet } from "./parts.js";
 import { Answers, Out, answerWords, isBanned, outWords, pausedTill } from "./people.js";
 import { AddressSheet, Elsewhere, checkMac, checkName } from "./place.js";
+import { Ask, NewAddresses, ownPassword, learnedOf, movable } from "./moves.js";
 import { AddRule, Line, ruleSheet, whenWords } from "./rules.js";
 import { useLately } from "./span.js";
 import { Past } from "./usage.js";
@@ -247,7 +248,7 @@ export function Device({ c, open }) {
   const mine = items("rules").filter((r) => [r.src_mac, r.src_ip, r.dest_ip].some((v) => list(v).includes(at))),
     fwd = items("redirects").filter((r) => list(r.dest_ip).includes(at)),
     k = mine.length + fwd.length;
-  const macs = [c.mac, ...(c.macs || [])].map((m) => m.toLowerCase()),
+  const macs = [c.mac, ...(c.macs || []), ...learnedOf(c).map((x) => x.mac)].map((m) => m.toLowerCase()),
     [learned, relearn] = useLearned(macs),
     groups = items("groups").filter((g) => g.members.includes(c.name)),
     theirs = groups.flatMap((g) =>
@@ -293,6 +294,7 @@ export function Device({ c, open }) {
         <${Now} c=${c} l=${l} />
       </header>
       <${Elsewhere} c=${c} l=${l} />
+      <${Ask} c=${c} l=${l} />
       <${Where}
         c=${c}
         l=${l}
@@ -456,6 +458,16 @@ export function Device({ c, open }) {
                     )}
                   `
                 ),
+              },
+              (movable(c) || learnedOf(c).length > 0) && {
+                id: "moves",
+                label: tr("Changing MAC address"),
+                icon: "phone",
+                c: col,
+                says: ownPassword(c)
+                  ? tr`recognised by the password “${ownPassword(c).name}”`
+                  : tr("a new address is a stranger"),
+                body: () => html`<${NewAddresses} c=${c} l=${l} />`,
               },
               {
                 id: "itself",

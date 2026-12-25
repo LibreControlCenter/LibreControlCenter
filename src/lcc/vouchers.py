@@ -82,7 +82,7 @@ def send(ctl: Any, name: str, site: Site) -> str | None:
 
 
 def shown(site: Site, v: dict, now: float) -> dict:
-    who = {m: c.title or c.name for c in site.clients for m in c.all_macs}
+    who = {m: c.title or c.name for c in site.clients for m in site.macs_of(c)}
     net = credentials.network_of(site, v)
     return {"network": net.name if net else v["network"]} | {k: v[k] for k in ("id", "code", "minutes", "devices", "ends", "made", "note", "first")} | {
         "over": bool(_over(v, now)), "macs": [{"mac": m, "name": who.get(m)} for m in v["macs"]],

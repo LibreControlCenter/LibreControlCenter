@@ -499,8 +499,8 @@ export function Findings() {
     todo = together((list || []).filter((f) => f.state === "open")),
     dealt = (list || []).filter((f) => f.state !== "open"),
     isolated = live.isolated || [],
-    cut = (f) => isolated.find((x) => x.mac === f.whose),
-    alone = isolated.filter((x) => !todo.some(([f]) => f.whose === x.mac)),
+    cut = (f) => isolated.find((x) => x.macs.includes(f.whose)),
+    alone = isolated.filter((x) => !todo.some(([f]) => x.macs.includes(f.whose))),
     l = looks(),
     on = (key) => ({ open: open === key, onOpen: () => setOpen(open === key ? "" : key) });
   if (!mine)
