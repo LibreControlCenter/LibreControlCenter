@@ -23,6 +23,7 @@ replaced.
 | Addresses a device called like clockwork, tried in numbers or brought mail to, and nothing else of its connections | no | 90 days | `detection.connections` |
 | Which apps and websites somebody is not to reach | when somebody sets it | as long as it is set; earlier states of the site stay in its history | `dns.special` |
 | Which ports a device offers | no, per network | 90 days after the last look; until it is switched off | `detection.ports` |
+| Which names one device looks up and which addresses it reaches, to propose rules for it | no, for each device by itself, 14 days | a month after that, or until somebody deletes it | `/learn` |
 | That a device was isolated, and by whom | when it happens | 90 days | "Data retention" |
 | Which names it looked up | no, per network | 90 days | "Data retention" |
 | What happened: new, came, went, blocked | yes | 90 days | "Data retention", "What to report" |
@@ -35,7 +36,8 @@ replaced.
 | Who changed what in the controller, from which address | with accounts | 2 years | "Data retention" |
 
 Not kept at all: what somebody reads or writes, which pages of a website, and
-connections that were let through.
+connections that were let through. The one exception is a device that is being learned,
+as in the table: tell whoever it belongs to. It is meant for things, and not for people's phones.
 
 With `detection.names` the controller looks at the names that devices in all networks look
 up. The router notes them in its memory for half a minute, the controller compares them with

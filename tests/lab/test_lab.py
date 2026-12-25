@@ -3014,6 +3014,44 @@ def test_a_rule_for_a_website(home):
     assert r.ssh("flock -n /var/run/fw4.lock echo free").strip() == "free"
 
 
+def test_a_device_is_learned(home):
+    """What it does while it is watched becomes rules; with them it goes on doing that, and nothing else."""
+    r, (host, port), mac = home.router, home.net.url.removeprefix("http://").strip("/").split(":"), "02:66:00:00:00:11"
+    r.ssh(BESIDE)
+    r.ssh(f"dnsmasq -C /dev/null --no-resolv --no-hosts --listen-address=127.0.0.9 --bind-interfaces --address=/good.example/{host} --local-ttl=1 -x /tmp/there.pid")
+    home.api("PUT", "/sections/dns", (home.api("GET", "").get("dns") or {}) | {"servers": ["127.0.0.9"], "https": [], "rebind_allow": ["good.example"]})
+    home.api("PUT", "/sections/detection", {"names": True, "connections": True, "lists": []})
+    home.change(camera={"mac": mac, "network": "lan", "host": 31})
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
+    r.ssh(BESIDE.replace("set -e\n", "") + "\ntrue", check=False)           # the bridge was made anew
+    asks = lambda: r.ssh("ip netns exec k1 nslookup -type=a api.good.example 10.77.10.1", check=False)        # noqa: E731
+    gets = lambda url: r.ssh(f"ip netns exec k1 uclient-fetch -T 2 -q -O - {url} 2>&1", check=False)            # noqa: E731
+    log = lambda: str(home.api("GET", f"/learn/{mac}")) + r.ssh("nft list chain inet fw4 forward_lan; nft list ruleset | grep -A9 'set to_only'; tail -5 /tmp/lcc-names.log; logread | tail -15", check=False)      # noqa: E731
+
+    def until(what, seconds: float = 40):
+        end = time.time() + seconds
+        while not (got := what()) and time.time() < end:
+            time.sleep(1)
+        return got
+    r.ssh("ip netns exec k1 ping -c 1 -W 3 10.77.10.1")
+    assert until(lambda: any(c["mac"] == mac for c in home.api("GET", "/live")["clients"]))
+    home.api("POST", "/learn", {"mac": mac})
+    said = lambda: [o["value"] for o in home.api("GET", f"/learn/{mac}")["ops"]]                                 # noqa: E731
+    assert until(lambda: host in asks() and "ok" in gets(home.net.url) and any("dest_name" in v for v in said())), log()
+    assert [(v["target"], v.get("dest_name"), v.get("dest_port")) for v in said()] == [("ACCEPT", ["api.good.example"], [port]), ("REJECT", None, None)], log()
+    ops = home.api("GET", f"/learn/{mac}")["ops"]
+    assert "page 3" in gets("http://10.77.20.33/")            # what it could, and never did while it was watched
+    home.api("POST", "/changes", {"message": "lab", "ops": ops})
+    home.api("DELETE", f"/learn/{mac}")
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
+    r.ssh(BESIDE.replace("set -e\n", "") + "\ntrue", check=False)
+    assert until(lambda: host in asks() and "ok" in gets(home.net.url)), r.ssh("nft list chain inet fw4 forward_lan; nft list ruleset | grep -A9 'set to_only'; logread | tail", check=False)
+    assert "page 3" not in gets("http://10.77.20.33/") and "1 packets received" not in r.ssh(f"ip netns exec k1 ping -c 1 -W 2 {host}", check=False)
+    assert "page 2" in gets("http://10.77.10.32/") and home.probe() == FINE, r.why
+
+
 def test_a_rule_by_a_list(home):
     """A list gets to the router, a rule goes by it, and it is there again after the firewall and the router have started anew, without the controller."""
     from lcc.lists import Lists

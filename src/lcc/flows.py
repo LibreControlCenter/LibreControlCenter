@@ -82,6 +82,11 @@ class Flows:
                 x = self._asks.setdefault((site.id, who), [0.0, 0.0])
                 x[0], x[1] = now if who in askers else x[0], now if who in own else x[1]
 
+    def named(self, site: Site, now: float) -> tuple[set[str], set[str]]:
+        """The addresses that names led to, and who asked a DNS server of its own today."""
+        with self._lock:
+            return set(self._answers.get(site.id, {})), {who for (s, who), (_, own) in self._asks.items() if s == site.id and own > now - DAY}
+
     def judge(self, site: Site, flows: dict[str, dict[str, list[int]]], by_ip: dict[str, dict], now: float) -> list[dict]:
         """`flows`: address → "tcp 192.0.2.1 443" → [how many nobody answered, the ports it is called from …]."""
         nets = [n.address for n in site.networks] + ([site.vpn.address] if site.vpn else [])

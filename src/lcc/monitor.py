@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import air, detect, findings, flows, health, limit, names as looked
+from . import air, detect, findings, flows, health, learn, limit, names as looked
 from .alerts import Watch
 from .checks import PROBE
 from .credentials import login_wlans, name_them, needs
@@ -261,6 +261,9 @@ class Monitor:
             self.flows.names(site, connected.get("answers") or [], {who(ip) for ip in asked}, {h["whose"] for h in found if h["kind"] == "own-dns"}, now)
         if connected.get("flows") and site.detection.connections:
             found = found + self.flows.judge(site, connected["flows"], by_ip, now)
+        if site.detection.names and site.detection.connections:
+            for who in learn.look(site, store, asked, connected.get("flows"), *self.flows.named(site, now), by_ip, now):
+                store.event("applied", f"What {who} needs is known: there are rules for it to look at", "info")
         if seen["clients"]:
             store.note("watching", "1")
         self.watch.tell(site, self.watch.look(site, store, seen, new, first, now) + self.logs.looked_up(site, store, found, now), now)

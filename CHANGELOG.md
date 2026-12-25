@@ -89,6 +89,12 @@ sites; the way back is in `docs/operating.md`, "A new version".
   access points are in cannot have it. Not yet tried on a real switch chip.
 - A rule or a port forward that nobody has used on 90 days is said, on the overview. Only what lets
   somebody through counts, and only days on which the router was asked.
+- One device can be learned, for programs at `/learn`: for 14 days it is noted which names it
+  looks up and whom it reaches, and then there are rules to look at that let it do exactly
+  that and nothing else. Nothing is changed by itself: `/learn/<MAC>` gives the changes, and
+  they are saved and applied like any other. The notes are gone a month later, or at once when
+  somebody says so. It needs `detection.names` and `detection.connections`, and is meant for
+  things such as a camera or a plug. What a device only does once a year is not in it.
 - Other programs can report a device, a virus scanner for example (`POST /findings`). Such a
   report alone is never sure.
 - The list of names that were looked up cannot fill the router's memory any more while the

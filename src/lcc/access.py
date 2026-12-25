@@ -164,6 +164,10 @@ ROUTES = {
     "GET /api/sites/{site}/findings/report": "everyday",
     "GET /api/sites/{site}/ports": "everyday",
     "POST /api/sites/{site}/ports/{mac}": "everyday",
+    "GET /api/sites/{site}/learn": "everything",         # with the names that a device looks up
+    "GET /api/sites/{site}/learn/{mac}": "everything",
+    "POST /api/sites/{site}/learn": "everything",
+    "DELETE /api/sites/{site}/learn/{mac}": "everything",
     "GET /api/sites/{site}/clients/{who}/about": "everything",
     "DELETE /api/sites/{site}/clients/{who}/about": "everything",
     "GET /api/sites/{site}/record": "everything",

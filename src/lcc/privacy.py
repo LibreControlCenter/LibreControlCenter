@@ -14,7 +14,7 @@ from typing import Any
 
 from fastapi import Body, FastAPI, Request
 
-from . import detect, doors
+from . import detect, doors, learn
 from .load import load_site
 from .remember import _macs, _zone
 from .store import Store
@@ -51,6 +51,7 @@ def about(site: Any, store: Store, who: str) -> dict:
         "findings": [{"first": at(a), "last": at(z), "kind": k, "about": s, "severity": v, "times": n, "details": json.loads(e)}
                      for a, z, k, s, v, n, e in get("findings", "first, last, kind, subject, severity, n, evidence", "first")],
         "ports": [{"address": m, "last": at(x["at"]), "open": x["open"]} for m, x in doors.known(store).items() if m in macs and x["open"] is not None],
+        "learned": [x | {"since": at(x["since"]), "until": at(x["until"])} for x in learn.about(store, macs)],
         "logins": [{"last": at(d * detect.DAY)[:10]} for d in detect.places(store, macs)],
         "refused": [dict(zip(PACKET, r)) | {"at": at(r[0]), "last": at(r[1])} for r in get("packets", ", ".join(PACKET), "at")],
         "log": [{"at": at(t), "device": d, "source": s, "text": x} for t, d, s, x in get("log", "at, device, source, text", "at")],
@@ -62,6 +63,7 @@ def forget(site: Any, store: Store, who: str) -> dict[str, int]:
     has counted so far stays as one number, or it would all be booked again as new."""
     detect.places(store, _macs(site, who), drop=True)
     doors.forget(store, _macs(site, who))
+    learn.about(store, _macs(site, who), drop=True)
     with store.lock, store.db:
         return {t: store.db.execute(f"delete from {t} where {where}", args).rowcount for t, (where, args) in _where(_macs(site, who), who).items()}
 

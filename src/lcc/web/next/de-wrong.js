@@ -828,6 +828,17 @@ export const WRONG = [
   ["{0} cannot look which ports are open: {1}", "{0} kann nicht nachsehen, welche Ports offen sind: {1}"],
   ["{0} is no month, like 2026-12", "{0} ist kein Monat, wie 2026-12"],
   ["too many are isolated already", "es sind schon zu viele isoliert"],
+  [
+    "this needs `detection.names` and `detection.connections`, applied to the router",
+    "dafür müssen `detection.names` und `detection.connections` an und auf dem Router sein",
+  ],
+  [
+    "only a device that has a name here can be learned, because the rules name it",
+    "nur ein Gerät mit einem Namen hier kann gelernt werden, denn die Regeln nennen es",
+  ],
+  ["not more than {0} at once", "nicht mehr als {0} auf einmal"],
+  ["{0} is not learned", "{0} wird nicht gelernt"],
+  ["{0} is no client of this site", "{0} ist kein Gerät dieses Standorts"],
   ["{0} is not isolated", "{0} ist nicht isoliert"],
   [
     "detection: before devices are isolated by themselves, `never` has to name one that never is",
