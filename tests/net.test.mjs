@@ -191,3 +191,22 @@ const F = await import("../src/lcc/web/next/flow.js");
   N.setFor(d, "@nas", { ads: undefined }); assert.deepEqual(of("@nas").apps, ["clips"]);
   N.sameAds(d); assert.deepEqual(d.dns.special.map((x) => x.who).sort(), ["@nas", "lan"]); assert.equal(of("lan").open, true);
 }
+
+// A rule for one website, a user or a country is no answer for everybody, and stays when a whole path is switched.
+for (const by of [{ dest_name: ["example.org"] }, { src_user: ["ben"] }, { dest_list: "far" }, { src_list: "far" }]) {
+  const d = structuredClone(doc), r = { id: "one", src: "visitors", dest: "wan", target: "ACCEPT", ...by }, was = R(doc, "visitors", "wan"), web = { proto: "tcp", port: 443 };
+  d.firewall.rules = [r, ...d.firewall.rules];
+  assert.equal(R(d, "visitors", "wan"), was); assert.deepEqual(N.reach(d, { net: "visitors" }, { net: "wan" }).some.map((x) => x.id), ["one"]);
+  assert.equal(F.decide(d, { net: "visitors" }, { net: "wan" }, web).ok, F.decide(doc, { net: "visitors" }, { net: "wan" }, web).ok);
+  N.setNetReach(d, "visitors", "wan", !was); assert.equal(R(d, "visitors", "wan"), !was); assert.equal(d.firewall.rules[0].enabled, undefined);
+}
+
+// Inside one network, when its devices are kept apart.
+{
+  const d = structuredClone(doc), at = d.networks.find((n) => n.name === "visitors"), me = { net: "visitors" }, to = (port) => F.decide(d, me, me, { proto: "tcp", port });
+  assert.equal(to(80).why === "same" || to(80).why === "isolated", true);
+  at.apart = "on"; assert.deepEqual([to(80).ok, to(80).why, R(d, "visitors", "visitors")], [false, "apart", false]);
+  at.apart = "rules"; at.zone = { ...at.zone, forward: "REJECT" }; assert.equal(to(80).ok, false);
+  d.firewall.rules.push({ id: "in", src: "visitors", dest: "visitors", proto: "tcp", dest_port: 80, target: "ACCEPT" }); assert.deepEqual([to(80).ok, to(22).ok], [true, false]);
+  at.zone.forward = "ACCEPT"; assert.equal(to(22).ok, true);
+}

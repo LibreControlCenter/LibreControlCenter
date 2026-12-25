@@ -51,11 +51,17 @@ const DOES = { ACCEPT: tr("allowed"), REJECT: tr("rejected"), DROP: tr("dropped"
 // A group address (224.0.0.0/4) says nothing its service does not say better.
 const group = (v) => /^(22[4-9]|23\d)\./.test(v);
 
+const titled = (name) => (((store.doc.firewall || {}).lists || []).find((l) => l.name === name) || {}).title || name;
+
 const sides = (r) => ({
-  who: [...list(r.src_mac), ...list(r.src_ip)].map(shownAs),
-  where: list(r.dest_ip)
-    .filter((v) => !(group(v) && whatOf(r)))
-    .map(shownAs),
+  who: [...[...list(r.src_mac), ...list(r.src_ip)].map(shownAs), ...list(r.src_user), ...list(r.src_list).map(titled)],
+  where: [
+    ...list(r.dest_ip)
+      .filter((v) => !(group(v) && whatOf(r)))
+      .map(shownAs),
+    ...list(r.dest_name),
+    ...list(r.dest_list).map(titled),
+  ],
   what: whatOf(r),
   when: whenWords(r),
 });

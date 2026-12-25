@@ -101,8 +101,11 @@ const pingOnly = (r) => list(r.proto).length > 0 && list(r.proto).every((p) => /
 export const off = (r) => r.enabled === 0 || r.enabled === "0";
 export const timed = (r) =>
   ["start_time", "stop_time", "weekdays", "monthdays", "start_date", "stop_date"].some((k) => list(r[k]).length);
+// By a website, a user, a country or a list: nobody can say here who that is.
+export const narrow = (r) => ["dest_name", "src_user", "src_list", "dest_list"].some((k) => list(r[k]).length);
 // About particular devices, ports or hours: an exception, not the general answer.
 export const special = (r) =>
+  narrow(r) ||
   [r.src_mac, r.src_ip, r.dest_ip, r.dest_port, r.src_port].some((v) => list(v).length) ||
   !isFull(list(r.proto)) ||
   timed(r);
@@ -117,9 +120,12 @@ const hits = (doc, vals, who) =>
   !vals.length || (!!who && vals.some((v) => String(v).startsWith("@") && members(doc, v).includes(who)));
 
 // from {net, name?}, to {net, name?}; net "wan" is the internet.
-// → {ok, why: same|isolated|rule|open|zone, rule?, some: [rules that let part of it through]}
+// → {ok, why: same|isolated|apart|rule|open|zone, rule?, some: [rules that let part of it through]}
 export function reach(doc, from, to) {
-  if (from.net === to.net) {
+  const inside = from.net === to.net && doc.networks.find((n) => n.name === from.net),
+    through = !!inside && inside.apart === "rules";
+  if (inside && inside.apart === "on") return { ok: false, why: "apart", some: [] };
+  if (from.net === to.net && !through) {
     const wl = ((doc.wifi || {}).wlans || []).find((w) => w.network === from.net && w.isolate);
     return wl ? { ok: false, why: "isolated", wlan: wl, some: [] } : { ok: true, why: "same", some: [] };
   }
@@ -130,12 +136,13 @@ export function reach(doc, from, to) {
       continue;
     if (!hits(doc, [...list(r.src_mac), ...list(r.src_ip)], from.name) || !hits(doc, list(r.dest_ip), to.name))
       continue;
-    if (list(r.dest_port).length || list(r.src_port).length || !isFull(list(r.proto)) || timed(r)) {
+    if (list(r.dest_port).length || list(r.src_port).length || !isFull(list(r.proto)) || timed(r) || narrow(r)) {
       some.push(r);
       continue;
     }
     return { ok: r.target === "ACCEPT", why: "rule", rule: r, some };
   }
+  if (through) return { ok: (inside.zone || {}).forward === "ACCEPT", why: "apart", some };
   if ((fw.forwardings || []).some((f) => f.src === from.net && f.dest === to.net))
     return { ok: true, why: "open", some };
   return { ok: false, why: "zone", some };
@@ -212,6 +219,7 @@ export function setReach(doc, from, to, allow) {
     r.dest === to.net &&
     !list(r.dest_port).length &&
     !timed(r) &&
+    !narrow(r) &&
     (src
       ? (only(r.src_mac, src) && !list(r.src_ip).length) || (only(r.src_ip, src) && !list(r.src_mac).length)
       : !list(r.src_mac).length && !list(r.src_ip).length) &&
@@ -219,7 +227,7 @@ export function setReach(doc, from, to, allow) {
   for (let i = 0; i < 6; i++) {
     const now = reach(doc, from, to);
     if (now.ok === allow) return true;
-    if (now.why === "same" || now.why === "isolated") return false;
+    if (["same", "isolated", "apart"].includes(now.why)) return false;
     if (now.rule && exact(now.rule)) {
       rules.splice(rules.indexOf(now.rule), 1);
       continue;

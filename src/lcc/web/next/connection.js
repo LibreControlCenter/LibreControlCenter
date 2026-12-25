@@ -87,17 +87,21 @@ export function TestConnection() {
         ? tr("Both are in the same network, so the firewall is not asked.")
         : d.why === "isolated"
           ? tr("Its Wi-Fi keeps clients from reaching each other.")
-          : d.why === "rule"
-            ? ""
-            : d.why === "forward"
-              ? tr("A port forward leads there.")
-              : d.why === "open"
-                ? tr`No rule matches, and ${spoken(from.net)} may reach ${spoken(to.net)}.`
-                : to.net === null
-                  ? tr("No rule matches, and the router does not answer by default.")
-                  : from.net === "wan"
-                    ? tr("No rule lets it in from outside.")
-                    : tr`No rule matches, and ${spoken(from.net)} may not reach ${spoken(to.net)}.`;
+          : d.why === "apart"
+            ? d.ok
+              ? tr("They reach each other through the router.")
+              : tr("The devices of this network are kept apart.")
+            : d.why === "rule"
+              ? ""
+              : d.why === "forward"
+                ? tr("A port forward leads there.")
+                : d.why === "open"
+                  ? tr`No rule matches, and ${spoken(from.net)} may reach ${spoken(to.net)}.`
+                  : to.net === null
+                    ? tr("No rule matches, and the router does not answer by default.")
+                    : from.net === "wan"
+                      ? tr("No rule lets it in from outside.")
+                      : tr`No rule matches, and ${spoken(from.net)} may not reach ${spoken(to.net)}.`;
   const sent =
     d &&
     d.sent &&

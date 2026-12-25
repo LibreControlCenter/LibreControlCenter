@@ -1003,6 +1003,8 @@ export default {
   "Its tag (802.1Q) on trunk ports.": "Sein Tag (802.1Q) an Trunk-Ports.",
   "Its Wi-Fi is down for about a minute.": "Sein WLAN ist etwa eine Minute weg.",
   "Its Wi-Fi is gone for about three minutes.": "Sein WLAN ist etwa drei Minuten weg.",
+  "They reach each other through the router.": "Sie erreichen sich über den Router.",
+  "The devices of this network are kept apart.": "Die Geräte dieses Netzwerks sind voneinander getrennt.",
   "Its Wi-Fi keeps clients from reaching each other.": "Das WLAN trennt seine Clients voneinander.",
   "itself. It comes with FreeRADIUS, about 2 MB of storage and 10 MB of memory, and is set up by itself when a Wi-Fi asks for it.":
     "selbst. Er bringt FreeRADIUS mit, etwa 2 MB Speicher und 10 MB Arbeitsspeicher, und richtet sich selbst ein, wenn ein WLAN ihn braucht.",

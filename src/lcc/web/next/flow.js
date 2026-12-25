@@ -2,7 +2,7 @@
 // pair of networks the general answer, what differs from it, and which rules
 // change nothing. And one connection followed through the rules.
 // Pure functions, no DOM: tests/net.test.mjs runs them under node.
-import { SERVICES, list, members, off, reach, special, subnet, timed, tunnels, toInt } from "./net.js";
+import { SERVICES, list, members, narrow, off, reach, special, subnet, timed, tunnels, toInt } from "./net.js";
 import { tr } from "./lang.js";
 
 const same = (a, b) => JSON.stringify(list(a).map(String).sort()) === JSON.stringify(list(b).map(String).sort());
@@ -224,16 +224,23 @@ function fits(doc, r, from, to, what, t) {
     !list(r.src_port).length &&
     !list(r.ipset).length &&
     !list(r.mark).length &&
+    !narrow(r) &&
     (!timed(r) || atTime(r, t))
   );
 }
 // from and to: {net, name?, ip?, macs?}, to.net null is the router. what:
 // {proto, port}. IPv4, at the time `t`.
-// → {ok, why: same|isolated|rule|open|zone|forward, rule?, sent?: where a redirect takes it}
+// → {ok, why: same|isolated|apart|rule|open|zone|forward, rule?, sent?: where a redirect takes it}
 /** @returns {{ ok: boolean, why: string, rule?: any, sent?: any }} */
 export function decide(doc, from, to, what, t = new Date()) {
   if (from.net === to.net) {
-    const r = reach(doc, from, to);
+    const at = doc.networks.find((n) => n.name === from.net),
+      hit =
+        at &&
+        at.apart === "rules" &&
+        rulesOf(doc).find((r) => !off(r) && between(r, from.net, to.net) && fits(doc, r, from, to, what, t));
+    if (hit) return { ok: hit.target === "ACCEPT", why: "rule", rule: hit };
+    const r = reach(at ? { ...doc, firewall: {} } : doc, from, to);
     return { ok: r.ok, why: r.why };
   }
   /** @type {any} */
