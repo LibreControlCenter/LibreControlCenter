@@ -150,6 +150,7 @@ class Controller:
         self.second: second.First | None = None      # there is another controller, and this is the first
         self.closed: str | None = None                # why nothing may be changed here any more
         if cfg.demo:
+            self.apps.kept.given[apps.APPS] = demo.apps()
             for n in self.site_names():
                 self.monitor.history[n] = demo.history()
                 demo.remember(self.store(n), load_site(self.site_dir(n)))

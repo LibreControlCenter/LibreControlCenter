@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -22,6 +23,7 @@ class Daily:
     def __init__(self, folder: Path | None, kind: str, get: Callable[[str], list[str]]) -> None:
         self.folder, self.kind, self.get = folder, kind, get
         self.why: dict[str, str] = {}                  # what went wrong last time
+        self.given: dict[str, list[str]] = {}          # made up for the demo, which fetches nothing
         self._tried: dict[str, float] = {}
         self._going: set[str] = set()
         self._lock = threading.Lock()
@@ -31,6 +33,8 @@ class Daily:
 
     def at(self, what: str) -> int:
         """When it was fetched, 0 for never."""
+        if what in self.given:
+            return int(time.time()) - 5 * 3600
         f = self.file(what)
         try:
             return int(f.stat().st_mtime) if f else 0
@@ -38,6 +42,8 @@ class Daily:
             return 0
 
     def load(self, what: str) -> list[str] | None:
+        if what in self.given:
+            return self.given[what]
         f = self.file(what)
         try:
             if not f:

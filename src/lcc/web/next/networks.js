@@ -302,6 +302,28 @@ function Details({ n }) {
   );
 }
 
+const APART = { off: tr("reach each other"), rules: tr("only through the router"), on: tr("kept apart") };
+const Beside = ({ n }) => (
+  html`
+    <${Choice}
+      label="Devices in this network"
+      value=${n.apart || "off"}
+      options=${Object.entries(APART)}
+      onSave=${(v) => edit("networks", n.name, { apart: v === "off" ? undefined : v })}
+    />
+    ${(n.apart || "off") !== "off" && (
+      html`<p class="hint">
+        ${n.apart === "on"
+          ? tr("Nobody reaches anybody here, only the internet and what else the network may.")
+          : tr("Rules and the search for attacks count between them. It is as fast as the router's processor.")}${" "}
+        ${tr(
+          "Printers and televisions are not found by themselves any more. Behind another switch at one port they still reach each other.",
+        )}
+      </p>`
+    )}
+  `
+);
+
 const Sockets = ({ n, device, port }) => (
   html`
     ${store.doc.devices.map((x) => (
@@ -477,6 +499,12 @@ export function Networks({ route, open }) {
                 label: tr("DNS filter"),
                 says: answerWords(n.name),
                 body: () => html`<${Answers} who=${n.name} its=${tr("everyone here")} />`,
+              },
+              n.name !== store.doc.management_network && {
+                id: "apart",
+                label: tr("Between its devices"),
+                says: APART[n.apart || "off"],
+                body: () => html`<${Beside} n=${n} />`,
               },
               {
                 id: "new",

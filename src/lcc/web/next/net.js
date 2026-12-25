@@ -481,13 +481,28 @@ export function newNetwork(doc) {
 
 // --- words ---------------------------------------------------------------------------------
 
+// The name of a website, however somebody pasted it.
+export const checkSite = (v) => {
+  v = v
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/\/.*$/, "")
+    .replace(/^(\*\.|www\.)/, "");
+  if (!/^([a-z0-9_-]+\.)+[a-z0-9-]+$/.test(v)) throw new Error(tr("A name like example.org."));
+  return v;
+};
+
 // What is a side of a rule without being a network: the phones that dial in, and other sites.
 export const tunnels = (doc) => [doc.vpn, doc.links].filter(Boolean);
 export const zoneName = (z) => (z === "wan" ? tr("Internet") : z === "*" ? tr("any network") : z);
-const bare = (v) => String(v).replace(/^@/, "");
-export function ruleParts(r, show = (v) => v) {
-  const src = [...list(r.src_mac), ...list(r.src_ip)].map(bare).map(show),
-    dest = list(r.dest_ip).map(bare).map(show);
+const bare = (v) => String(v).replace(/^@(vpn:)?/, "");
+export function ruleParts(r, show = (v) => v, lists = (v) => v) {
+  const src = [
+      ...[...list(r.src_mac), ...list(r.src_ip)].map(bare).map(show),
+      ...list(r.src_user).map((u) => tr`${u} (signed in)`),
+      ...list(r.src_list).map(lists),
+    ],
+    dest = [...list(r.dest_ip).map(bare).map(show), ...list(r.dest_name), ...list(r.dest_list).map(lists)];
   const proto = list(r.proto),
     ports = list(r.src_dport ?? r.dest_port).join(", ");
   const what = pingOnly(r)

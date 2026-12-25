@@ -9,6 +9,7 @@ keeps its state across restarts.
 """
 from __future__ import annotations
 
+import json
 import math
 import random
 import shutil
@@ -272,6 +273,13 @@ def remember(store, site: Site) -> None:
     store.note(f"told:{gw}", "25.12.7")
     store.note("watching", "1")
     store.note("counting", "1")
+
+
+def apps() -> list[str]:
+    """A few of the apps that can be blocked, as apps.py keeps them."""
+    return [json.dumps({"id": i, "name": name, "group": group, "no": [f"{i}.example"], "but": []}) for i, name, group in [
+        ("discord", "Discord", "messenger"), ("fortnite", "Fortnite", "gaming"), ("instagram", "Instagram", "social_network"), ("netflix", "Netflix", "streaming"),
+        ("roblox", "Roblox", "gaming"), ("snapchat", "Snapchat", "social_network"), ("tiktok", "TikTok", "social_network"), ("youtube", "YouTube", "streaming")]]
 
 
 def suspects(store, site: Site, now: float) -> None:

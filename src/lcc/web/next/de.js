@@ -2700,4 +2700,73 @@ export default {
   "Then the router goes on with the free rules.": "Dann macht der Router mit den kostenlosen Regeln weiter.",
   "yes": "ja",
   "Somebody": "Jemand",
+  "Which part of it": "Welcher Teil davon",
+  "Who from there": "Wer von dort",
+  "anybody": "jeder",
+  "websites": "Websites",
+  "countries": "Länder",
+  "a list": "eine Liste",
+  "Then anybody could come in. Pick “anybody” above if that is meant.":
+    "Dann käme jeder herein. Wähl oben „jeder“, wenn das gemeint ist.",
+  "Then it would be for everything. Pick “everything” above if that is meant.":
+    "Dann gälte es für alles. Wähl oben „alles“, wenn das gemeint ist.",
+  "Nothing has changed yet. It counts with the first one you add.":
+    "Noch hat sich nichts geändert. Es gilt ab dem ersten Eintrag.",
+  "These websites": "Diese Websites",
+  "A name like example.org.": "Ein Name wie example.org.",
+  "With everything below them. Sites that share an address are allowed together.":
+    "Mit allem, was darunter liegt. Websites, die sich eine Adresse teilen, werden zusammen erlaubt.",
+  "Websites are blocked in the DNS filter of a client, a group or a network.":
+    "Websites werden im DNS-Filter eines Geräts, einer Gruppe oder eines Netzes gesperrt.",
+  "From these countries": "Aus diesen Ländern",
+  "In these countries": "In diesen Ländern",
+  "Pick a country": "Land wählen",
+  "By the address, fetched once a day. A VPN makes anybody come from elsewhere.":
+    "Nach der Adresse, einmal am Tag geholt. Mit einem VPN kommt jeder von woanders.",
+  "From this list": "Von dieser Liste",
+  "On this list": "Auf dieser Liste",
+  "choose": "wählen",
+  "Add a list by its web address": "Eine Liste über ihre Webadresse hinzufügen",
+  "One network or address in each line. Fetched once a day.":
+    "Ein Netz oder eine Adresse pro Zeile. Einmal am Tag geholt.",
+  "At these addresses": "An diesen Adressen",
+  "Only who is signed in as": "Nur wer angemeldet ist als",
+  "Or only who is signed in as": "Oder nur wer angemeldet ist als",
+  "Pick a user": "Benutzer wählen",
+  "On whatever device. Up to half a minute after the login.":
+    "Egal an welchem Gerät. Bis zu einer halben Minute nach der Anmeldung.",
+  "{0} (signed in)": "{0} (angemeldet)",
+  "{0}, over the VPN": "{0}, über das VPN",
+  "{0} blocked": "{0} gesperrt",
+  "adult": "nicht jugendfrei",
+  "AI": "KI",
+  "dating": "Dating",
+  "gambling": "Glücksspiel",
+  "gaming": "Spiele",
+  "messengers": "Messenger",
+  "piracy": "Raubkopien",
+  "shopping": "Einkaufen",
+  "social media": "soziale Netzwerke",
+  "streaming": "Streaming",
+  "From {0}:": "Von {0}:",
+  "Block nothing here all the same": "Hier trotzdem nichts sperren",
+  "Blocked apps": "Gesperrte Apps",
+  "Pick an app": "App wählen",
+  "The list of apps is not there: {0}": "Die Liste der Apps fehlt: {0}",
+  "Blocked kinds of websites": "Gesperrte Arten von Websites",
+  "Blocked websites": "Gesperrte Websites",
+  "Allowed all the same": "Trotzdem erlaubt",
+  "It goes by names. An app that is open goes on for a while, and a VPN that nobody knows gets around it.":
+    "Es geht nach Namen. Eine offene App läuft noch eine Weile weiter, und ein unbekanntes VPN kommt daran vorbei.",
+  "Devices in this network": "Geräte in diesem Netz",
+  "reach each other": "erreichen sich",
+  "only through the router": "nur über den Router",
+  "kept apart": "getrennt",
+  "Between its devices": "Zwischen den Geräten",
+  "Nobody reaches anybody here, only the internet and what else the network may.":
+    "Hier erreicht keiner den anderen, nur das Internet und was das Netz sonst darf.",
+  "Rules and the search for attacks count between them. It is as fast as the router's processor.":
+    "Regeln und die Suche nach Angriffen gelten auch zwischen ihnen. Es ist so schnell wie der Prozessor des Routers.",
+  "Printers and televisions are not found by themselves any more. Behind another switch at one port they still reach each other.":
+    "Drucker und Fernseher werden nicht mehr von selbst gefunden. Hinter einem weiteren Switch an einem Port erreichen sie sich trotzdem.",
 };

@@ -22,6 +22,7 @@ import {
   save,
   store,
   toast,
+  useEffect,
   useSaver,
   useState,
   whoName,
@@ -31,7 +32,7 @@ import { KeepForm } from "./devices.js";
 import { checkMac } from "./place.js";
 import { linkFor } from "./logins.js";
 import { strangers } from "./map.js";
-import { adsFor, list, members, setFor } from "./net.js";
+import { adsFor, checkSite, list, members, setFor } from "./net.js";
 import { Sheet } from "./parts.js";
 import { fromServer, loc, tr } from "./lang.js";
 
@@ -472,11 +473,115 @@ export const answerWords = (ref) => {
     on = (store.doc.ad_blocking || {}).enabled;
   return [
     !on ? tr("no blocklist") : adsFor(store.doc, ref) ? tr("blocklists on") : tr("blocklists off"),
+    holds(own) && tr`${list(own.apps).length + list(own.categories).length + list(own.blocked).length} blocked`,
     list(own.servers).length && tr("own DNS servers"),
   ]
     .filter(Boolean)
     .join(", ");
 };
+
+const KINDS = {
+  adult: tr("adult"),
+  ai: tr("AI"),
+  dating: tr("dating"),
+  gambling: tr("gambling"),
+  gaming: tr("gaming"),
+  messenger: tr("messengers"),
+  piracy: tr("piracy"),
+  shopping: tr("shopping"),
+  social: tr("social media"),
+  streaming: tr("streaming"),
+};
+// The apps there are to choose from. Kept once it is there: it is a list of 150.
+/** @type {{ apps: any[], why: string }} */
+let had = { apps: [], why: "" };
+const useApps = () => {
+  const [l, set] = useState(had);
+  useEffect(() => {
+    if (!had.apps.length)
+      api("GET", "apps").then(
+        (x) => {
+          if (x.apps.length) had = x;
+          set(x);
+        },
+        (e) => set({ apps: [], why: e.message }),
+      );
+  }, []);
+  return l;
+};
+const holds = (e) => !!e && [e.apps, e.categories, e.blocked].some((l) => list(l).length);
+
+// Apps, kinds of websites and names that this one is not to reach.
+function Kept({ who: ref }) {
+  const own = special().find((x) => x.who === ref) || {},
+    { apps, why } = useApps(),
+    app = (id) => (apps.find((a) => a.id === id) || {}).name || id,
+    c = ref.startsWith("@") && item("clients", ref.slice(1)),
+    up =
+      c &&
+      (special().find(
+        (x) => holds(x) && items("groups").some((g) => "@" + g.name === x.who && g.members.includes(c.name)),
+      ) ||
+        special().find((x) => holds(x) && x.who === c.network)),
+    set = (patch) => {
+      const next = { ...own, ...patch };
+      return setAnswers(ref, holds(next) ? patch : { ...patch, allowed: undefined });
+    };
+  return (
+    html`
+      ${up && !holds(own) && (
+        html`
+          <p class="hint">
+            ${tr`From ${up.who.startsWith("@") ? up.who.slice(1) : netName(up.who)}:`}${" "}
+            ${[...list(up.apps).map(app), ...list(up.categories).map((k) => KINDS[k]), ...list(up.blocked)].join(", ")}
+          </p>
+          <${Switch}
+            label="Block nothing here all the same"
+            on=${!!own.open}
+            onSave=${(v) => setAnswers(ref, { open: v || undefined })}
+          />
+        `
+      )}
+      ${!own.open && (
+        html`
+          <${Items}
+            label="Blocked apps"
+            value=${list(own.apps)}
+            show=${app}
+            options=${apps.map((a) => [a.id, a.name])}
+            placeholder="Pick an app"
+            hint=${why && tr`The list of apps is not there: ${fromServer(why)}`}
+            onSave=${(l) => set({ apps: l })}
+          />
+          <${Choice}
+            label="Blocked kinds of websites"
+            multi
+            value=${list(own.categories)}
+            options=${Object.entries(KINDS)}
+            onSave=${(l) => set({ categories: l })}
+          />
+          <${Items}
+            label="Blocked websites"
+            value=${list(own.blocked)}
+            placeholder="example.org"
+            check=${checkSite}
+            onSave=${(l) => set({ blocked: l })}
+          />
+          ${holds(own) && (
+            html`<${Items}
+              label="Allowed all the same"
+              value=${list(own.allowed)}
+              placeholder="example.org"
+              check=${checkSite}
+              onSave=${(l) => set({ allowed: l })}
+              hint="It goes by names. An app that is open goes on for a while, and a VPN that nobody knows gets around it."
+            />`
+          )}
+        `
+      )}
+    `
+  );
+}
 
 export function Answers({ who: ref, its = tr("it^for") }) {
   const own = special().find((x) => x.who === ref) || {},
@@ -498,6 +603,7 @@ export function Answers({ who: ref, its = tr("it^for") }) {
           Switch it on for the site
         </a>`
       )}
+      <${Kept} who=${ref} />
       <${Pick}
         label="Upstream DNS"
         value=${other || !known ? "own" : servers}
