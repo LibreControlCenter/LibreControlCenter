@@ -288,6 +288,16 @@ class Router:
         if wait:
             self.wait(first=first)
 
+    def why_silent(self) -> str:
+        """For one that does not answer any more: whether the machine runs, where its processors are, and what it said last."""
+        out = [f"\n{self.folder.name}: ended with {self.proc.poll()}" if self.proc.poll() is not None else f"\n{self.folder.name}: runs"]
+        try:
+            for ask in ("info status", "info cpus", "cpu 0", "info registers", "cpu 1", "info registers", "info usernet"):
+                out.append("\n".join(x for x in self.monitor(ask, 10).splitlines() if "\x1b" not in x and (not ask.endswith("registers") or "RIP" in x)))
+        except OSError as e:
+            out.append(f"its monitor: {e}")
+        return "\n".join(out)[-3000:] + "\n" + (self.folder / "console.log").read_text(errors="replace")[-2500:]
+
     def monitor(self, line: str, seconds: float = 120) -> str:
         with socket.socket(socket.AF_UNIX) as s:
             s.settimeout(seconds)

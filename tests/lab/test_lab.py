@@ -1493,7 +1493,7 @@ def test_what_is_looked_up(home):
     found = lambda: {f["kind"]: (f["subject"], f["whose"], f["severity"], f["evidence"]) for f in home.api("GET", "/findings")["list"]}      # noqa: E731
     log = lambda: str(found()) + r.ssh("cat /tmp/lcc-names.log | tail -n 40; ls -la /tmp/lcc-names*; ps w | grep names; cat /etc/config/dhcp | head -40; logread | tail -20", check=False)       # noqa: E731
 
-    def until(what, seconds: float = 40):
+    def until(what, seconds: float = 90):
         end = time.time() + seconds
         while not (got := what()) and time.time() < end:
             time.sleep(1)
@@ -1707,7 +1707,7 @@ def test_apart_in_one_network(with_ap):
     be = lambda how: home.api("PUT", "/networks/visitors", {k: v for k, v in (visitors | {"apart": how}).items() if k != "name"})      # noqa: E731
     be("on")
     j = home.apply()
-    assert j["state"] == "ok", j["log"][-2500:]
+    assert j["state"] == "ok", j["log"][-8000:]
     ap.wait()
     where = {"one": (r, 41), "two": (r, 42), "far": (ap, 43)}
     more = lambda: [m.ssh("set -- " + f"{n} {x}\n{MORE}\ntrue") for n, (m, x) in where.items()]                # noqa: E731

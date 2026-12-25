@@ -108,6 +108,8 @@ class Home:
         while time.time() < end:
             j = self.api("GET", f"jobs/{job}?log=1", full=True)
             if j["state"] != "running":
+                if "has not come back" in j["log"]:
+                    j["log"] += "".join(m.why_silent() for m in (self.router, self.ap, self.sw) if m)
                 return j
             time.sleep(1)
         raise AssertionError("the apply never ends")
