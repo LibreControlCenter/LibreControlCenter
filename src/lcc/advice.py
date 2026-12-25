@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from . import backup
 from .load import load_site
 from .model import OPEN, Site
+from .unused import unused
 
 SHORT = 12
 # The start of what every list of passwords begins with.
@@ -70,7 +71,8 @@ def _elsewhere(site: Site) -> list[dict]:
 def add(app: FastAPI, ctl: Any) -> None:
     @app.get("/api/sites/{site}/advice")
     def of(site: str) -> list[dict]:
-        out = advice(load_site(ctl.site_dir(site), ctl.cfg.vault_password_file))
+        s = load_site(ctl.site_dir(site), ctl.cfg.vault_password_file)
+        out = advice(s) + unused(s, ctl.store(site))
         if not (ctl.cfg.ingress or ctl.cfg.demo):               # Home Assistant has backups of its own
             if (late := backup.late(ctl.data)):
                 out.append({"collection": "backup", "id": "", "what": "late", "text": f"The last backup was made {time.strftime('%Y-%m-%d %H:%M', time.localtime(late['at']))}."})

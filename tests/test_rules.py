@@ -9,11 +9,12 @@ from pathlib import Path
 import pytest
 
 from lcc import doc as sitedoc
-from lcc import health, lists, older, wireguard
+from lcc import health, lists, older, unused, wireguard
 from lcc.advice import advice
 from lcc.load import _rt, load_facts, load_site
 from lcc.model import Site
 from lcc.render import packages, render
+from lcc.store import Store
 
 DEMO = Path(__file__).parent.parent / "src" / "lcc" / "demo_site"
 VPN = {"name": "vpn", "address": "192.168.90.1/24", "endpoint": "x.example.org", "private_key": wireguard.keypair()[0],
@@ -234,3 +235,34 @@ def test_a_list_that_cannot_be_fetched_is_told(tmp_path):
     # One that is there and was fetched the day before yesterday still counts.
     assert said([{"name": "eu", "at": now - 2 * 86400, "why": "the server answers 500", "there": "ab"}]) == [(True, "")]
     assert said([{"name": "eu", "at": now - 9 * 86400, "why": "the server answers 500", "there": "ab"}]) == [(False, "the server answers 500")]
+
+
+# --- rules nobody uses ---------------------------------------------------------------------
+
+def test_a_rule_nobody_uses(tmp_path):
+    day, store = 86400, Store(tmp_path / "s.db")
+    net = load_site(DEMO).networks[0].name
+    s = Site.model_validate(listed(rule(id="old", name="Old", src=net), rule(id="busy", name="Busy", src=net), rule(id="no", name="No", src=net, target="REJECT"), rule(id="off", name="Off", src=net, enabled=0)))
+    ours = lambda: sorted(a["id"] for a in unused.unused(s, store) if a["id"] in ("old", "busy", "no", "off"))         # noqa: E731
+    count = lambda d, **n: unused.settle(s, store, dict.fromkeys(("Old", "Busy", "No", "Off"), 0) | n, 1000 * day + d * day)      # noqa: E731
+    count(0, Old=3)
+    for d in range(1, 90):
+        count(d, Busy=d % 7)
+    assert ours() == []
+    count(90, Busy=0)
+    assert ours() == ["old"] and "for 90 days" in next(a["text"] for a in unused.unused(s, store) if a["id"] == "old")
+    # Days on which nobody asked the router say nothing.
+    s2 = Site.model_validate(listed(rule(id="new", name="New", src=net)))
+    unused.settle(s2, store, {"New": 0}, 1000 * day)
+    unused.settle(s2, store, {"New": 0}, 1200 * day)
+    assert not [a for a in unused.unused(s2, store) if a["id"] == "new"]
+
+
+def test_another_rule_begins_anew(tmp_path):
+    day, store = 86400, Store(tmp_path / "s.db")
+    net = load_site(DEMO).networks[0].name
+    one, two, called = (Site.model_validate(listed(rule(id="r", src=net) | x)) for x in ({}, {"dest_port": 23}, {"name": "Other"}))
+    for d in range(95):
+        unused.settle(one, store, {"R1": 0}, 1000 * day + d * day)
+    left = lambda s: [a["id"] for a in unused.unused(s, store) if a["id"] == "r"]      # noqa: E731
+    assert left(one) == left(called) == ["r"] and left(two) == []

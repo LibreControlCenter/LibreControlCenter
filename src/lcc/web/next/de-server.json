@@ -169,6 +169,8 @@
   ["{0} still allows TKIP, which can be broken and also slows down the whole Wi-Fi.", "{0} erlaubt noch TKIP. Das lässt sich knacken und bremst das ganze WLAN."],
   ["{0} has no encryption. Anybody nearby can read along; OWE would prevent that without a password.", "{0} ist unverschlüsselt. In der Nähe kann jeder mitlesen; Enhanced Open verhindert das, ohne Passwort."],
   ["The rule {0} does not count for the VPN's devices in {1}: those are in {2}, and it is about {3}.", "Die Regel {0} gilt nicht für die VPN-Geräte in {1}: die sind in {2}, und es geht um {3}."],
+  ["Nobody has used the rule {0} for {1} days. What is not needed is better closed.", "Die Regel {0} hat seit {1} Tagen niemand benutzt. Was nicht gebraucht wird, ist besser zu."],
+  ["Nobody has used the port forward {0} for {1} days. What is not needed is better closed.", "Die Portweiterleitung {0} hat seit {1} Tagen niemand benutzt. Was nicht gebraucht wird, ist besser zu."],
   ["The password of {0} has only digits.", "Das Passwort von {0} besteht nur aus Ziffern."],
   ["The password of {0} repeats the same few characters.", "Das Passwort von {0} wiederholt dieselben wenigen Zeichen."],
   ["The password of {0} is made from a name that everybody can see.", "Das Passwort von {0} ist aus einem Namen gemacht, den alle sehen können."],

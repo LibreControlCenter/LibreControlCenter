@@ -48,7 +48,7 @@ from . import adopt as adoption
 from . import actions
 from . import doc as sitedoc
 from . import state
-from . import across, advice, agree, air, allowance, apart, attacks, backup, config, credentials, ddns, doors, drift, exits, figures, findings, firmware, inside, join, links, lists, logs, mesh, month, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, start, stolen, syslog, trial, vouchers
+from . import across, advice, agree, air, allowance, apart, attacks, backup, config, credentials, ddns, doors, drift, exits, figures, findings, firmware, inside, join, links, lists, logs, mesh, month, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, start, stolen, syslog, trial, unused, vouchers
 from .model import Connect
 from .monitor import Monitor
 from .store import Store
@@ -178,6 +178,8 @@ class Controller:
         signatures.settle(self, name, site, snaps, now)
         names.settle(self, site, now)
         lists.settle(self, name, site, snaps, now)
+        if (counted := (snaps.get(site.gateway.name) or {}).get("rules")) is not None:
+            unused.settle(site, self.store(name), counted, now)
         apart.settle(self, name, site, seen, snaps, now)
         doors.settle(self, name, site, seen, now)
 
