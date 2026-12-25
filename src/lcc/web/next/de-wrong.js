@@ -521,6 +521,25 @@ export const WRONG = [
   ["{0} port {1}: unknown network {2}", "{0} Anschluss {1}: unbekanntes Netzwerk {2}"],
   ["rule {0}: {1} names unknown client {2}", "Regel {0}: {1} nennt das unbekannte Gerät {2}"],
   [
+    "rule {0}: {1} dials in through the VPN and has no MAC address. Name it in src_ip",
+    "Regel {0}: {1} kommt über das VPN und hat keine MAC-Adresse. Es gehört in src_ip",
+  ],
+  ["rule {0}: {1} is in the VPN, so {2} has to be {3}", "Regel {0}: {1} ist im VPN, also muss {2} {3} sein"],
+  [
+    "{0}: names are only for what is allowed. What nobody should reach is blocked by its name in the DNS",
+    "{0}: Namen gibt es nur bei dem, was erlaubt wird. Was niemand erreichen soll, wird im DNS über seinen Namen gesperrt",
+  ],
+  [
+    "{0}: with names it needs dest, where the websites are",
+    "{0}: mit Namen braucht es dest, also wo die Webseiten sind",
+  ],
+  ["{0}: either names or {1}", "{0}: entweder Namen oder {1}"],
+  ["group {0}: {1} is how a device of the VPN is called", "Gruppe {0}: mit {1} fangen die Geräte im VPN an"],
+  [
+    "{0}: {1} has a device of the VPN in it, and only rules of the firewall know those",
+    "{0}: in {1} ist ein Gerät aus dem VPN, und die kennen nur die Regeln der Firewall",
+  ],
+  [
     "rule {0}: a port leads to one client, not to the group {1}",
     "Regel {0}: ein Port führt zu einem Gerät, nicht zur Gruppe {1}",
   ],

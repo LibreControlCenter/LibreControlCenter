@@ -59,7 +59,7 @@ def ssh_poll(site: Site, name: str, ssh: Ssh, control_dir: str, timeout: int = 2
         argv += ["-i", str(Path(ssh.key).expanduser())]
     want = {"probe": [str(a) for a in site.alerts.probe], "cut": True, "ddns": [f"{x.id}{six}" for x in site.ddns for six in (("", "_v6") if x.ipv6 else ("",))],
             "wg": [v.name for v in (site.vpn, site.links, *site.exits) if v],
-            **({"flows": [str(v.address.network.network_address + p.host) for v in [site.vpn] if v for p in v.peers]} if site.detection.connections else {})} if site.device(name).is_gateway else {}
+            **({"flows": [site.peer_ip(p) for p in (site.vpn.peers if site.vpn else [])]} if site.detection.connections else {})} if site.device(name).is_gateway else {}
     if login_wlans(site, name) or needs(site, name):
         want["logins"] = True
     want["now"] = round(time.time())

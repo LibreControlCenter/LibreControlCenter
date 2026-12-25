@@ -50,6 +50,13 @@ sites; the way back is in `docs/operating.md`, "A new version".
   routers and access points and the computer that LibreControlCenter runs on never are.
 - A message about a finding has its number with it (`finding`), so that whoever gets it can
   answer: isolate, or fine here (`/findings/<number>/fine`).
+- A rule of the firewall can name a device of the VPN, `@vpn:Phone`, and a group can have one as
+  a member, `vpn:Phone`. Until now a rule was about the whole VPN. If the device is removed, the
+  rules about it go too, so whoever gets its address next has none of its rights.
+- A rule can allow websites by their names: `dest_name: [example.org]` is that name and
+  everything below it. The router notes which addresses it answers with, so whoever asks another
+  DNS server does not get there. Sites that share an address are allowed together, and an
+  address that is not used stays for a day. Blocking goes through the names, not through such a rule.
 - Other programs can report a device, a virus scanner for example (`POST /findings`). Such a
   report alone is never sure.
 - The list of names that were looked up cannot fill the router's memory any more while the

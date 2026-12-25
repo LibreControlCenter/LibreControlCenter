@@ -169,12 +169,17 @@ class Banned(Strict):
         return value.lower()
 
 
+# How a device of the VPN is named where clients and groups are, `@vpn:Phone`. It
+# is often the same phone as a client, under the same name, with other rights.
+DIALS = "vpn:"
+
+
 class Group(Strict):
     """Clients that belong together: a person's, the children's, the cameras.
     A rule can name it like a client, `@kids`."""
     name: str = Field(pattern=r"^[^@\s]([^@\x00-\x1f\x7f]{0,38}[^@\s])?$")
     icon: str | None = Field(None, pattern=r"^[a-z]+$")
-    members: list[str] = []                # names of clients
+    members: list[str] = []                # names of clients, and `vpn:Phone` for a device of the VPN
 
 
 class Limit(Strict):
@@ -431,7 +436,34 @@ class _Ordered(Strict):
 
 
 class Rule(_Ordered):
-    pass
+    """Beside fw4's options `dest_name`: websites and everything below them,
+    `example.org`. The router notes the addresses it answers with."""
+
+    @classmethod
+    def allowed(cls) -> set[str]:
+        return RULE_KEYS | {"dest_name"}
+
+    @classmethod
+    def lists(cls) -> set[str]:
+        return RULE_LISTS | {"dest_name"}
+
+    @property
+    def names(self) -> list[str]:
+        v = self.options.get("dest_name") or []
+        return [_host(str(x)) for x in (v if isinstance(v, list) else [v])]
+
+    @model_validator(mode="after")
+    def _by_name(self):
+        if not self.names:
+            return self
+        if self.options.get("target") != "ACCEPT":
+            # Many sites share an address, and one that nobody asked us for is in no list.
+            raise ValueError(f"{self.id}: names are only for what is allowed. What nobody should reach is blocked by its name in the DNS")
+        if not self.options.get("dest"):
+            raise ValueError(f"{self.id}: with names it needs dest, where the websites are")
+        if other := {"dest_ip", "ipset"} & set(self.options):
+            raise ValueError(f"{self.id}: either names or {sorted(other)[0]}")
+        return self
 
 
 class Redirect(_Ordered):
@@ -1295,15 +1327,20 @@ class Site(Strict):
             if n.client is not None and n.client not in {c.name for c in self.clients}:
                 raise ValueError(f"name {n.name}: unknown client {n.client!r}")
         clients = {c.name for c in self.clients}
+        dialled = {f"{DIALS}{p.name}" for p in self.vpn.peers} if self.vpn else set()
         for g in self.groups:
             if g.name in clients or g.name in nets or sum(x.name == g.name for x in self.groups) > 1:
                 raise ValueError(f"group {g.name}: something else is already called that")
+            if g.name.startswith(DIALS):
+                raise ValueError(f"group {g.name}: {DIALS} is how a device of the VPN is called")
             for m in g.members:
-                if m not in clients:
+                if m not in clients | dialled:
                     raise ValueError(f"group {g.name}: unknown client {m!r}")
         people = clients | {g.name for g in self.groups}
 
         def known(who: str, what: str, network: bool = True) -> None:
+            if who.startswith(f"@{DIALS}") or who.startswith("@") and self.peers(who):
+                raise ValueError(f"{what}: {who[1:]} has a device of the VPN in it, and only rules of the firewall know those")
             if not (who.startswith("@") and who[1:] in people or network and who in nets):
                 raise ValueError(f"{what}: there is no {who.lstrip('@')!r}")
         for x in self.dns.special:
@@ -1358,9 +1395,15 @@ class Site(Strict):
             for key in ("src_ip", "dest_ip", "src_mac"):
                 v = r.options.get(key, [])
                 for item in v if isinstance(v, list) else [v]:
-                    if isinstance(item, str) and item.startswith("@") and item[1:] not in people:
+                    if not (isinstance(item, str) and item.startswith("@")):
+                        continue
+                    if item[1:] not in people | dialled:
                         raise ValueError(f"rule {r.id}: {key} names unknown client {item!r}")
-                    if isinstance(r, Redirect) and key != "src_mac" and isinstance(item, str) and item.startswith("@") and item[1:] not in clients:
+                    if key == "src_mac" and self.peers(item):
+                        raise ValueError(f"rule {r.id}: {item[1:]} dials in through the VPN and has no MAC address. Name it in src_ip")
+                    if item[1:] in dialled and r.options.get(key[:-3]) not in (self.vpn.name, "*"):
+                        raise ValueError(f"rule {r.id}: {item[1:]} is in the VPN, so {key[:-3]} has to be {self.vpn.name}")
+                    if isinstance(r, Redirect) and key != "src_mac" and item[1:] in people - clients:
                         raise ValueError(f"rule {r.id}: a port leads to one client, not to the group {item[1:]!r}")
         ids = [r.id for r in [*self.firewall.rules, *self.firewall.redirects]]
         if len(ids) != len(set(ids)):
@@ -1398,7 +1441,7 @@ class Site(Strict):
             seen[ip] = p.name
 
     def _exits(self, nets: set[str]) -> None:
-        people = {c.name for c in self.clients} | {g.name for g in self.groups}
+        people = {c.name for c in self.clients} | {g.name for g in self.groups if not self.peers(g.name)}
         tunnels = {v.name for v in (self.vpn, self.links) if v}
         for i, e in enumerate(self.exits):
             if e.name in nets | tunnels | TAKEN | {"lo", "loopback"} or e.name in {x.name for x in self.exits[:i]}:
@@ -1526,9 +1569,23 @@ class Site(Strict):
 
     def people(self, who: str) -> list[Client]:
         """The clients behind `@client` or `@group`."""
+        return [self.client(n) for n in self._behind(who) if not n.startswith(DIALS)]
+
+    def peers(self, who: str) -> list[VpnPeer]:
+        """The devices of the VPN behind `@vpn:peer` or `@group`."""
+        names = [n.removeprefix(DIALS) for n in self._behind(who) if n.startswith(DIALS)]
+        return [p for n in names for p in (self.vpn.peers if self.vpn else []) if p.name == n]
+
+    def _behind(self, who: str) -> list[str]:
         name = who.lstrip("@")
-        g = next((g for g in self.groups if g.name == name), None)
-        return [self.client(m) for m in g.members] if g else [self.client(name)]
+        return next((g.members for g in self.groups if g.name == name), [name])
+
+    def addresses(self, who: str) -> list[str]:
+        """Theirs, wherever they are."""
+        return [*(self.client_ip(c.name) for c in self.people(who)), *(self.peer_ip(p) for p in self.peers(who))]
+
+    def peer_ip(self, p: VpnPeer) -> str:
+        return str(self.vpn.address.network.network_address + p.host)
 
     def client_ip(self, name: str) -> str:
         c = self.client(name)

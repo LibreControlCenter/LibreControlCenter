@@ -32,6 +32,7 @@ const EXTRA = [
   "icmp_type",
   "limit",
   "ipset",
+  "dest_name",
   "mark",
   "extra",
   "start_time",

@@ -19,6 +19,7 @@ from . import __version__
 from .access import BACK as ACCOUNTS_BACK
 from .access import STEPS as ACCOUNTS
 from .db import back
+from .model import DIALS
 from .rollouts import OPEN
 from .store import BACK as SITE_BACK
 from .store import STEPS as SITE
@@ -104,6 +105,13 @@ def not_understood(raw: dict[str, Any], version: str) -> list[str]:
     """What a site file has that `version` would refuse, in words."""
     new = {p: words for v, paths in NEW.items() if number(v) > number(version) for p, words in paths.items()}
     out = [f"{where}: {new[path]}" for path, where in _said(raw) if path in new]
+    if number(version) < (0, 7, 0):
+        fw = raw.get("firewall") or {}
+        said = [(f"group {g['name']}", g.get("members") or []) for g in raw.get("groups") or []]
+        said += [(f"rule {r['id']}", [str(x).lstrip("@") for k in ("src_ip", "dest_ip") for x in (r.get(k) if isinstance(r.get(k), list) else [r.get(k)])])
+                 for r in [*(fw.get("rules") or []), *(fw.get("redirects") or [])]]
+        out += [f"rule {r['id']}: the names of websites" for r in fw.get("rules") or [] if r.get("dest_name")]
+        out += [f"{where}: a device of the VPN" for where, names in said if any(n.startswith(DIALS) for n in names)]
     if number(version) < (0, 5, 0):
         for n in raw.get("networks") or []:
             if ipaddress.ip_interface(str(n["address"])).network.prefixlen != 24:

@@ -51,6 +51,19 @@ def advice(site: Site) -> list[dict]:
             say(w, "encryption", f"{w.ssid} has no encryption. Anybody nearby can read along; OWE would prevent that without a password.")
         if not w.enterprise and w.encryption not in OPEN and w.encryption != "sae" and (why := easy(w.key, w.ssid, site.name)):
             say(w, "key", f"The password of {w.ssid} {why}.")
+    return out + _elsewhere(site)
+
+
+def _elsewhere(site: Site) -> list[dict]:
+    """A group with devices of the VPN in it, in a rule for another network."""
+    out = []
+    for r in site.firewall.rules:
+        for key in ("src", "dest"):
+            v = r.options.get(f"{key}_ip") or []
+            for who in v if isinstance(v, list) else [v]:
+                if str(who).startswith("@") and site.peers(who) and r.options.get(key) not in (site.vpn.name, "*"):
+                    out.append({"collection": "rules", "id": r.id, "what": f"{key}_ip",
+                                "text": f"The rule {r.options.get('name', r.id)} does not count for the VPN's devices in {who[1:]}: those are in {site.vpn.name}, and it is about {r.options.get(key) or 'the router'}."})
     return out
 
 

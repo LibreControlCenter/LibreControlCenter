@@ -2701,3 +2701,85 @@ def test_somebody_changes_the_router_past_us(home):
     said = tomorrow()
     assert len(said) == 1 and "firewall" in said[0] and "authorized_keys" in said[0], said
     assert tomorrow() == said                                   # once
+
+
+# Two who dial in, each in a place of its own. The way to the router is the router itself.
+DIALS = r"""set -e; modprobe wireguard; i=0
+for conf in /tmp/dial1 /tmp/dial2; do i=$((i + 1))
+	ip netns add d$i; ip link add dial$i type wireguard; grep -vE '^(Address|DNS)' $conf | sed 's/^Endpoint = .*/Endpoint = 127.0.0.1:51820/' > /tmp/dial.set; wg setconf dial$i /tmp/dial.set
+	ip link set dial$i netns d$i; ip netns exec d$i ip addr add $(sed -n 's/^Address = \([0-9./]*\).*/\1/p' $conf) dev dial$i; ip netns exec d$i ip link set dial$i up; ip netns exec d$i ip route add default dev dial$i
+done; rm /tmp/dial.set $conf"""
+
+
+def test_a_rule_for_one_who_dials_in(home):
+    """A rule names a device of the VPN, or a group with it. The other one that dials in does not get there, and nobody does once the device is gone."""
+    r = home.router
+    home.api("POST", "/vpn", {"endpoint": f"{vm.LAN}.1", "port": 51820})
+    for i, name in enumerate(("Phone", "Laptop"), 1):
+        r.ssh(f"cat > /tmp/dial{i}", given=home.api("POST", "/vpn/peers", {"name": name})["config"])
+    fw = home.api("GET", "")["firewall"]
+    home.api("PUT", "/sections/firewall", fw | {"forwardings": [f for f in fw["forwardings"] if f["src"] != "vpn"]})
+    rule = {"name": "In", "src": "vpn", "dest": "things", "proto": "tcp", "dest_port": 80, "target": "ACCEPT"}
+
+    def reaches(who: str | None) -> list[bool]:
+        if who:
+            home.api("POST", "/changes", {"message": "lab", "ops": [{"op": "put", "collection": "rules", "key": "in", "value": rule | {"src_ip": [who]}}]})
+        j = home.apply()
+        assert j["state"] == "ok", j["log"][-1500:]
+        return ["page 3" in r.ssh(f"ip netns exec d{i} ping -c 2 -W 2 10.77.10.1 >/dev/null; ip netns exec d{i} uclient-fetch -T 3 -q -O - http://10.77.20.33/", check=False) for i in (1, 2)]
+    assert home.apply()["state"] == "ok"
+    r.ssh(BESIDE)
+    r.ssh(DIALS)
+    assert reaches("@vpn:Phone") == [True, False], r.ssh("wg show; nft list chain inet fw4 forward_vpn; logread | tail -20", check=False)
+    home.api("POST", "/changes", {"message": "lab", "ops": [{"op": "put", "collection": "groups", "key": "far", "value": {"name": "far", "members": ["vpn:Laptop"]}}]})
+    assert reaches("@far") == [False, True]
+    vpn = home.api("GET", "")["vpn"]
+    home.api("PUT", "/sections/vpn", vpn | {"peers": vpn["peers"][:1]})
+    assert reaches(None) == [False, False]
+
+
+def test_a_rule_for_a_website(home):
+    """Somebody who may reach nothing gets to a website by its name, also after the firewall has started anew, and also with a DNS of its own."""
+    r, (host, port) = home.router, home.net.url.removeprefix("http://").strip("/").split(":")
+    r.ssh(BESIDE)
+    r.ssh(f"dnsmasq -C /dev/null --no-resolv --no-hosts --listen-address=127.0.0.9,127.0.0.10 --bind-interfaces --address=/good.example/{host} --address=/good.example/2001:db8::7 --local-ttl=3000 -x /tmp/there.pid")
+    dns = (home.api("GET", "").get("dns") or {}) | {"servers": ["127.0.0.9"], "https": [], "rebind_allow": ["good.example"]}
+    home.api("PUT", "/sections/dns", dns)
+    first = home.api("GET", "")["firewall"]["rules"][0]["id"]
+    home.api("POST", "/changes", {"message": "lab", "ops": [{"op": "put", "collection": "rules", "key": "site", "before": first, "value": {
+        "name": "Site", "src": "things", "dest": "wan", "proto": "tcp", "dest_name": ["good.example"], "target": "ACCEPT"}}]})
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
+    gets = lambda: "ok" in r.ssh(f"ip netns exec k3 uclient-fetch -T 2 -q -O - {home.net.url}", check=False)     # noqa: E731
+    asks = lambda: r.ssh("ip netns exec k3 nslookup -type=a www.good.example 10.77.20.1", check=False)           # noqa: E731
+    log = lambda: r.ssh("nft list ruleset | grep -A9 'set to_site'; nft list chain inet fw4 forward; nft list chain inet fw4 forward_things; grep -h nftset /var/etc/dnsmasq.conf*; ps w | grep [d]nsmasq; logread | tail -15", check=False)      # noqa: E731
+
+    def until(what, seconds: float = 15):
+        end = time.time() + seconds
+        while not (got := what()) and time.time() < end:
+            time.sleep(1)
+        return got
+    r.ssh("sleep 3; nft flush set inet fw4 to_site_4")
+    assert not gets()
+    r.ssh("killall -HUP dnsmasq; sleep 1")
+    assert host in asks() and gets(), log()
+    # Used, so it stays: what is left of its day begins anew.
+    left = lambda: r.ssh("nft list set inet fw4 to_site_4 | grep -o 'expires [0-9hms]*'")                       # noqa: E731
+    r.ssh("sleep 3")
+    old = left()
+    assert gets() and left() != old and left() > old, (old, left())
+    r.ssh("fw4 -q reload")
+    assert gets(), log()
+    r.ssh("fw4 -q restart")
+    assert until(gets), log()
+    r.ssh("/etc/init.d/dnsmasq restart; fw4 -q restart")
+    assert until(gets), log()
+    home.api("PUT", "/sections/dns", dns | {"special": [{"who": "things", "servers": ["127.0.0.10"]}]})
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
+    r.ssh("sleep 3; nft flush set inet fw4 to_site_4; killall -HUP dnsmasq; sleep 1")
+    assert not gets()
+    assert host in asks() and gets(), log()
+    assert "2001:db8::7" in r.ssh("nslookup -type=aaaa good.example 127.0.0.1 >/dev/null; nft list set inet fw4 to_site_6"), log()
+    # A lock that somebody keeps would stop every later start.
+    assert r.ssh("flock -n /var/run/fw4.lock echo free").strip() == "free"

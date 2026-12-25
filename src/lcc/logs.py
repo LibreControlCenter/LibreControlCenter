@@ -282,6 +282,7 @@ def story(site: Site, store: Store, live: dict, snaps: dict[str, dict], since: i
         names |= dict.fromkeys(c.all_macs, c.name)
         if c.network and c.host:
             here[site.client_ip(c.name)] = c.name
+    here |= {site.peer_ip(p): p.name for p in (site.vpn.peers if site.vpn else [])}
     wlans = {w.ssid: w.id for w in (site.wifi.wlans if site.wifi else [])}
     air = {(d, w.get("iface")): (wlans.get(w.get("ssid"), w.get("ssid") or ""), {"2g": "2.4 GHz", "5g": "5 GHz", "6g": "6 GHz"}.get(str(w.get("band")), str(w.get("band") or "")))
            for d, s in snaps.items() for w in s.get("wifi") or []}

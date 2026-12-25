@@ -15,6 +15,8 @@ from typing import Any
 
 from ruamel.yaml.comments import CommentedMap, CommentedSeq, TaggedScalar
 
+from .model import DIALS
+
 # name → (path in the document, key field)
 COLLECTIONS: dict[str, tuple[tuple[str, ...], str]] = {
     "networks": (("networks",), "name"),
@@ -211,12 +213,7 @@ def rename(doc: Any, collection: str, key: str, new: str) -> None:
             _swap(who, f"@{key}", f"@{new}")
         for g in _list(doc, "groups") if collection == "clients" else []:
             _swap(g.get("members"), key, new)
-        for _, r in _named(doc):
-            for f in ("src_ip", "dest_ip", "src_mac"):
-                if isinstance(r.get(f), list):
-                    _swap(r[f], f"@{key}", f"@{new}")
-                elif r.get(f) == f"@{key}":
-                    r[f] = f"@{new}"
+        _named_anew(doc, key, new)
         if collection == "groups":
             return
         if ha.get("client") == key:
@@ -257,6 +254,44 @@ def rename(doc: Any, collection: str, key: str, new: str) -> None:
                 if spec.get("untagged") == key:
                     spec["untagged"] = new
                 _swap(spec.get("tagged"), key, new)
+
+
+def _dialled(doc: Any, new: Any) -> None:
+    """The devices of the VPN are a part of its section. Who has another name now
+    gets it in groups and rules too, and who is gone leaves them: another one
+    would get the address, and with it what was allowed to the first."""
+    after = {p["public_key"]: p["name"] for p in (new or {}).get("peers") or []}
+    todo = [(p["name"], after.get(p["public_key"])) for p in (doc.get("vpn") or {}).get("peers") or []]
+    for was, name in [(w, n) for w, n in todo if w != n]:
+        old = f"{DIALS}{was}"
+        if name is None:
+            _gone(doc, old)
+            for g in _list(doc, "groups"):
+                _swap(g.get("members"), old, None)
+        else:
+            _named_anew(doc, old, f"{DIALS}{name}")
+            for g in _list(doc, "groups"):
+                _swap(g.get("members"), old, f"{DIALS}{name}")
+
+
+def _named_anew(doc: Any, key: str, new: str) -> None:
+    for _, r in _named(doc):
+        for f in ("src_ip", "dest_ip", "src_mac"):
+            if isinstance(r.get(f), list):
+                _swap(r[f], f"@{key}", f"@{new}")
+            elif r.get(f) == f"@{key}":
+                r[f] = f"@{new}"
+
+
+def _gone(doc: Any, key: str) -> None:
+    for coll, r in _named(doc):
+        for f in ("src_ip", "dest_ip", "src_mac"):
+            v = r.get(f)
+            if v == f"@{key}" or (isinstance(v, list) and list(v) == [f"@{key}"]):
+                remove(doc, coll, r["id"])      # it was only about this one
+                break
+            if isinstance(v, list):
+                _swap(v, f"@{key}", None)
 
 
 def remove(doc: Any, collection: str, key: str) -> None:
@@ -316,14 +351,7 @@ def remove(doc: Any, collection: str, key: str) -> None:
             _swap(who, f"@{key}", None)
         for g in _list(doc, "groups") if collection == "clients" else []:
             _swap(g.get("members"), key, None)
-        for coll, r in _named(doc):
-            for f in ("src_ip", "dest_ip", "src_mac"):
-                v = r.get(f)
-                if v == f"@{key}" or (isinstance(v, list) and list(v) == [f"@{key}"]):
-                    remove(doc, coll, r["id"])      # it was only about this client
-                    break
-                if isinstance(v, list):
-                    _swap(v, f"@{key}", None)
+        _gone(doc, key)
         names = ((doc.get("dns") or {}).get("names") or []) if collection == "clients" else []
         for i in reversed([i for i, n in enumerate(names) if n.get("client") == key]):
             del names[i]
@@ -361,6 +389,8 @@ def apply(doc: Any, ops: list[dict]) -> None:
                 fwd = (doc.get("firewall") or {}).get("forwardings") or []
                 for i in reversed([i for i, f in enumerate(fwd) if name in (f["src"], f["dest"])]):
                     del fwd[i]
+                if what == "vpn":
+                    _dialled(doc, None)
                 doc.pop(what, None)
             case other:
                 raise ValueError(f"unknown change {other!r}")
@@ -369,6 +399,8 @@ def apply(doc: Any, ops: list[dict]) -> None:
 def set_section(doc: Any, section: str, value: Any) -> None:
     if section not in SECTIONS:
         raise KeyError(f"no section {section!r}")
+    if section == "vpn":
+        _dialled(doc, value)
     if value is None:
         doc.pop(section, None)
         return

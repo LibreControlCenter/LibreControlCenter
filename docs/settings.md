@@ -116,7 +116,7 @@ A rule can name it like a client, `@kids`.
 |---|---|---|---|
 | `name` | text | must |  |
 | `icon` | text |  |  |
-| `members` | list of text |  | names of clients |
+| `members` | list of text |  | names of clients, and `vpn:Phone` for a device of the VPN |
 
 ## Banned
 
@@ -534,7 +534,10 @@ A switch, an access point of another make, ... that may ask ours.
 
 ## Rule
 
-`id` is a short name of its own. Beside it stand the options of OpenWrt's firewall, with the same meaning as there: `dest`, `enabled`, `extra`, `family`, `ipset`, `limit`, `limit_burst`, `log`, `log_limit`, `mark`, `name`, `src`, `start_date`, `start_time`, `stop_date`, `stop_time`, `target`, `utc_time`, and as a list or a single one `dest_ip`, `dest_port`, `icmp_type`, `monthdays`, `proto`, `src_ip`, `src_mac`, `src_port`, `weekdays`.
+Beside fw4's options `dest_name`: websites and everything below them,
+`example.org`. The router notes the addresses it answers with.
+
+`id` is a short name of its own. Beside it stand the options of OpenWrt's firewall, with the same meaning as there: `dest`, `enabled`, `extra`, `family`, `ipset`, `limit`, `limit_burst`, `log`, `log_limit`, `mark`, `name`, `src`, `start_date`, `start_time`, `stop_date`, `stop_time`, `target`, `utc_time`, and as a list or a single one `dest_ip`, `dest_name`, `dest_port`, `icmp_type`, `monthdays`, `proto`, `src_ip`, `src_mac`, `src_port`, `weekdays`.
 
 ## Redirect
 
