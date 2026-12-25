@@ -28,6 +28,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # The virtual routers as they are before the tests: two minutes on each machine.
+      # Not the one that is stopped while it runs (ready-*), which wants the same processor.
+      - if: startsWith(matrix.part, 'lab')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/lcc-lab/id_lab*
+            ~/.cache/lcc-lab/openwrt-*.img
+            ~/.cache/lcc-lab/base-*.qcow2
+            ~/.cache/lcc-lab/ap-*.qcow2
+            ~/.cache/lcc-lab/switch-*.qcow2
+          key: ${{ matrix.part }} ${{ hashFiles('tests/lab/vm.py', 'src/lcc/__init__.py', 'src/lcc/ansible/bootstrap.yml', '.github/workflows/whole.yaml') }}
       - name: What it needs
         run: |
           uv venv --quiet --python 3.13 ../venv
@@ -49,4 +61,6 @@ jobs:
           LCC_PART=$share PATH="$(dirname "$PYTHON"):$PATH" tools/gate.sh "$part"
       - name: What it said
         if: always()
-        run: tail -n 150 ~/.local/state/lcc-gate/*.log
+        run: |
+          tail -n 150 ~/.local/state/lcc-gate/*.log
+          free -m; df -h / | tail -n 1; sudo dmesg | grep -iE 'out of memory|oom|killed' | tail -n 5 || true
