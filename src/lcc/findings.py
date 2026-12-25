@@ -137,7 +137,8 @@ def _called(c: dict, ip: str) -> str:
 
 def fine(site: Site, f: dict) -> bool:
     """Whether the site says that this is meant to be so."""
-    return any(x.kind == f["kind"] and x.who in (None, f["whose"], f["ip"]) and x.what in (None, f["subject"]) for x in site.detection.fine)
+    its = next((m for c in site.clients if f["whose"] in (m := site.macs_of(c))), [])       # a phone with another address today
+    return any(x.kind == f["kind"] and x.who in (None, f["whose"], f["ip"], *its) and x.what in (None, f["subject"]) for x in site.detection.fine)
 
 
 def _same(h: dict) -> tuple:
@@ -268,7 +269,7 @@ def add(app: FastAPI, ctl: Any) -> None:
         s, mac, now = ctl.running(site), mac.lower(), time.time()
         if not MAC.match(mac):
             raise ValueError(f"{mac!r} is not a MAC address")
-        c = next((c for c in ctl.monitor.live(site, s)["clients"] if c["mac"] == mac), None) or {"mac": mac, "name": next((x.title or x.name for x in s.clients if mac in x.all_macs), None)}
+        c = next((c for c in ctl.monitor.live(site, s)["clients"] if c["mac"] == mac), None) or {"mac": mac, "name": next((x.title or x.name for x in s.clients if mac in s.macs_of(x)), None)}
         store = ctl.store(site)
         ctl.monitor.watch.tell(s, ctl.monitor.logs.reported(s, store, report(c, " ".join(by.split()), " ".join(what.split()), now), now), now)
         return {"reported": True}

@@ -137,6 +137,7 @@ ROUTES = {
     "POST /api/sites/{site}/who": "everyday",
     "POST /api/sites/{site}/isolated": "everyday",
     "DELETE /api/sites/{site}/isolated/{mac}": "everyday",
+    "POST /api/sites/{site}/moves": "everyday",          # as they may give a client another address
     "POST /api/sites/{site}/more": "everyday",
     "POST /api/sites/{site}/credentials": "everyday",
     "GET /api/sites/{site}/vouchers": "everyday",

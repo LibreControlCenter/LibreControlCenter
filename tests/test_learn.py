@@ -108,6 +108,21 @@ def test_a_name_that_was_known_only_later(world):
     assert x["to"] == [] and x["doors"] == ["tcp 8883"] and x["names"] == ["mqtt.example.net"]
 
 
+def test_under_a_new_address(world):
+    """It is still the same device, but a rule with names goes by the address in the settings."""
+    world.site._learned = {world.c.name: ["02:22:22:22:22:22"]}
+    by_ip = {world.ip: {"mac": "02:22:22:22:22:22", "ip": world.ip}}
+    learn.look(world.site, world.store, {world.ip: {"api.example.com": [1, 0, 0, 0]}}, {world.ip: {"tcp 9.9.9.77 443": [0, 4000]}}, {"9.9.9.77"}, set(), by_ip, NOW)
+    assert learn.noted(world.store)[world.mac]["names"] == ["api.example.com"]
+    assert not any("new MAC address" in x for x in world.rules()["but"])
+
+    def moves(d):
+        next(c for c in d["clients"] if c["name"] == world.c.name)["mac"] = "02:00:00:00:00:99"
+        next(w for w in d["wifi"]["wlans"] if w["id"] == "visitors")["network"] = world.c.network
+    site = edit_site(world.folder, moves)
+    assert any("new MAC address" in x for x in learn.proposal(site, "02:00:00:00:00:99", learn.noted(world.store)[world.mac])["but"])
+
+
 def test_nobody_answered(world):
     learn.look(world.site, world.store, {world.ip: {"gone.example.com": [3, 0, 3, 0], "ads.example.com": [2, 2, 0, 0]}}, {world.ip: {"tcp 9.9.9.77 443": [2, 4000, 4001]}},
                set(), set(), {world.ip: {"mac": world.mac}}, NOW)

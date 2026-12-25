@@ -264,6 +264,7 @@ const DID = {
   "PUT /api/sites/{site}/secrets/{name}": tr("Password set"),
   "DELETE /api/sites/{site}/secrets/{name}": tr("Password removed"),
   "POST /api/sites/{site}/who": tr("Client let in, paused or banned"),
+  "POST /api/sites/{site}/moves": tr("Client recognised under a new address, or not"),
   "POST /api/sites/{site}/more": tr("More internet time given"),
   "POST /api/sites/{site}/vouchers": tr("Vouchers made"),
   "DELETE /api/sites/{site}/vouchers/{ident}": tr("Voucher taken back"),

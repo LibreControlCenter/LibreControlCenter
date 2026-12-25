@@ -1706,6 +1706,21 @@ class Site(Strict):
     def peer_ip(self, p: VpnPeer) -> str:
         return str(self.vpn.address.network.network_address + p.host)
 
+    @property
+    def movers(self) -> list[Client]:
+        """Who can be known by a password of its own, whatever MAC address it
+        comes with (lcc.moves)."""
+        wlans = [w for w in self.wifi.wlans if w.ppsk] if self.wifi else []
+        nets = {w.network for w in wlans}
+        return [c for c in self.clients if c.network in nets or any(w.assign_network for w in wlans)]
+
+    _learned: dict[str, list[str]] = PrivateAttr(default_factory=dict)     # client → addresses (lcc.moves)
+
+    def macs_of(self, c: Client) -> list[str]:
+        """All it is known by, with what was learned since. For whoever looks
+        at what happens; what is written to a device goes by `all_macs`."""
+        return [*c.all_macs, *self._learned.get(c.name, ())]
+
     def client_ip(self, name: str) -> str:
         c = self.client(name)
         net = self.network(c.network).address.network

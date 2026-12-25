@@ -63,20 +63,20 @@ def noted(store: Store, now: float) -> dict[str, dict]:
 
 
 def macs_of(site: Site, mac: str) -> list[str]:
-    return next((c.all_macs for c in site.clients if mac in c.all_macs), [mac])
+    return next((all_ for c in site.clients if mac in (all_ := site.macs_of(c))), [mac])
 
 
 def never(ctl: Any, name: str, site: Site, asks: str | None = None) -> dict[str, str]:
     """MAC → why it is never isolated. `asks`: the address of whoever wants it."""
     snaps = ctl.monitor.snaps(name)
     seen = ctl.monitor.live(name, site)["clients"]
-    out = {m: "it is on the list of those that never are" for who in site.detection.never for c in site.people(who) for m in c.all_macs}
+    out = {m: "it is on the list of those that never are" for who in site.detection.never for c in site.people(who) for m in site.macs_of(c)}
     if asks:
         out |= {m: "you are using it right now" for c in seen if c.get("ip") == asks for m in macs_of(site, c["mac"])}
     here = {x["asker"] for x in snaps.values() if x.get("asker")}
     out |= {m: "LibreControlCenter runs on it" for c in seen if c.get("ip") in here for m in macs_of(site, c["mac"])}
     if ha := site.integrations.homeassistant:
-        out |= {m: "Home Assistant runs on it" for m in site.client(ha.client).all_macs}
+        out |= {m: "Home Assistant runs on it" for m in site.macs_of(site.client(ha.client))}
     return out | {nd["mac"].lower(): "it is one of your own devices" for s in snaps.values() for nd in (s.get("netdevs") or {}).values() if nd.get("mac")}
 
 
@@ -86,7 +86,7 @@ def isolate(ctl: Any, name: str, site: Site, mac: str, seconds: int, by: Any = N
     if why := never(ctl, name, site, asks).get(mac):
         raise ValueError(f"this device is never isolated: {why}")
     c = next((c for c in ctl.monitor.live(name, site)["clients"] if c["mac"] == mac), {})
-    who = next((x.title or x.name for x in site.clients if mac in x.all_macs), None) or c.get("hostname") or (finding or {}).get("who") or mac
+    who = next((x.title or x.name for x in site.clients if mac in site.macs_of(x)), None) or c.get("hostname") or (finding or {}).get("who") or mac
     with store.lock:
         have = noted(store, now)
         if mac not in have and len(have) >= MOST:

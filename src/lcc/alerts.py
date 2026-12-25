@@ -103,16 +103,17 @@ class Watch:
         store.note("state:" + what, "good")
         return "good", float((was or "bad 0").split()[1])
 
-    def look(self, site: Site, store: Store, view: dict, new: list[str], first: bool, now: float | None = None) -> list[dict]:
+    def look(self, site: Site, store: Store, view: dict, new: list[str], first: bool, now: float | None = None, late: list[dict] = []) -> list[dict]:
         """Events of this poll. `view` is what the page gets, `new` the MACs
-        never seen before, `first` whether this is the first look at all."""
+        never seen before, `first` whether this is the first look at all,
+        `late` who was new at the last one and is only told now."""
         now, out = now or time.time(), []
 
         def event(kind, text, level="info", who=None, at=now, **data):
             out.append(store.event(kind, text, level, who, at, **data))
         if not first:
-            for c in view["clients"]:
-                if c["mac"] in new and not c["known"]:
+            for c in [*late, *(c for c in view["clients"] if c["mac"] in new)]:
+                if not c["known"]:
                     who = c.get("hostname") or c["mac"]
                     if c.get("login"):
                         who = f"{who}, with the {'password' if c['login']['kind'] == 'password' else 'login'} of {c['login']['name']},"

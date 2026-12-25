@@ -6,7 +6,7 @@
 LIST=/etc/lcc/credentials
 umask 077
 [ -f "$LIST" ] || : > "$LIST"
-use() { flock /var/run/lcc-credentials.lock ucode /etc/lcc/credentials.uc; }
+use() { flock /var/run/lcc-credentials.lock ucode /etc/lcc/credentials.uc; [ ! -f /etc/lcc/moves.uc ] || ucode /etc/lcc/moves.uc; }
 case "$1" in
 take)  cat > "$LIST.new" && mv "$LIST.new" "$LIST" || { rm -f "$LIST.new"; exit 1; }      # no space left: the old list stays
        use && echo done ;;

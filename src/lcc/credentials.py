@@ -29,7 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from fastapi import Body, FastAPI, Request
-from . import actions, people, pki
+from . import actions, moves, people, pki
 
 from .model import USER, Network, Site, Wlan
 
@@ -64,7 +64,7 @@ def login_wlans(site: Site, device: str | None = None) -> list[Wlan]:
 
 
 def needs(site: Site, device: str) -> bool:
-    return bool(ppsk_wlans(site, device) or own_wlans(site, device)) or site.device(device).asks_own or site.own_radius and site.device(device).is_gateway
+    return bool(ppsk_wlans(site, device) or own_wlans(site, device)) or site.device(device).asks_own or (site.own_radius or bool(site.movers)) and site.device(device).is_gateway
 
 
 # --- what the devices get ------------------------------------------------------------
@@ -141,6 +141,8 @@ def listing(site: Site, device: str, creds: list[dict], store: Any = None) -> st
     if own or site.device(device).asks_own:
         out += [f"eap wifi_{w.id}_{b}" for w in own for b in w.bands]
         out += [f"user {u['until']} {_vlan(site, u)} {_mark(u)} {u['name']}" for u in users]
+    if site.movers and site.device(device).is_gateway and store is not None:
+        out += moves.listing(site, store, creds)
     if site.own_radius and site.device(device).is_gateway and store is not None:
         ca = authority(store, site)
         for name, text in (("ca.pem", ca["cert"] + _crl(store, ca)), ("server.pem", _server(store, site, ca)), ("users", _users(site, users))):
@@ -246,12 +248,25 @@ def learn(store: Any, site: Site, lists: dict[str, str]) -> tuple[int, int]:
             elif was["key"] != it.get("key", was["key"]) or was["until"] != int(until):
                 store.put_credential(was | it | {"until": int(until)})
                 new += 1
+    _learn_moves(store, site, lists, now)
     # Gone is what every device that has a say does not have.
     said = {c["id"] for dev in lists for c in _on(site, dev, list(have.values()))}
     gone = [c for i, c in have.items() if i in said and i not in here]
     for c in gone:
         drop(store, c, now)
     return new, len(gone)
+
+
+def _learn_moves(store: Any, site: Site, lists: dict[str, str], now: int) -> None:
+    names, have, rows = {c.name for c in site.clients}, {x["mac"] for x in store.learned()}, []
+    creds = {c["id"]: c for c in store.credentials()}
+    for line in (x for text in lists.values() for x in text.splitlines()):
+        w = line.split(" ")
+        if w[0] == "mine" and len(w) == 3 and w[2] in names and w[1] in creds and not creds[w[1]]["client"]:
+            store.put_credential(creds[w[1]] | {"client": w[2]})
+        elif w[0] in ("is", "not") and len(w) > 2 and w[2] in names and w[1] not in have:
+            rows.append({"mac": w[1], "client": w[2], "how": w[3] if w[0] == "is" and w[3] in moves.HOWS else "not", "at": now, "last": now, "says": ""})
+    store.put_learned(rows)
 
 
 def _on(site: Site, device: str, creds: list[dict]) -> list[dict]:
@@ -480,8 +495,9 @@ def add(app: FastAPI, ctl: Any) -> None:
 
     @app.patch("/api/sites/{site}/credentials/{cid}")
     def change(site: str, cid: str, name: str | None = Body(None), minutes: int | None = Body(None, ge=0, le=5256000),
-               network: str | None = Body(None)) -> dict:
-        """`minutes` counts from now; `network` "" is the Wi-Fi's own."""
+               network: str | None = Body(None), client: str | None = Body(None)) -> dict:
+        """`minutes` counts from now; `network` "" is the Wi-Fi's own;
+        `client` whose password it is, "" nobody's in particular."""
         s = load(site)
         with ctl.credentials_lock:
             c = find(site, cid)
@@ -493,8 +509,14 @@ def add(app: FastAPI, ctl: Any) -> None:
                 c["until"] = until(minutes)
             if network is not None:
                 c |= where(s, network)
+            if client is not None:
+                if client and (c["kind"] != "password" or client not in {x.name for x in s.movers}):
+                    raise ValueError("only a known client of a Wi-Fi with individual passwords can have one")
+                c["client"] = client
+                # Said once, it stays: the next poll does not guess again.
+                ctl.store(site).note(f"crowd:{cid}", "" if client else "1")
             ctl.store(site).put_credential(c)
-        return {k: c[k] for k in ("id", "name", "until", "network")} | {"failed": send(ctl, site, s)}
+        return {k: c[k] for k in ("id", "name", "until", "network", "client")} | {"failed": send(ctl, site, s)}
 
     @app.delete("/api/sites/{site}/credentials/{cid}")
     def revoke(site: str, cid: str, request: Request) -> dict:

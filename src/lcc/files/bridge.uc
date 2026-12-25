@@ -9,17 +9,34 @@ import * as fs from 'fs';
 const cfg = json(fs.readfile('/etc/lcc/bridge.json'));
 const base = `${cfg.prefix}/${cfg.host}`;
 const CLIENTS = '/etc/lcc/clients.json';
+const MOVES = ['/etc/lcc/credentials', '/var/run/lcc-moves'];      // and under which other addresses (lcc-moves.uc)
 let known = {}, read = null;               // mac → {name, net}
+let same = {};                             // mac → the client's own one, which it is reported under
 
 // Who is known changes often, and never with a restart: whoever watches the
 // Wi-Fi has a say in who gets in.
 function read_clients() {
-	let st = fs.stat(CLIENTS), is = st ? `${st.inode} ${st.mtime} ${st.size}` : '';
+	let is = join(' ', map([CLIENTS, ...MOVES], (p) => { let st = fs.stat(p); return st ? `${st.inode} ${st.mtime} ${st.size}` : '-'; }));
 	if (is == read)
 		return null;
 	read = is;
 	let was = known;
 	try { known = json(fs.readfile(CLIENTS) || '{}'); } catch (e) { read = null; return null; }
+	// Only by a password of its own: a name alone brings nobody home.
+	let nets = {}, first = {}, not = {};
+	same = {};
+	for (let mac, c in known)
+		nets[c.name] = c.net, first[c.name] ??= mac;
+	for (let path in MOVES)
+		for (let l in split(fs.readfile(path) ?? '', '\n')) {
+			let w = split(l, ' ');
+			if (w[0] == 'not')
+				not[w[1]] = w[2];
+			let mac = w[0] == 'is' && w[3] != 'name' ? w[1] : length(w) == 4 && match(w[0], /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/) ? w[0] : null;
+			let name = w[0] == 'is' ? w[2] : w[1];
+			if (mac && !known[mac] && nets[name] && not[mac] != name)
+				known[mac] = { name, net: nets[name] }, same[mac] = first[name];
+		}
 	return filter(keys(known), (mac) => was[mac]?.name != known[mac].name);
 }
 
@@ -113,12 +130,9 @@ function client_payload(mac, state, ifname) {
 	};
 }
 
-function client_joined(mac, ifname, announce) {
-	mac = lc(mac);
-	let was = present[mac];
-	present[mac] = ifname;
-	publish(`client/${mac_id(mac)}`, client_payload(mac, 'home', ifname), true);
-	if (announce && !was) {
+function tell(mac, ifname, announce) {
+	publish(`client/${mac_id(same[mac] ?? mac)}`, client_payload(mac, 'home', ifname), true);
+	if (announce) {
 		let p = client_payload(mac, 'home', ifname);
 		publish('event/connect', p, false);
 		if (!p.known && p.net in cfg.report_unknown)
@@ -126,11 +140,30 @@ function client_joined(mac, ifname, announce) {
 	}
 }
 
+function client_joined(mac, ifname, announce) {
+	mac = lc(mac);
+	let was = present[mac];
+	present[mac] = ifname;
+	announce = announce && !was;
+	// Maybe one of ours under a new address: lcc-moves hears of it at the same time.
+	if (!known[mac] && match(mac, /^.[26ae]/) && fs.access('/etc/lcc/moves.uc'))
+		uloop.timer(1500, () => {
+			read_clients();
+			if (present[mac])
+				tell(mac, present[mac], announce);
+		});
+	else
+		tell(mac, ifname, announce);
+}
+
 function client_left(mac) {
 	mac = lc(mac);
 	let ifname = present[mac];
 	delete present[mac];
-	publish(`client/${mac_id(mac)}`, client_payload(mac, 'not_home', ifname), true);
+	let own = same[mac] ?? mac;
+	// It may be here under another address by now.
+	if (!length(filter(keys(present), (m) => (same[m] ?? m) == own)))
+		publish(`client/${mac_id(own)}`, client_payload(mac, 'not_home', ifname), true);
 }
 
 let sub = null;
@@ -266,14 +299,16 @@ function poll_counters() {
 log('started');
 publish('status', 'online', true);
 for (let mac in read_clients() ?? [])
-	publish(`client/${mac_id(mac)}`, client_payload(mac, 'not_home', null), true);
+	if (!same[mac])
+		publish(`client/${mac_id(mac)}`, client_payload(mac, 'not_home', null), true);
 resync();
 poll_counters();
 
 uloop.interval(30000, () => resync());
 uloop.interval(5000, () => {
 	for (let mac in read_clients() ?? [])
-		publish(`client/${mac_id(mac)}`, client_payload(mac, present[mac] ? 'home' : 'not_home', present[mac]), true);
+		if (present[mac] || !same[mac] && !length(filter(keys(present), (m) => same[m] == mac)))
+			publish(`client/${mac_id(same[mac] ?? mac)}`, client_payload(mac, present[mac] ? 'home' : 'not_home', present[mac]), true);
 });
 uloop.interval(cfg.counter_interval * 1000, () => poll_counters());
 uloop.run();

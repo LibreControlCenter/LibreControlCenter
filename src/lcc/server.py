@@ -48,7 +48,7 @@ from . import adopt as adoption
 from . import actions
 from . import doc as sitedoc
 from . import state
-from . import across, advice, agree, air, allowance, apart, apps, attacks, backup, config, credentials, ddns, doors, drift, exits, figures, findings, firmware, inside, join, learn, links, lists, logs, mesh, month, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, signed_in, start, stolen, syslog, trial, unused, vouchers
+from . import across, advice, agree, air, allowance, apart, apps, attacks, backup, config, credentials, ddns, doors, drift, exits, figures, findings, firmware, inside, join, learn, links, lists, logs, mesh, month, moves, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, signed_in, start, stolen, syslog, trial, unused, vouchers
 from .model import Connect
 from .monitor import Monitor
 from .store import Store
@@ -120,6 +120,8 @@ class Controller:
         self._stores_lock = threading.Lock()
         self._facts_lock = threading.Lock()
         self.credentials_lock = threading.RLock()
+        self.together: dict[tuple[str, str], float] = {}      # since when two are here with one password
+        self.now = time.time
         self.sim = None
         poll = None
         if cfg.demo:
@@ -136,9 +138,9 @@ class Controller:
         self.company = oidc.Company(oidc.read(cfg.oidc)) if cfg.oidc else None
         self.accounts.by_company = bool(self.company)
         self.monitor = Monitor(self.site_names,
-                               lambda n: load_site(self.site_dir(n), cfg.vault_password_file),
+                               lambda n: moves.overlay(load_site(self.site_dir(n), cfg.vault_password_file), self.store(n)),
                                self.busy_devices, cfg.ssh, cfg.monitor_interval, poll, self.store,
-                               daily=self.daily, onward=self.pass_on, settle=self.after_poll)
+                               daily=self.daily, onward=self.pass_on, settle=self.after_poll, moved=self.moved)
         self.signatures = signatures.Signatures(None if cfg.demo else self.data)
         self.monitor.refused = self.signatures.said
         self.lists = self.monitor.lists = lists.Lists(None if cfg.demo else self.data)
@@ -170,6 +172,10 @@ class Controller:
             job = self._busy.get(site)
             return set(job.devices) if job else set()
 
+    def moved(self, name: str, site: Site, seen: dict, snaps: dict[str, dict], now: float) -> list[dict]:
+        with self.credentials_lock:
+            return moves.take(self, name, site, seen, snaps, now)
+
     def after_poll(self, name: str, site: Site, seen: dict, snaps: dict[str, dict], now: float) -> None:
         if any(x.minutes for x in site.limits):
             allowance.settle(self, name, site, snaps, now)
@@ -192,7 +198,7 @@ class Controller:
     def running(self, name: str) -> Site:
         """The site as it is right now: with another router, if one has taken over."""
         site = load_site(self.site_dir(name), self.cfg.vault_password_file)
-        return site.stood_in(keep=True) if site.spare and self.store(name).note("standing") == site.spare.name else site
+        return moves.overlay(site.stood_in(keep=True) if site.spare and self.store(name).note("standing") == site.spare.name else site, self.store(name))
 
     def site_dir(self, name: str) -> Path:
         d = self.cfg.sites / name
@@ -901,6 +907,7 @@ def create_app(cfg: Config) -> FastAPI:
     apps.add(app, ctl)
     allowance.add(app, ctl)
     credentials.add(app, ctl)
+    moves.add(app, ctl)
     vouchers.add(app, ctl)
     attacks.add(app, ctl)
     findings.add(app, ctl)
@@ -1008,7 +1015,7 @@ def create_app(cfg: Config) -> FastAPI:
             return {"enabled": False}
         if now:
             ctl.monitor.look_again(site)
-        s = load_site(ctl.site_dir(site), cfg.vault_password_file)
+        s = moves.overlay(load_site(ctl.site_dir(site), cfg.vault_password_file), ctl.store(site))
         return {"enabled": True, "credentials": credentials.listed(ctl, site, s), "copy": ctl.copy(site), "allowance": allowance.today(ctl.store(site), s), "isolated": apart.listed(ctl, site, s), "open_findings": findings.waiting(s, ctl.store(site))} | ctl.monitor.live(site, s)
 
     @app.get("/api/sites/{site}/history")
@@ -1091,6 +1098,9 @@ def create_app(cfg: Config) -> FastAPI:
             if e.args and e.args[0] in ("collection", "key", "value", "to", "section"):
                 raise ValueError(f"a change is missing {e.args[0]!r}") from None
             raise
+        for o in ops:                      # what was learned of it goes with it
+            if o.get("op") == "rename" and o.get("collection") == "clients":
+                ctl.store(site).renamed(o["key"], o["to"])
         return {"commit": r["commit"]}
 
     @app.put("/api/sites/{site}/{collection}/{key}")

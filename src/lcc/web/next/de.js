@@ -516,6 +516,7 @@ export default {
   "client": "Client",
   "Client isolation": "Clients trennen",
   "Client let in, paused or banned": "Client zugelassen, pausiert oder gesperrt",
+  "Client recognised under a new address, or not": "Client unter neuer Adresse erkannt oder nicht",
   "Client limit": "Höchstzahl Clients",
   "Clients": "Clients",
   "clients": "Clients",
