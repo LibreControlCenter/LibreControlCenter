@@ -18,11 +18,11 @@ import {
   useState,
 } from "./base.js";
 import { netOf, strangers } from "./map.js";
-import { firewallOps, list } from "./net.js";
+import { checkSite, firewallOps, list } from "./net.js";
 import { Day } from "./parts.js";
 import { membersOf } from "./people.js";
 import { More } from "./rules.js";
-import { tr } from "./lang.js";
+import { loc, tr } from "./lang.js";
 
 export const zones = (router) => [
   ...places().map((n) => [n.name, netName(n.name)]),
@@ -49,7 +49,7 @@ export const saveFirewall = (change, message) =>
     return firewallOps(doc, next);
   }, message);
 
-const who = (v) => String(v).replace(/^@/, "");
+const who = (v) => String(v).replace(/^@(vpn:)?/, "");
 
 const isMac = (v) => /^([0-9a-f]{2}:){5}/i.test(v),
   hostOf = (mac) =>
@@ -73,6 +73,198 @@ export const checkPort = (v) => {
 };
 
 const one = (l) => (l.length ? l : undefined);
+
+// --- countries and lists from outside ---------------------------------------------------
+
+const COUNTRIES =
+    "AD AE AF AG AI AL AM AO AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BW BY BZ CA CD CF CG CH CI CK CL CM CN CO CR CU CV CW CY CZ DE DJ DK DM DO DZ EC EE EG ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GT GU GW GY HK HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SI SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(
+      " ",
+    ),
+  names = new Intl.DisplayNames([loc], { type: "region" }),
+  country = (c) => names.of(c) || c,
+  countries = COUNTRIES.map((c) => [c, country(c)]).sort((a, b) => a[1].localeCompare(b[1], loc));
+
+// Lists made here for a rule start with this name, and go when no rule has them any more.
+const OURS = "from_";
+// One made for a rule that is not saved yet is in no document.
+/** @type {Record<string, any>} */
+const fresh = {};
+const known = (doc = store.doc) => (doc.firewall || {}).lists || [];
+const lists = () => [...known(), ...Object.values(fresh).filter((l) => !known().some((k) => k.name === l.name))];
+const listOf = (name) => lists().find((l) => l.name === name) || {};
+
+export const listWords = (name) => {
+  const l = listOf(name);
+  return list(l.countries).length ? list(l.countries).map(country).join(", ") : l.title || name;
+};
+
+const short = (s) => {
+  let h = 5381;
+  for (const c of s) h = (h * 33 + c.charCodeAt(0)) >>> 0;
+  return h.toString(36);
+};
+
+// The list for just this: one that is there, or a new one with the change that makes it.
+/** @returns {[string, any[]]} */
+const listFor = (same, name, value) => {
+  const have = known().find(same);
+  if (have) return [have.name, []];
+  fresh[name] = { name, ...value };
+  return [name, [{ op: "put", collection: "lists", key: name, value: fresh[name] }]];
+};
+const ofCountries = (codes) => {
+  const key = (l) => [...list(l)].sort().join("_").toLowerCase(),
+    k = key(codes);
+  return listFor((l) => key(l.countries) === k, OURS + (k.length <= 20 ? k : `${codes.length}_${short(k)}`), {
+    countries: codes,
+  });
+};
+const ofAddress = (url) => {
+  const host = new URL(url).hostname;
+  return listFor((l) => l.url === url, `${OURS}${host.replace(/[^a-z0-9]+/g, "_").slice(0, 24)}_${short(url)}`, {
+    title: host,
+    url,
+  });
+};
+
+// What takes away the lists made here that only this rule had, now that it is `value`, or gone.
+export const unlisted = (doc, id, value = {}) => {
+  const uses = (r) => [...list(r.src_list), ...list(r.dest_list)],
+    { rules = [], redirects = [] } = doc.firewall || {},
+    all = [...rules, ...redirects],
+    others = all.filter((r) => r.id !== id).flatMap(uses);
+  return [...new Set(all.filter((r) => r.id === id).flatMap(uses))]
+    .filter((n) => n.startsWith(OURS) && ![...others, ...uses(value)].includes(n))
+    .map((key) => ({ op: "remove", collection: "lists", key }));
+};
+
+// Which part of the internet a rule is about, on one side of it.
+const partOf = (r, side) =>
+  side === "dest" && list(r.dest_name).length
+    ? "names"
+    : r[side + "_list"]
+      ? list(listOf(r[side + "_list"]).countries).length
+        ? "countries"
+        : "list"
+      : list(r[side + "_ip"]).length
+        ? "addresses"
+        : "all";
+
+// Everything, or only websites, countries, a list or addresses. Another kind counts with
+// its first entry: until then the rule stays as it is, or it would be for everything.
+function Outside({ side, r, patch, label, all, hint, only }) {
+  const is = partOf(r, side),
+    [how, setHow] = useState(/** @type {string | null} */ (null)),
+    now = how || is,
+    of = (v) => (is === v ? r[side + (v === "names" ? "_name" : v === "addresses" ? "_ip" : "_list")] : undefined);
+  const set = async (key, v, ops) => {
+    if (v && !v.length)
+      throw new Error(
+        side === "src"
+          ? tr("Then anybody could come in. Pick “anybody” above if that is meant.")
+          : tr("Then it would be for everything. Pick “everything” above if that is meant."),
+      );
+    await patch({ ...cleared(side), ...(key ? { [side + key]: v } : {}) }, ops);
+  };
+  return (
+    html`
+      <${Choice}
+        label=${label}
+        value=${now}
+        options=${[
+          ["all", all],
+          ["names", tr("websites")],
+          ["countries", tr("countries")],
+          ["list", tr("a list")],
+          ["addresses", tr("addresses")],
+        ].filter(([v]) => v === now || !only || only.includes(v))}
+        hint=${hint}
+        onSave=${async (v) => {
+          if (v === "all" && is !== v) await set();
+          setHow(v);
+        }}
+      />
+      ${now !== "all" && now !== is && (
+        html`<p class="hint">Nothing has changed yet. It counts with the first one you add.</p>`
+      )}
+      ${now === "names" && (
+        html`<${Items}
+          label="These websites"
+          value=${list(of("names"))}
+          placeholder="example.org"
+          hint="With everything below them. Sites that share an address are allowed together."
+          check=${checkSite}
+          onSave=${(l) => set("_name", l)}
+        />`
+      )}
+      ${now === "countries" && (
+        html`<${Items}
+          label=${side === "src" ? tr("From these countries") : tr("In these countries")}
+          value=${list(listOf(of("countries")).countries)}
+          show=${country}
+          options=${countries}
+          placeholder="Pick a country"
+          hint="By the address, fetched once a day. A VPN makes anybody come from elsewhere."
+          onSave=${(l) => (l.length ? set("_list", ...ofCountries(l)) : set("_list", []))}
+        />`
+      )}
+      ${now === "list" && (
+        html`
+          ${lists().some((l) => l.url) && (
+            html`<${Pick}
+              label=${side === "src" ? tr("From this list") : tr("On this list")}
+              value=${of("list")}
+              options=${[
+                ...(of("list") ? [] : [[undefined, tr("choose")]]),
+                ...lists()
+                  .filter((l) => l.url)
+                  .map((l) => [l.name, `${l.title || l.name}, ${l.url.split("/").at(-1)}`]),
+              ]}
+              onSave=${(v) => v && set("_list", v, fresh[v] ? ofAddress(fresh[v].url)[1] : [])}
+            />`
+          )}
+          <${Field}
+            label="Add a list by its web address"
+            value=""
+            placeholder="https://example.org/list.txt"
+            hint="One network or address in each line. Fetched once a day."
+            onSave=${(v) => {
+              if (!v) return;
+              if (!/^https:\/\/[^\s/]+\.[^\s]{2,}$/.test(v))
+                throw new Error(tr("A web address that starts with https://."));
+              return set("_list", ...ofAddress(v));
+            }}
+          />
+        `
+      )}
+      ${now === "addresses" && (
+        html`<${Items}
+          label=${side === "src" ? tr("From these addresses") : tr("At these addresses")}
+          value=${list(of("addresses"))}
+          show=${shown}
+          placeholder="203.0.113.0/24"
+          check=${checkIp}
+          onSave=${(l) => set("_ip", l)}
+        />`
+      )}
+    `
+  );
+}
+const cleared = (side) =>
+  side === "src"
+    ? { src_list: undefined, src_ip: undefined }
+    : { dest_list: undefined, dest_ip: undefined, dest_name: undefined };
+
+// Whoever is signed in with a name and a password, whatever device it is.
+const userNames = () => [
+  ...new Set(((store.live || {}).credentials || []).filter((c) => c.kind !== "password").map((c) => c.name)),
+];
+const peerNames = (zone) => {
+  const v = store.doc.vpn;
+  return v && (zone === v.name || zone === "*")
+    ? list(v.peers).map((p) => ["@vpn:" + p.name, tr`${p.name}, over the VPN`])
+    : [];
+};
 
 // The networks somebody counts for: where it is, and what it is set up for. A
 // rule towards somebody holds the address it is set up for, so only that one.
@@ -134,7 +326,7 @@ export function RulePart({ part, r, patch, redirect }) {
     )
     .map((d) => d.slice(0, 3));
   const srcs = [...list(r.src_mac), ...list(r.src_ip)],
-    mac = (v) => v.startsWith("@") || /^([0-9a-f]{2}:){5}/i.test(v);
+    mac = (v) => (v.startsWith("@") && !v.startsWith("@vpn:")) || /^([0-9a-f]{2}:){5}/i.test(v);
   const setSrc = (l) =>
     patch({ src: zoneFor(r.src, l, r.dest), src_mac: one(l.filter(mac)), src_ip: one(l.filter((v) => !mac(v))) });
   if (part === "do")
@@ -157,19 +349,47 @@ export function RulePart({ part, r, patch, redirect }) {
           label="Which network"
           value=${r.src}
           options=${zones(!redirect)}
-          onSave=${(v) => patch({ src: v, src_mac: undefined, src_ip: undefined })}
+          onSave=${(v) =>
+            patch({ src: v, src_mac: undefined, src_ip: undefined, src_list: undefined, src_user: undefined })
+          }
         />
-        ${r.src !== "wan" && r.src && (
+        ${r.src !== "wan" && r.src && !list(r.src_user).length && (
           html`<${Items}
             label=${srcs.length ? tr("Only these") : tr("Everyone there, or only")}
             value=${srcs}
             show=${shown}
-            options=${people(r.src)}
+            options=${[...peerNames(r.src), ...people(r.src)]}
             placeholder="Pick a client"
             onSave=${setSrc}
           />`
         )}
-        ${ip || r.src === "wan" ? (
+        ${r.src !== "wan" &&
+          r.src &&
+          !redirect &&
+          r.target === "ACCEPT" &&
+          !srcs.length &&
+          !r.dest_list &&
+          !list(r.dest_name).length &&
+          userNames().length > 0 && (
+            html`<${Items}
+              label=${list(r.src_user).length ? tr("Only who is signed in as") : tr("Or only who is signed in as")}
+              value=${list(r.src_user)}
+              options=${userNames().map((u) => [u, u])}
+              placeholder="Pick a user"
+              hint="On whatever device. Up to half a minute after the login."
+              onSave=${(l) => patch({ src_user: one(l) })}
+            />`
+          )}
+        ${r.src === "wan" ? (
+          html`<${Outside}
+            side="src"
+            r=${r}
+            patch=${patch}
+            label="Who from there"
+            all=${tr("anybody")}
+            only=${["all", "countries", "list", "addresses"]}
+          />`
+        ) : ip ? (
           html`<${Items}
             label="From these addresses"
             value=${srcs.filter((v) => !v.startsWith("@"))}
@@ -178,9 +398,11 @@ export function RulePart({ part, r, patch, redirect }) {
             onSave=${(l) => setSrc([...srcs.filter((v) => v.startsWith("@")), ...l])}
           />`
         ) : (
-          html`<button type="button" class="link" onClick=${() => setIp(true)}>
-            By address or range
-          </button>`
+          !list(r.src_user).length && (
+            html`<button type="button" class="link" onClick=${() => setIp(true)}>
+              By address or range
+            </button>`
+          )
         )}
       `
     );
@@ -211,7 +433,7 @@ export function RulePart({ part, r, patch, redirect }) {
           label="Where"
           value=${r.dest}
           options=${zones(true)}
-          onSave=${(v) => patch({ dest: v, dest_ip: undefined })}
+          onSave=${(v) => patch({ dest: v, dest_ip: undefined, dest_name: undefined, dest_list: undefined })}
         />
         ${r.dest !== "wan" && r.dest && (
           html`<${Items}
@@ -223,7 +445,25 @@ export function RulePart({ part, r, patch, redirect }) {
             onSave=${(l) => patch({ dest: zoneFor(r.dest, l, r.src, true), dest_ip: one(l) })}
           />`
         )}
-        ${ip || r.dest === "wan" ? (
+        ${r.dest === "wan" ? (
+          html`<${Outside}
+            side="dest"
+            r=${r}
+            patch=${patch}
+            label="Which part of it"
+            all=${tr("everything")}
+            only=${["all", "names", "countries", "list", "addresses"].filter(
+              (v) =>
+                (v !== "names" || r.target === "ACCEPT") &&
+                (v === "all" || v === "addresses" || !list(r.src_user).length),
+            )}
+            hint=${
+              r.target === "ACCEPT"
+                ? ""
+                : tr("Websites are blocked in the DNS filter of a client, a group or a network.")
+            }
+          />`
+        ) : ip ? (
           html`<${Items}
             label="These addresses"
             value=${list(r.dest_ip).filter((v) => !v.startsWith("@"))}

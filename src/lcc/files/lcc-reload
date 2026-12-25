@@ -67,6 +67,41 @@ settle() {
 	done
 }
 
+# netifd only looks at this when a Wi-Fi comes up: one that is already on the
+# air would go on letting its people through to the other radio.
+apart() {
+	# shellcheck disable=SC2016
+	ucode -e 'let fs = require("fs"), u = require("uci").cursor();
+		for (let name, r in require("ubus").connect().call("network.wireless", "status") ?? {})
+			for (let i in r.interfaces ?? [])
+				for (let p in [i, ...(i.vlans ?? [])]) {
+					let f = `/sys/class/net/${p.ifname}/brport/isolated`, want = u.get("wireless", p.section, "bridge_isolate") == "1" ? "1" : "0";
+					if (p.ifname && p.section && fs.access(f) && trim(fs.readfile(f)) != want) fs.writefile(f, want);
+				}'
+}
+
+# Networks whose devices are apart (render.alone_nft). Who the router is, whoever is not
+# the router knows from its cable; until it says so again nobody would get through.
+alone() {
+	if [ -e /etc/lcc/alone.nft ]; then
+		r=$(sed -n 's/.* arp saddr ip \([0-9.]*\) add @router .*/\1/p' /etc/lcc/alone.nft | head -n 1)
+		if [ -n "$r" ]; then
+			ping -c 1 -W 2 "$r" >/dev/null 2>&1
+			m=$(ip neigh show "$r" | sed -n 's/.* lladdr \([0-9a-f:]*\) .*/\1/p' | head -n 1)
+			[ -z "$m" ] || nft add element bridge lcc_alone router "{ $m }"
+		fi
+	else
+		for t in bridge inet; do nft delete table $t lcc_alone 2>/dev/null; done
+	fi
+	# What the router answers for others with. The file only counts for a network that comes up.
+	for d in /proc/sys/net/ipv4/conf/br-lan.*; do
+		[ -e "$d/proxy_arp_pvlan" ] || continue
+		on=0 wait=80
+		grep -qs "\.${d##*/}\.proxy_arp_pvlan=1$" /etc/sysctl.d/21-lcc-alone.conf && on=1 wait=0
+		[ "$(cat "$d/proxy_arp_pvlan")" = $on ] || { echo $on > "$d/proxy_arp_pvlan"; echo $wait > "/proc/sys/net/ipv4/neigh/${d##*/}/proxy_delay"; }
+	done
+}
+
 # netifd does not see it when only who may dial in has changed: somebody who
 # was locked out would stay in until the next restart.
 peers() {
@@ -119,6 +154,9 @@ for svc in "$@"; do
 	hours)    /etc/init.d/lcc-hours enable; /etc/init.d/lcc-hours restart ;;
 	dial)     /etc/init.d/lcc-dial enable; /etc/init.d/lcc-dial restart ;;
 	intrusion) /etc/init.d/lcc-intrusion enable; /etc/init.d/lcc-intrusion restart ;;
+	apps)     /etc/init.d/lcc-apps enable; /etc/init.d/lcc-apps start ;;
+	lists)    /etc/init.d/lcc-lists enable; /etc/init.d/lcc-lists restart ;;
+	names)    /etc/init.d/lcc-names enable; /etc/init.d/lcc-names restart ;;
 	ports)    /etc/init.d/lcc-ports enable; /etc/init.d/lcc-ports restart ;;
 	stand)    /etc/init.d/lcc-stand enable; /etc/init.d/lcc-stand restart ;;
 	welcome)  /etc/init.d/lcc-welcome enable; /etc/init.d/lcc-welcome restart ;;
@@ -130,7 +168,12 @@ for svc in "$@"; do
 		pidof hostapd >/dev/null || /etc/init.d/wpad start
 		wifi reload ;;
 	dhcp)     names; if pidof odhcpd >/dev/null; then /etc/init.d/odhcpd reload; else /etc/init.d/odhcpd restart; fi ;;
-	firewall) fw4 -q reload; [ -e /etc/lcc/guard.nft ] || nft delete table bridge lcc 2>/dev/null ;;
+	firewall) fw4 -q reload; [ -e /etc/lcc/guard.nft ] || nft delete table bridge lcc 2>/dev/null
+		alone
+		# Lists of addresses that no rule names any more (lcc-sets): fw4 leaves them where they are.
+		[ -e /etc/lcc/sets ] || nft -t list table inet fw4 | sed -n 's/^\tcounter lcc_\(.*\)_\([0-9a-f]\{16\}\) {$/\1 \2/p' | while read -r l d; do
+			nft "delete counter inet fw4 lcc_${l}_$d; delete set inet fw4 list_${l}_4; delete set inet fw4 list_${l}_6"
+		done ;;
 	cut)      /etc/lcc/cut.sh reset ;;
 	rpcd)     /etc/init.d/rpcd reload; /etc/init.d/uhttpd restart ;;
 	avahi)    /etc/init.d/avahi-daemon restart ;;
@@ -144,10 +187,13 @@ for svc in "$@"; do
 			[ "$what" = file ] || continue
 			grep -qxF "file $name" /etc/lcc/own && continue
 			[ "$name" = /etc/init.d/lcc-credentials ] && { "$name" stop; "$name" disable; rm -f /etc/lcc/credentials /var/run/lcc-*.psk; }
-			case "$name" in /etc/init.d/lcc-hours | /etc/init.d/lcc-lines | /etc/init.d/lcc-dial | /etc/init.d/lcc-intrusion | /etc/init.d/lcc-stand) "$name" stop; "$name" disable ;;
+			case "$name" in /etc/init.d/lcc-hours | /etc/init.d/lcc-lines | /etc/init.d/lcc-dial | /etc/init.d/lcc-intrusion | /etc/init.d/lcc-lists | /etc/init.d/lcc-names | /etc/init.d/lcc-stand) "$name" stop; "$name" disable ;;
 			/etc/init.d/lcc-ports) "$name" stop; "$name" disable; ucode /etc/lcc/ports.uc stop ;;
 			/etc/init.d/lcc-welcome) "$name" stop; "$name" disable; rm -f /etc/lcc/vouchers /etc/lcc/vouchers.used ;; esac
 			[ "$name" = /etc/lcc/radius/radiusd.conf ] && rm -rf /etc/lcc/radius
+			[ "$name" = /etc/lcc/sets ] && rm -rf /etc/lcc/sets.d
+			[ "$name" = /etc/lcc/apps ] && rm -rf /etc/lcc/apps.d /tmp/lcc-apps
+			[ "$name" = /etc/init.d/lcc-apps ] && "$name" disable
 			rm -f "$name"
 			case "$name" in
 			/etc/nftables.d/*) fw4 -q reload ;;
@@ -173,7 +219,7 @@ for svc in "$@"; do
 	*)        echo "unknown: $svc" >> "$LOG" ;;
 	esac >> "$LOG" 2>&1
 	# What comes next builds on them.
-	case "$svc" in network) settle 6 ;; wireless) settle 30 ;; esac
+	case "$svc" in network) settle 6 ;; wireless) settle 30; apart >> "$LOG" 2>&1 ;; esac
 done
 
 echo "$(date +%T) done" >> "$LOG"

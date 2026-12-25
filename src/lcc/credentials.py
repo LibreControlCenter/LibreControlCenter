@@ -31,7 +31,7 @@ from typing import Any
 from fastapi import Body, FastAPI, Request
 from . import actions, people, pki
 
-from .model import Network, Site, Wlan
+from .model import USER, Network, Site, Wlan
 
 SH = "/etc/lcc/credentials.sh"
 PUSH = f"[ -x {SH} ] || {{ echo 'not there yet'; exit 9; }}; {SH} take"
@@ -40,7 +40,6 @@ KINDS = {"password": "password", "login": "login", "certificate": "certificate"}
 LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"
 MOST = {"password": 200, "login": 2000, "certificate": 2000}      # hostapd tries every password
 NAME = re.compile(r"^[^\x00-\x1f\x7f]{1,40}\Z")
-USER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}\Z")
 PASSWORD = re.compile(r"^[\x21-\x7e]([\x20-\x7e]{6,61}[\x21-\x7e])\Z")
 CERT_DAYS = 1825                       # the end somebody asks for is kept by the RADIUS server
 

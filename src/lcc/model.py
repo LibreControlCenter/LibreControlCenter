@@ -16,7 +16,7 @@ import ipaddress
 import re
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from .ddns import SERVICES, needs_zone
 
@@ -87,6 +87,9 @@ class Network(Strict):
     zone: Zone = Zone()
     # Whom nobody here knows yet: gets in, or waits until somebody says yes.
     new_devices: Literal["in", "wait"] = "in"
+    # Whether its devices reach each other: directly, not at all, or only through the
+    # router, where the zone's `forward` and the rules from the network to itself count.
+    apart: Literal["off", "on", "rules"] = "off"
     welcome: Welcome | None = None
     title: Title | None = None
     color: str | None = Field(None, pattern=r"^#[0-9a-f]{6}$")
@@ -102,6 +105,10 @@ class Network(Strict):
     @property
     def router_ip(self) -> str:
         return str(self.address.ip)
+
+    @property
+    def split(self) -> bool:
+        return self.apart != "off"
 
     @property
     def pool(self) -> tuple[ipaddress.IPv4Address, ipaddress.IPv4Address] | None:
@@ -169,12 +176,17 @@ class Banned(Strict):
         return value.lower()
 
 
+# How a device of the VPN is named where clients and groups are, `@vpn:Phone`. It
+# is often the same phone as a client, under the same name, with other rights.
+DIALS = "vpn:"
+
+
 class Group(Strict):
     """Clients that belong together: a person's, the children's, the cameras.
     A rule can name it like a client, `@kids`."""
     name: str = Field(pattern=r"^[^@\s]([^@\x00-\x1f\x7f]{0,38}[^@\s])?$")
     icon: str | None = Field(None, pattern=r"^[a-z]+$")
-    members: list[str] = []                # names of clients
+    members: list[str] = []                # names of clients, and `vpn:Phone` for a device of the VPN
 
 
 class Limit(Strict):
@@ -235,7 +247,7 @@ class Wlan(Strict):
     encryption: Encryption = "sae-mixed"
     key: str = ""                          # of the password ones
     hidden: bool = False
-    isolate: bool = False                  # clients do not reach each other
+    isolate: bool = False                  # clients do not reach each other, except from one access point to another
     ieee80211w: int | None = None          # protected management frames: 0 off, 1 can, 2 must
     # 802.11r/k/v. With 802.1X only k and v: r would let somebody whose login
     # was revoked walk on to the next access point.
@@ -421,6 +433,18 @@ class _Ordered(Strict):
                 raise ValueError(f"{self.id}: {k} takes one value, not {len(v)}")
         return self
 
+    @model_validator(mode="after")
+    def _one_set(self):
+        # fw4 looks into one set for each rule.
+        if self.lists_of and ("ipset" in self.options or len(self.lists_of) > 1):
+            raise ValueError(f"{self.id}: a rule can have one list")
+        return self
+
+    @property
+    def lists_of(self) -> dict[str, str]:
+        """Which list it has for which end."""
+        return {k.removesuffix("_list"): str(v[0] if isinstance(v, list) else v) for k in ("src_list", "dest_list") if (v := self.options.get(k))}
+
     @classmethod
     def allowed(cls) -> set[str]:
         return RULE_KEYS
@@ -430,18 +454,94 @@ class _Ordered(Strict):
         return RULE_LISTS
 
 
+USER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}\Z")        # who signs in with 802.1X
+
+
 class Rule(_Ordered):
-    pass
+    """Beside fw4's options `dest_name`: websites and everything below them,
+    `example.org`. The router notes the addresses it answers with. `src_list` or
+    `dest_list`: one of the `lists`. `src_user`: who is signed in with one of these
+    users of the site's own RADIUS server, at the Wi-Fi or at a port. Only to allow:
+    it counts up to half a minute later, and as long as the controller is there."""
+
+    @classmethod
+    def allowed(cls) -> set[str]:
+        return RULE_KEYS | {"dest_name", "src_list", "dest_list", "src_user"}
+
+    @classmethod
+    def lists(cls) -> set[str]:
+        return RULE_LISTS | {"dest_name", "src_user"}
+
+    @property
+    def names(self) -> list[str]:
+        v = self.options.get("dest_name") or []
+        return [_host(str(x)) for x in (v if isinstance(v, list) else [v])]
+
+    @property
+    def users(self) -> list[str]:
+        v = self.options.get("src_user") or []
+        return [str(x) for x in (v if isinstance(v, list) else [v])]
+
+    @model_validator(mode="after")
+    def _by_user(self):
+        if not self.users:
+            return self
+        for x in self.users:
+            if not USER.match(x):
+                raise ValueError(f"{self.id}: {x!r} is not the name of a user")
+        if self.options.get("target") != "ACCEPT":
+            raise ValueError(f"{self.id}: users are only for what is allowed. Whoever should reach less gets a network of their own with the login")
+        if not self.options.get("src"):
+            raise ValueError(f"{self.id}: with users it needs src, the network they are in")
+        if other := {"src_mac", "ipset", "dest_name", "src_list", "dest_list"} & set(self.options):
+            raise ValueError(f"{self.id}: either users or {sorted(other)[0]}")
+        return self
+
+    @model_validator(mode="after")
+    def _by_name(self):
+        if not self.names:
+            return self
+        if self.options.get("target") != "ACCEPT":
+            # Many sites share an address, and one that nobody asked us for is in no list.
+            raise ValueError(f"{self.id}: names are only for what is allowed. What nobody should reach is blocked by its name in the DNS")
+        if not self.options.get("dest"):
+            raise ValueError(f"{self.id}: with names it needs dest, where the websites are")
+        if other := {"dest_ip", "ipset", "src_list", "dest_list"} & set(self.options):
+            raise ValueError(f"{self.id}: either names or {sorted(other)[0]}")
+        return self
 
 
 class Redirect(_Ordered):
+    """Beside fw4's options `src_list`: one of the `lists`, for who may come in."""
+
     @classmethod
     def allowed(cls) -> set[str]:
-        return REDIRECT_KEYS
+        return REDIRECT_KEYS | {"src_list"}
 
     @classmethod
     def lists(cls) -> set[str]:
         return REDIRECT_LISTS
+
+
+class AddressList(Strict):
+    """Addresses that rules can name: countries, or a list that somebody publishes.
+    Fetched every day. Private ones and those of the site's own networks are left out."""
+    name: str = Field(max_length=40)
+    title: Title | None = None
+    url: str | None = Field(None, pattern=r"^https://[^\s\x00-\x1f]{4,500}$")        # one network or address in each line
+    countries: list[Annotated[str, Field(pattern=r"^[A-Z]{2}$")]] = Field([], max_length=60)    # two letters each
+
+    _check_name = field_validator("name")(_name)
+
+    @model_validator(mode="after")
+    def _one(self):
+        if bool(self.url) == bool(self.countries):
+            raise ValueError(f"list {self.name}: give it an address or countries")
+        return self
+
+    @property
+    def sources(self) -> list[str]:
+        return [self.url] if self.url else sorted(set(self.countries))
 
 
 class Forwarding(Strict):
@@ -453,8 +553,15 @@ class Firewall(Strict):
     forwardings: list[Forwarding] = []
     rules: list[Rule] = []
     redirects: list[Redirect] = []
+    lists: list[AddressList] = Field([], max_length=20)
     log: bool = True                       # every connection that is refused
     only_our_dhcp: bool = False            # somebody else's answers do not get from port to port
+
+    @property
+    def used(self) -> list[AddressList]:
+        """The lists that a rule names."""
+        names = {n for r in [*self.rules, *self.redirects] for n in r.lists_of.values()}
+        return [x for x in self.lists if x.name in names]
 
 
 # --- Services ------------------------------------------------------------------
@@ -484,11 +591,38 @@ class DnsName(Strict):
         return self
 
 
+Category = Literal["adult", "ai", "dating", "gambling", "gaming", "messenger", "piracy", "shopping", "social", "streaming"]
+APP = "app:"                               # in `priority`: an app, not a client or a network
+
+
 class DnsFor(Strict):
-    """Different answers for one client, group or network."""
+    """Different answers for one client, group or network. The closest one counts:
+    a client's own, else its group's, else its network's. What is blocked comes
+    from the closest one that says something about it."""
     who: str                               # "@client", "@group" or a network
     ads: bool = True                       # block ads for it, when they are blocked
     servers: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []   # asked for it instead of `Dns.servers`
+    # What it is not to reach, by the names of it: apps as in AdGuard's list
+    # (youtube, tiktok), kinds of websites, and names with everything below them.
+    # Known DNS servers and VPNs that lead around it are blocked as well. A VPN
+    # that nobody knows gets through, and what is open already stays open.
+    apps: list[Annotated[str, Field(pattern=r"^[a-z0-9_]{1,40}$")]] = Field([], max_length=200)
+    categories: list[Category] = []
+    blocked: list[Annotated[str, AfterValidator(_host)]] = Field([], max_length=500)
+    allowed: list[Annotated[str, AfterValidator(_host)]] = Field([], max_length=500)    # of those, these all the same
+    open: bool = False                     # nothing is blocked, though it is for the group or the network
+
+    @property
+    def filters(self) -> bool:
+        return bool(self.apps or self.categories or self.blocked)
+
+    @model_validator(mode="after")
+    def _but(self):
+        if self.allowed and not self.filters:
+            raise ValueError(f"dns: {self.who.lstrip('@')} has names that are allowed, and nothing is blocked")
+        if self.open and self.filters:
+            raise ValueError(f"dns: {self.who.lstrip('@')} is either open or has something blocked")
+        return self
 
 
 class Dns(Strict):
@@ -558,6 +692,80 @@ class Intrusion(Strict):
     cuts off what is sure enough."""
     mode: Literal["off", "watch", "block"] = "off"
     ignore: list[int] = Field([], max_length=500)          # numbers of rules that are wrong here
+    # From snort.org, for its much longer list of rules. It stays with the controller.
+    key: str | None = Field(None, pattern=r"^[0-9A-Za-z]{20,80}$")
+    between: bool = False                  # also looks at what goes from one of our networks to another
+
+    @model_validator(mode="after")
+    def _between(self):
+        # A rule cuts off wherever it finds something, and nobody knows yet how often it is wrong in here.
+        if self.between and self.mode == "block":
+            raise ValueError("intrusion: between the own networks there is only `watch`, not `block`")
+        return self
+
+
+class Fine(Strict):
+    """Something that was found and is meant to be like that here: it is still
+    noted, but nobody is told and nothing is done about it."""
+    kind: Literal["malware", "attack", "address", "login", "dhcp", "air", "scan", "access", "upload", "router", "decoy", "name", "made-up", "hidden", "own-dns", "calls", "many", "mail", "opened", "report"]
+    who: str | None = None                 # the MAC or the address of a device; without it, everybody
+    what: str | None = Field(None, max_length=200)         # the number of a rule, the name of a list, a device: what the finding is about
+    note: str | None = Field(None, max_length=200)
+
+    @field_validator("who")
+    @classmethod
+    def _who(cls, value):
+        if value is None or MAC.match(value):
+            return value and value.lower()
+        try:
+            return str(ipaddress.ip_address(value))
+        except ValueError:
+            raise ValueError(f"{value!r} is neither a MAC nor an address") from None
+
+
+def _web_address(value: str) -> str:
+    if not re.match(r"^https?://\S+\Z", value):
+        raise ValueError(f"{value!r} is not a web address")
+    return value
+
+
+class Detection(Strict):
+    """What is looked for besides, and what becomes of the findings (findings.py)."""
+    # Addresses that nobody has, best one in each network, outside of what is given out. The
+    # router answers for them and refuses everything. Whoever knocks there is looking around.
+    decoys: list[ipaddress.IPv4Address] = Field([], max_length=50)
+    # Look at the names that all networks look up: whether they stand on a list of dangerous
+    # ones, or look like malware that searches for its server or hides data in them. Nothing
+    # of that is kept but what was found; `history.names` is what keeps them.
+    names: bool = False
+    # Lists of dangerous names, one in each line. The controller fetches them once a day.
+    lists: list[str] = Field(["https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.mini-onlydomains.txt"], max_length=10)
+    # Look at who is connected with whom, in all networks: a device that calls an address like
+    # clockwork though no name led there (that needs `names` as well, for a day), one that tries
+    # the same port at many addresses, one that brings mail to many servers itself. Nothing of
+    # that is kept but what was found.
+    connections: bool = False
+    # Networks whose devices are asked once a week which ports they offer. A port that was not
+    # open the last time is told. The router only connects and hangs up again, at some hundred
+    # ports; still, leave out networks with machines that must not be disturbed.
+    ports: list[str] = Field([], max_length=200)
+    # A device with a finding that is sure is isolated by itself, for so many hours. It may be
+    # the wrong one, so first say here who never is, best also the device you look at this with.
+    isolate: Literal["off", "sure"] = "off"
+    hours: int = Field(24, ge=1, le=720)
+    never: list[str] = Field([], max_length=200)           # "@client" or "@group"
+    fine: list[Fine] = Field([], max_length=500)
+    # "Test the detection" asks this server for a harmless page. Any that answers without
+    # encryption will do, also one of your own on the internet.
+    test: str = Field("http://example.com", pattern=r"^http://[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
+
+    _check_lists = field_validator("lists")(lambda v: [_web_address(x) for x in v])
+
+    @model_validator(mode="after")
+    def _somebody_stays(self) -> Detection:
+        if self.isolate != "off" and not self.never:
+            raise ValueError("detection: before devices are isolated by themselves, `never` has to name one that never is")
+        return self
 
 
 class AdBlocking(Strict):
@@ -570,13 +778,7 @@ class AdBlocking(Strict):
 
     _check_domains = field_validator("allowed", "blocked")(lambda v: [_host(x) for x in v])
 
-    @field_validator("lists")
-    @classmethod
-    def _lists(cls, value):
-        for v in value:
-            if not re.match(r"^https?://\S+\Z", v):
-                raise ValueError(f"{v!r} is not a web address")
-        return value
+    _check_lists = field_validator("lists")(lambda v: [_web_address(x) for x in v])
 
 
 class Route(Strict):
@@ -701,7 +903,7 @@ class History(Strict):
     log_days: int = Field(30, ge=1, le=1100)       # the devices' own logs
 
 
-EventKind = Literal["new", "away", "line", "box", "load", "attack", "firmware", "time", "applied", "login", "air", "outside", "backup", "dhcp", "agree"]
+EventKind = Literal["new", "away", "line", "box", "load", "attack", "firmware", "time", "applied", "login", "air", "outside", "backup", "dhcp", "agree", "blind"]
 
 
 CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"
@@ -749,7 +951,7 @@ class Alerts(Strict):
     address, e.g. a webhook of Home Assistant, by mail, or both."""
     webhook: str | None = None
     mail: Mail | None = None
-    kinds: list[EventKind] = ["new", "away", "line", "box", "load", "attack", "firmware", "login", "air", "outside", "backup", "dhcp", "agree"]
+    kinds: list[EventKind] = ["new", "away", "line", "box", "load", "attack", "firmware", "login", "air", "outside", "backup", "dhcp", "agree", "blind"]
     watch: list[Watched] = []
     quiet: Quiet | None = None
     language: Literal["en", "de"] = "en"
@@ -797,7 +999,9 @@ class Sqm(Strict):
 
 class Priority(Strict):
     """Who goes first when a line with traffic shaping is full, and who last:
-    clients and groups (`@name`), networks."""
+    clients and groups (`@name`), networks, and apps as in AdGuard's list
+    (`app:youtube`). An app is known by the addresses its names lead to; what
+    else is there goes along."""
     calls: bool = False                    # calls and meetings, known by their ports
     first: list[str] = []
     last: list[str] = []
@@ -806,6 +1010,9 @@ class Priority(Strict):
     def _one_place(self) -> Priority:
         if both := set(self.first) & set(self.last):
             raise ValueError(f"priority: {min(both).lstrip('@')} cannot be first and last")
+        for x in (*self.first, *self.last):
+            if x.startswith(APP) and not re.fullmatch(r"[a-z0-9_]{1,40}", x.removeprefix(APP)):
+                raise ValueError(f"priority: {x!r} is not an app")
         return self
 
 
@@ -1148,6 +1355,7 @@ class Site(Strict):
     firewall: Firewall = Firewall()
     threat_blocking: ThreatBlocking = ThreatBlocking()
     intrusion: Intrusion = Intrusion()
+    detection: Detection = Detection()
     ad_blocking: AdBlocking = AdBlocking()
     routes: list[Route] = []
     ddns: list[DynamicName] = Field([], max_length=50)
@@ -1182,6 +1390,8 @@ class Site(Strict):
             raise ValueError(f"management_network {self.management_network!r} is not a network")
         if next(n for n in self.networks if n.name == self.management_network).welcome:
             raise ValueError(f"{self.management_network} has the devices in it, they cannot pass a welcome page")
+        if self.network(self.management_network).apart != "off":
+            raise ValueError(f"{self.management_network} has your routers and access points in it, so its devices cannot be kept apart")
         for c in self.clients:
             if c.network not in nets:
                 raise ValueError(f"client {c.name}: unknown network {c.network!r}")
@@ -1191,6 +1401,9 @@ class Site(Strict):
         for n in self.mdns_reflector:
             if n not in nets:
                 raise ValueError(f"mdns_reflector: unknown network {n!r}")
+        for n in self.detection.ports:
+            if n not in {x.name for x in self.networks}:
+                raise ValueError(f"detection.ports: unknown network {n!r}")
         for n in self.history.names:
             if n not in nets:
                 raise ValueError(f"history.names: unknown network {n!r}")
@@ -1223,15 +1436,20 @@ class Site(Strict):
             if n.client is not None and n.client not in {c.name for c in self.clients}:
                 raise ValueError(f"name {n.name}: unknown client {n.client!r}")
         clients = {c.name for c in self.clients}
+        dialled = {f"{DIALS}{p.name}" for p in self.vpn.peers} if self.vpn else set()
         for g in self.groups:
             if g.name in clients or g.name in nets or sum(x.name == g.name for x in self.groups) > 1:
                 raise ValueError(f"group {g.name}: something else is already called that")
+            if g.name.startswith(DIALS):
+                raise ValueError(f"group {g.name}: {DIALS} is how a device of the VPN is called")
             for m in g.members:
-                if m not in clients:
+                if m not in clients | dialled:
                     raise ValueError(f"group {g.name}: unknown client {m!r}")
         people = clients | {g.name for g in self.groups}
 
         def known(who: str, what: str, network: bool = True) -> None:
+            if who.startswith(f"@{DIALS}") or who.startswith("@") and self.peers(who):
+                raise ValueError(f"{what}: {who[1:]} has a device of the VPN in it, and only rules of the firewall know those")
             if not (who.startswith("@") and who[1:] in people or network and who in nets):
                 raise ValueError(f"{what}: there is no {who.lstrip('@')!r}")
         for x in self.dns.special:
@@ -1250,7 +1468,10 @@ class Site(Strict):
             if x.ipv6 and x.line == "wan2" and not x.outside:
                 raise ValueError(f"dynamic DNS {x.name}: the second line has IPv6 only while it is used")
         for who in (*self.priority.first, *self.priority.last):
-            known(who, "priority")
+            if not who.startswith(APP):
+                known(who, "priority")
+        for who in self.detection.never:
+            known(who, "detection.never", False)
         slowed: dict[str, str] = {}
         for x in self.limits:
             known(x.who, "limits", False)
@@ -1276,17 +1497,32 @@ class Site(Strict):
             for z in (f.src, f.dest):
                 if z not in zones:
                     raise ValueError(f"forwarding {f.src}->{f.dest}: unknown zone {z!r}")
+        lists = [x.name for x in self.firewall.lists]
+        if len(lists) != len(set(lists)):
+            raise ValueError("two lists have the same name")
         for r in [*self.firewall.rules, *self.firewall.redirects]:
+            for x in r.lists_of.values():
+                if x not in lists:
+                    raise ValueError(f"rule {r.id}: there is no list {x!r}")
             for key in ("src", "dest"):
                 z = r.options.get(key)
                 if z is not None and z not in zones:
                     raise ValueError(f"rule {r.id}: unknown zone {z!r} in {key}")
+            z = r.options.get("src")
+            if z in nets and z == r.options.get("dest") and self.network(z).apart == "on":
+                raise ValueError(f"rule {r.id}: in {z} nobody reaches anybody. For rules inside it, its devices have to be apart with `rules`")
             for key in ("src_ip", "dest_ip", "src_mac"):
                 v = r.options.get(key, [])
                 for item in v if isinstance(v, list) else [v]:
-                    if isinstance(item, str) and item.startswith("@") and item[1:] not in people:
+                    if not (isinstance(item, str) and item.startswith("@")):
+                        continue
+                    if item[1:] not in people | dialled:
                         raise ValueError(f"rule {r.id}: {key} names unknown client {item!r}")
-                    if isinstance(r, Redirect) and key != "src_mac" and isinstance(item, str) and item.startswith("@") and item[1:] not in clients:
+                    if key == "src_mac" and self.peers(item):
+                        raise ValueError(f"rule {r.id}: {item[1:]} dials in through the VPN and has no MAC address. Name it in src_ip")
+                    if item[1:] in dialled and r.options.get(key[:-3]) not in (self.vpn.name, "*"):
+                        raise ValueError(f"rule {r.id}: {item[1:]} is in the VPN, so {key[:-3]} has to be {self.vpn.name}")
+                    if isinstance(r, Redirect) and key != "src_mac" and item[1:] in people - clients:
                         raise ValueError(f"rule {r.id}: a port leads to one client, not to the group {item[1:]!r}")
         ids = [r.id for r in [*self.firewall.rules, *self.firewall.redirects]]
         if len(ids) != len(set(ids)):
@@ -1324,7 +1560,7 @@ class Site(Strict):
             seen[ip] = p.name
 
     def _exits(self, nets: set[str]) -> None:
-        people = {c.name for c in self.clients} | {g.name for g in self.groups}
+        people = {c.name for c in self.clients} | {g.name for g in self.groups if not self.peers(g.name)}
         tunnels = {v.name for v in (self.vpn, self.links) if v}
         for i, e in enumerate(self.exits):
             if e.name in nets | tunnels | TAKEN | {"lo", "loopback"} or e.name in {x.name for x in self.exits[:i]}:
@@ -1408,6 +1644,11 @@ class Site(Strict):
                 raise ValueError(f"{who}: {ip} is in the DHCP pool of {net.name}")
             taken[ip] = who
 
+        for ip in self.detection.decoys:
+            net = next((n for n in self.networks if ip in n.address.network), None)
+            if not net:
+                raise ValueError(f"decoy {ip} is in none of the networks")
+            claim(ip, f"decoy {ip}", net)
         for c in self.clients:
             claim(ipaddress.IPv4Address(self.client_ip(c.name)), f"client {c.name}",
                   self.network(c.network))
@@ -1436,15 +1677,34 @@ class Site(Strict):
         return self.history.usage or any(x.minutes for x in self.limits)
 
     @property
+    def notes_names(self) -> bool:
+        """The gateway writes down which names are looked up, until the controller has read them."""
+        return bool(self.history.names) or self.detection.names
+
+    @property
     def ranked(self) -> bool:
         """Some traffic goes before other, on a line that is shaped."""
         return self.priority != Priority() and any(q.enabled and q.qdisc == "cake" for w in self.gateway.lines.values() if (q := w.sqm))
 
     def people(self, who: str) -> list[Client]:
         """The clients behind `@client` or `@group`."""
+        return [self.client(n) for n in self._behind(who) if not n.startswith(DIALS)]
+
+    def peers(self, who: str) -> list[VpnPeer]:
+        """The devices of the VPN behind `@vpn:peer` or `@group`."""
+        names = [n.removeprefix(DIALS) for n in self._behind(who) if n.startswith(DIALS)]
+        return [p for n in names for p in (self.vpn.peers if self.vpn else []) if p.name == n]
+
+    def _behind(self, who: str) -> list[str]:
         name = who.lstrip("@")
-        g = next((g for g in self.groups if g.name == name), None)
-        return [self.client(m) for m in g.members] if g else [self.client(name)]
+        return next((g.members for g in self.groups if g.name == name), [name])
+
+    def addresses(self, who: str) -> list[str]:
+        """Theirs, wherever they are."""
+        return [*(self.client_ip(c.name) for c in self.people(who)), *(self.peer_ip(p) for p in self.peers(who))]
+
+    def peer_ip(self, p: VpnPeer) -> str:
+        return str(self.vpn.address.network.network_address + p.host)
 
     def client_ip(self, name: str) -> str:
         c = self.client(name)

@@ -29,8 +29,12 @@ export const SAID = {
   "Home Assistant's MQTT refused the login": "Das MQTT von Home Assistant hat die Anmeldung abgelehnt",
   "Home Assistant's MQTT did not answer": "Das MQTT von Home Assistant hat nicht geantwortet",
   "Home Assistant's MQTT answers again": "Das MQTT von Home Assistant antwortet wieder",
-  "{ip} is blocked for good by the threat blocking": "{ip} ist durch „Angriffe blockieren“ dauerhaft gesperrt",
-  "after a failed login": "nach einer fehlgeschlagenen Anmeldung",
+  "{ip} is on the threat blocking's own list for good":
+    "{ip} steht dauerhaft auf der eigenen Liste von „Angriffe blockieren“",
+  "{ip} is on the threat blocking's own list for {time}":
+    "{ip} steht für {time} auf der eigenen Liste von „Angriffe blockieren“",
+  "after failed logins; it only counts on the internet side":
+    "nach fehlgeschlagenen Anmeldungen; sie gilt nur zur Internetseite hin",
   "Blocklist {what} is not used: it needs a key":
     "Die Sperrliste {what} wird nicht benutzt: Sie braucht einen Schlüssel",
   "Blocklists loaded": "Sperrlisten geladen",
@@ -44,6 +48,7 @@ export const SAID = {
   "Wi-Fi": "WLAN",
   "addresses and names": "Adressen und Namen",
   "attack detection": "Angriffserkennung",
+  "the daily fetching of lists": "das tägliche Holen der Listen",
   "who is kept out": "wer ausgesperrt ist",
   "threat blocking": "Angriffe blockieren",
   "Home Assistant": "Home Assistant",

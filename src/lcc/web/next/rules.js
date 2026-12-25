@@ -19,9 +19,9 @@ import {
   useState,
 } from "./base.js";
 import { asIs } from "./map.js";
-import { list, newRuleId, off, reach, ruleParts } from "./net.js";
+import { list, narrow, newRuleId, off, reach, ruleParts } from "./net.js";
 import { Here, Sheet, useSpot } from "./parts.js";
-import { DAYS, RulePart } from "./rulepart.js";
+import { DAYS, RulePart, listWords, unlisted } from "./rulepart.js";
 import { tr } from "./lang.js";
 
 // What fw4 knows and nothing above shows. A rule never does more, or less, than
@@ -49,6 +49,10 @@ const SHOWN = new Set([
   "limit",
   "start_date",
   "stop_date",
+  "dest_name",
+  "src_list",
+  "dest_list",
+  "src_user",
 ]);
 
 const KNOWN = ["src_port", "monthdays", "utc_time", "limit_burst", "ipset", "mark", "extra"],
@@ -127,7 +131,7 @@ export const whenWords = (r) =>
 // A rule said as a sentence. Tap a part of it and only that part opens.
 export function Say({ r, patch, redirect, first }) {
   const [open, setOpen] = useState(first),
-    p = ruleParts(r, nick);
+    p = ruleParts(r, nick, listWords);
   const T = (part, text, c) => (
     html`<button
       type="button"
@@ -174,20 +178,22 @@ export function Say({ r, patch, redirect, first }) {
   );
 }
 
-export const patchRule = (collection, id) => (p) =>
-  save(
-    (doc) => {
-      const value = item(collection, id, doc);
-      for (const [k, v] of Object.entries(p)) put(value, k, v);
-      return [{ op: "put", collection, key: id, value }];
-    },
-    `Change ${collection === "rules" ? "rule" : "port forward"} ${id}`,
-  );
+export const patchRule =
+  (collection, id) =>
+  (p, first = []) =>
+    save(
+      (doc) => {
+        const value = clone(item(collection, id, doc));
+        for (const [k, v] of Object.entries(p)) put(value, k, v);
+        return [...first, { op: "put", collection, key: id, value }, ...unlisted(doc, id, value)];
+      },
+      `Change ${collection === "rules" ? "rule" : "port forward"} ${id}`,
+    );
 
 export function Line({ r, collection = "rules", n, hits }) {
   const { base, edit } = useSpot(),
     mine = edit && edit[0] === "rule" && edit[1] === collection && edit[2] === r.id;
-  const p = ruleParts(r, nick),
+  const p = ruleParts(r, nick, listWords),
     no = r.target !== "ACCEPT" && r.target !== "DNAT",
     fwd = collection === "redirects";
   return (
@@ -278,7 +284,7 @@ export function RuleSheet({ collection, id }) {
         sure="The rule goes. Undo stays possible until you apply."
         onDo=${async () => {
           closeSheet();
-          await save([{ op: "remove", collection, key: id }], `Remove rule ${id}`);
+          await save((doc) => [{ op: "remove", collection, key: id }, ...unlisted(doc, id)], `Remove rule ${id}`);
         }}
       />
     <//>`
@@ -288,9 +294,11 @@ export function RuleSheet({ collection, id }) {
 // A new rule is put together first and saved as a whole.
 export function NewRuleSheet({ start, collection = "rules", first, title }) {
   const [r, setR] = useState(start),
+    [made, setMade] = useState([]),
     s = useSaver(),
     redirect = collection === "redirects";
-  const patch = (p) => {
+  const patch = (p, ops = []) => {
+    if (ops.length) setMade(ops);
     const next = clone(r);
     for (const [k, v] of Object.entries(p)) put(next, k, v);
     setR(next);
@@ -311,7 +319,10 @@ export function NewRuleSheet({ start, collection = "rules", first, title }) {
           const id = newRuleId(doc, name),
             at = redirect ? null : beforeGeneral(doc, r),
             { id: _, ...rest } = r;
-          return [{ op: "put", collection, key: id, value: { id, name, ...rest }, ...(at ? { before: at } : {}) }];
+          return [
+            ...made.filter((o) => [r.src_list, r.dest_list].includes(o.key)),
+            { op: "put", collection, key: id, value: { id, name, ...rest }, ...(at ? { before: at } : {}) },
+          ];
         },
         redirect ? "Add a port forward" : "Add a rule",
       );
@@ -395,6 +406,7 @@ export const beforeGeneral = (doc, r) => {
       (q.src === r.src || q.src === "*" || r.src === "*") &&
       q.dest === r.dest &&
       !off(q) &&
+      !narrow(q) &&
       !list(q.src_mac).length &&
       !list(q.src_ip).length &&
       !list(q.dest_ip).length &&

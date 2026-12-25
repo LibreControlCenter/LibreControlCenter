@@ -48,7 +48,7 @@ from . import adopt as adoption
 from . import actions
 from . import doc as sitedoc
 from . import state
-from . import across, advice, agree, air, allowance, attacks, backup, config, credentials, ddns, drift, exits, figures, firmware, inside, join, links, logs, mesh, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, start, stolen, syslog, vouchers
+from . import across, advice, agree, air, allowance, apart, apps, attacks, backup, config, credentials, ddns, doors, drift, exits, figures, findings, firmware, inside, join, learn, links, lists, logs, mesh, month, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, signed_in, start, stolen, syslog, trial, unused, vouchers
 from .model import Connect
 from .monitor import Monitor
 from .store import Store
@@ -139,10 +139,18 @@ class Controller:
                                lambda n: load_site(self.site_dir(n), cfg.vault_password_file),
                                self.busy_devices, cfg.ssh, cfg.monitor_interval, poll, self.store,
                                daily=self.daily, onward=self.pass_on, settle=self.after_poll)
+        self.signatures = signatures.Signatures(None if cfg.demo else self.data)
+        self.monitor.refused = self.signatures.said
+        self.lists = self.monitor.lists = lists.Lists(None if cfg.demo else self.data)
+        self.apps = self.monitor.apps = apps.Apps(None if cfg.demo else self.data)
+        self.names = self.monitor.names = names.Names(None if cfg.demo else self.data)
+        self.apart = apart.Neighbours()
+        self.apart_lock, self.apart_busy = threading.Lock(), set[str]()
         self.rollouts = rollouts.Rollouts(self)
         self.second: second.First | None = None      # there is another controller, and this is the first
         self.closed: str | None = None                # why nothing may be changed here any more
         if cfg.demo:
+            self.apps.kept.given[apps.APPS] = demo.apps()
             for n in self.site_names():
                 self.monitor.history[n] = demo.history()
                 demo.remember(self.store(n), load_site(self.site_dir(n)))
@@ -169,6 +177,15 @@ class Controller:
             credentials.settle(self, name, site, seen, snaps, now)
         if any(n.welcome for n in site.networks):
             vouchers.settle(self, name, site, snaps, now)
+        signatures.settle(self, name, site, snaps, now)
+        names.settle(self, site, now)
+        lists.settle(self, name, site, snaps, now)
+        apps.settle(self, name, site, snaps, now)
+        if (counted := (snaps.get(site.gateway.name) or {}).get("rules")) is not None:
+            unused.settle(site, self.store(name), counted, now)
+        signed_in.settle(self, site, seen, snaps)
+        apart.settle(self, name, site, seen, snaps, now)
+        doors.settle(self, name, site, seen, now)
 
     # --- sites ---------------------------------------------------------------
 
@@ -877,10 +894,17 @@ def create_app(cfg: Config) -> FastAPI:
     figures.add(app, ctl)
     oidc.add(app, ctl)
     people.add(app, ctl)
+    apart.add(app, ctl)
+    learn.add(app, ctl)
+    apps.add(app, ctl)
     allowance.add(app, ctl)
     credentials.add(app, ctl)
     vouchers.add(app, ctl)
     attacks.add(app, ctl)
+    findings.add(app, ctl)
+    month.add(app, ctl)
+    doors.add(app, ctl)
+    trial.add(app, ctl)
     stolen.add(app, ctl)
     paper.add(app, ctl)
     report.add(app, ctl)
@@ -983,7 +1007,7 @@ def create_app(cfg: Config) -> FastAPI:
         if now:
             ctl.monitor.look_again(site)
         s = load_site(ctl.site_dir(site), cfg.vault_password_file)
-        return {"enabled": True, "credentials": credentials.listed(ctl, site, s), "copy": ctl.copy(site), "allowance": allowance.today(ctl.store(site), s)} | ctl.monitor.live(site, s)
+        return {"enabled": True, "credentials": credentials.listed(ctl, site, s), "copy": ctl.copy(site), "allowance": allowance.today(ctl.store(site), s), "isolated": apart.listed(ctl, site, s), "open_findings": findings.waiting(s, ctl.store(site))} | ctl.monitor.live(site, s)
 
     @app.get("/api/sites/{site}/history")
     def history(site: str, limit: int = 50) -> list[dict]:
@@ -1313,7 +1337,7 @@ def _qr(text: str) -> str | None:
 
 def _singular(collection: str) -> str:
     return {"networks": "network", "clients": "client", "groups": "group", "wlans": "WLAN", "rules": "rule",
-            "redirects": "port forward", "devices": "device"}.get(collection, collection)
+            "redirects": "port forward", "devices": "device", "lists": "list"}.get(collection, collection)
 
 
 def _describe(o: dict) -> str:

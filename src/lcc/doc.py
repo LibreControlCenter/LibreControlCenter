@@ -15,6 +15,8 @@ from typing import Any
 
 from ruamel.yaml.comments import CommentedMap, CommentedSeq, TaggedScalar
 
+from .model import DIALS
+
 # name → (path in the document, key field)
 COLLECTIONS: dict[str, tuple[tuple[str, ...], str]] = {
     "networks": (("networks",), "name"),
@@ -23,9 +25,10 @@ COLLECTIONS: dict[str, tuple[tuple[str, ...], str]] = {
     "wlans": (("wifi", "wlans"), "id"),
     "rules": (("firewall", "rules"), "id"),
     "redirects": (("firewall", "redirects"), "id"),
+    "lists": (("firewall", "lists"), "name"),
     "devices": (("devices",), "name"),
 }
-SECTIONS = {"name", "title", "follows", "banned", "limits", "priority", "management_network", "system", "dns", "wifi", "radius", "firewall", "threat_blocking", "intrusion",
+SECTIONS = {"name", "title", "follows", "banned", "limits", "priority", "management_network", "system", "dns", "wifi", "radius", "firewall", "threat_blocking", "intrusion", "detection",
             "ad_blocking", "routes", "ddns", "vpn", "links", "exits", "wake_on_lan",
             "mdns_reflector", "history", "alerts", "integrations", "access", "packages", "apply"}
 
@@ -189,6 +192,7 @@ def _whos(doc: Any) -> list:
     out = [_Who((doc.get(a) or {}).get(b) or []) for a, b in (("dns", "special"), ("alerts", "watch"))]
     out.append(_Who(doc.get("limits") or []))
     out += [doc["priority"][k] for k in ("first", "last") if (doc.get("priority") or {}).get(k)]
+    out += [doc["detection"]["never"]] if (doc.get("detection") or {}).get("never") else []
     out += [e[k] for e in doc.get("exits") or [] for k in ("who", "without") if e.get(k)]
     return out + [w.get(k) for w in _list(doc, "wlans") for k in ("only", "never") if w.get(k)]
 
@@ -210,12 +214,7 @@ def rename(doc: Any, collection: str, key: str, new: str) -> None:
             _swap(who, f"@{key}", f"@{new}")
         for g in _list(doc, "groups") if collection == "clients" else []:
             _swap(g.get("members"), key, new)
-        for _, r in _named(doc):
-            for f in ("src_ip", "dest_ip", "src_mac"):
-                if isinstance(r.get(f), list):
-                    _swap(r[f], f"@{key}", f"@{new}")
-                elif r.get(f) == f"@{key}":
-                    r[f] = f"@{new}"
+        _named_anew(doc, key, new)
         if collection == "groups":
             return
         if ha.get("client") == key:
@@ -246,6 +245,7 @@ def rename(doc: Any, collection: str, key: str, new: str) -> None:
     for k in ("first", "last"):
         _swap((doc.get("priority") or {}).get(k), key, new)
     _swap((doc.get("history") or {}).get("names"), key, new)
+    _swap((doc.get("detection") or {}).get("ports"), key, new)
     _swap(ha.get("report_unknown"), key, new)
     for d in _list(doc, "devices"):
         for port, spec in d["ports"].items():
@@ -255,6 +255,44 @@ def rename(doc: Any, collection: str, key: str, new: str) -> None:
                 if spec.get("untagged") == key:
                     spec["untagged"] = new
                 _swap(spec.get("tagged"), key, new)
+
+
+def _dialled(doc: Any, new: Any) -> None:
+    """The devices of the VPN are a part of its section. Who has another name now
+    gets it in groups and rules too, and who is gone leaves them: another one
+    would get the address, and with it what was allowed to the first."""
+    after = {p["public_key"]: p["name"] for p in (new or {}).get("peers") or []}
+    todo = [(p["name"], after.get(p["public_key"])) for p in (doc.get("vpn") or {}).get("peers") or []]
+    for was, name in [(w, n) for w, n in todo if w != n]:
+        old = f"{DIALS}{was}"
+        if name is None:
+            _gone(doc, old)
+            for g in _list(doc, "groups"):
+                _swap(g.get("members"), old, None)
+        else:
+            _named_anew(doc, old, f"{DIALS}{name}")
+            for g in _list(doc, "groups"):
+                _swap(g.get("members"), old, f"{DIALS}{name}")
+
+
+def _named_anew(doc: Any, key: str, new: str) -> None:
+    for _, r in _named(doc):
+        for f in ("src_ip", "dest_ip", "src_mac"):
+            if isinstance(r.get(f), list):
+                _swap(r[f], f"@{key}", f"@{new}")
+            elif r.get(f) == f"@{key}":
+                r[f] = f"@{new}"
+
+
+def _gone(doc: Any, key: str) -> None:
+    for coll, r in _named(doc):
+        for f in ("src_ip", "dest_ip", "src_mac"):
+            v = r.get(f)
+            if v == f"@{key}" or (isinstance(v, list) and list(v) == [f"@{key}"]):
+                remove(doc, coll, r["id"])      # it was only about this one
+                break
+            if isinstance(v, list):
+                _swap(v, f"@{key}", None)
 
 
 def remove(doc: Any, collection: str, key: str) -> None:
@@ -286,6 +324,7 @@ def remove(doc: Any, collection: str, key: str) -> None:
         _swap(_Who((doc.get("dns") or {}).get("special") or []), key, None)
         _swap(doc.get("mdns_reflector"), key, None)
         _swap((doc.get("history") or {}).get("names"), key, None)
+        _swap((doc.get("detection") or {}).get("ports"), key, None)
         _swap(_ha(doc).get("report_unknown"), key, None)
         for d in _list(doc, "devices"):
             for port, spec in d["ports"].items():
@@ -313,17 +352,13 @@ def remove(doc: Any, collection: str, key: str) -> None:
             _swap(who, f"@{key}", None)
         for g in _list(doc, "groups") if collection == "clients" else []:
             _swap(g.get("members"), key, None)
-        for coll, r in _named(doc):
-            for f in ("src_ip", "dest_ip", "src_mac"):
-                v = r.get(f)
-                if v == f"@{key}" or (isinstance(v, list) and list(v) == [f"@{key}"]):
-                    remove(doc, coll, r["id"])      # it was only about this client
-                    break
-                if isinstance(v, list):
-                    _swap(v, f"@{key}", None)
+        _gone(doc, key)
         names = ((doc.get("dns") or {}).get("names") or []) if collection == "clients" else []
         for i in reversed([i for i, n in enumerate(names) if n.get("client") == key]):
             del names[i]
+    elif collection == "lists":
+        if used := [r["id"] for _, r in _named(doc) for f in ("src_list", "dest_list") if key in ([v] if isinstance(v := r.get(f), str) else v or [])]:
+            raise ValueError(f"the list {key} is used by {', '.join(used)}. Without it those rules would be for everybody")
     elif collection in ("rules", "redirects"):
         counters = _ha(doc).get("counters") or []
         for i in reversed([i for i, c in enumerate(counters) if c["rule"] == key]):
@@ -358,6 +393,8 @@ def apply(doc: Any, ops: list[dict]) -> None:
                 fwd = (doc.get("firewall") or {}).get("forwardings") or []
                 for i in reversed([i for i, f in enumerate(fwd) if name in (f["src"], f["dest"])]):
                     del fwd[i]
+                if what == "vpn":
+                    _dialled(doc, None)
                 doc.pop(what, None)
             case other:
                 raise ValueError(f"unknown change {other!r}")
@@ -366,6 +403,8 @@ def apply(doc: Any, ops: list[dict]) -> None:
 def set_section(doc: Any, section: str, value: Any) -> None:
     if section not in SECTIONS:
         raise KeyError(f"no section {section!r}")
+    if section == "vpn":
+        _dialled(doc, value)
     if value is None:
         doc.pop(section, None)
         return

@@ -158,16 +158,40 @@ history".
 
 "Configuration history", the state before it, restore, "Apply".
 
+### Something under "What needs doing"
+
+Each line there is a device and what was noticed about it, the surest first. Tap it to see how
+that is known, what else it can be, and what to do:
+
+- "Isolate" cuts the device off from everybody for a time and ends by itself.
+- "Fine here" is for what is meant to be like that. It is counted from then on, without a message.
+- "Done" puts it away. If it happens again, it is back.
+
+Below that stands what is looked for, and whether it works. "Test the detection" tries it with a
+harmless request. What is looked for is chosen under "Blocked", "Detection".
+
 ### "Malware traffic" or "Attack on" in the log
 
 The router found something it knows, under "Blocked", "Known attacks". Tap it to see
 which address was at the other end and what the attack is.
+
+It looks for some 700 attacks with the free rules, and for some 20,000 with a key from
+snort.org (an account is free). "Also between your networks" looks at what your devices send
+from one of your networks to another, too.
 
 - "Malware traffic at" one of your devices: ban it, or unplug it, until somebody has
   looked at it. A phone or computer needs a scan, a camera or television new software.
 - "Attack on" a device: somebody outside tried something. That is only possible where a
   port forward leads in. Is that forward still needed, and is the program up to date?
 - It is wrong, and the device is fine: "Do not look for it".
+
+A message can also say that a device of yours wanted to reach an address on a blocklist. The
+threat blocking stopped it on the way there. Once can be a link or an
+advertisement. Again and again it is a program on the device: treat it like malware.
+
+Whoever fails to log in to the router three times is on the threat blocking's own list for
+24 hours. It only counts on the internet side: a device of yours still gets to the router.
+You get a message about it instead ("Logins"), and can ban the device.
 
 ### The controller itself is off
 

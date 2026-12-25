@@ -4,6 +4,177 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
+## 0.7.0 (2026-12-25)
+
+Before you update: this looks for a good deal more, and nearly all of it is off until you switch
+it on. After the update there are changes to apply. With them every Wi-Fi that has fast
+roaming and WPA3 restarts once. If you chose which kinds of messages you get, add "Detection
+does not work" to them.
+
+- A new page, "What needs doing": what was found, the surest first. Each says what it is, how
+  that is known and what else it can be. "Isolate" cuts the device off for a time, "Fine here"
+  means it is meant to be like that, "Done" puts it away. Below that it says which detectors work.
+- "Blocked" has a tab "Detection" with the settings for it, and "Known attacks" takes the key
+  from snort.org.
+- A rule can be about websites, countries, a list, a device of the VPN or who is signed in, all
+  in the sentence of the rule. "DNS filter" of a client, a group or a network blocks apps, kinds
+  of websites and names. "Between its devices" at a network keeps those apart.
+- With a key from snort.org (`intrusion.key`) Snort looks for about 20,000 known attacks
+  instead of 700. An account there is free, and the rules then come 30 days after those that
+  people pay for. The controller fetches them once a day and picks; the router gets only the
+  rules, and never the key. It takes as many as it has memory for: all of them need about
+  250 MB, half of them 150 MB, and 200 MB stay free beside that. Otherwise, or while
+  they cannot be fetched, it goes on with the free ones, and that is told. Cisco's terms:
+  the rules are for your own routers and not to be passed on, and whoever sells a service
+  with them needs a contract.
+- `intrusion.between` looks at what goes from one of your networks to another as well. It
+  only tells, so it goes with `watch` and not with `block`. Nothing that it finds there
+  counts as sure.
+- Malware that comes as the answer of a server is a finding about the device that asked for
+  it. If the server was one of yours, it was blamed on the server until now.
+- `detection.decoys` are addresses that nobody has. The router answers for them and refuses
+  everything. Whoever knocks at three doors of one, or at two of them within ten minutes, is
+  told; once is only noted, because a program that shows what is in the network does that.
+- `detection.names` looks at the names that devices look up, in all networks. It finds names on
+  a list of dangerous ones (HaGeZi's Threat Intelligence Feeds, about 125,000 names, fetched
+  every day; `detection.lists` takes others), a device that asks for many made-up names that do
+  not exist, and data hidden in long names. A device that asks a DNS server of its own,
+  encrypted, is noted: what else it looks up cannot be seen. Compared in memory and forgotten,
+  only what was found is kept. To block the names of the list as well, add it to the lists of
+  the ad blocking.
+- `detection.connections` looks at who is connected with whom, in all networks. It finds a
+  device that calls an address every few minutes or hours, like clockwork, though no name led
+  there (that needs `detection.names` as well, and a day to learn which addresses belong to
+  names); one that tries the same port at 20 addresses within an hour, on the internet or in
+  the other networks; and one that brings mail to five servers itself. The gateway's list of
+  connections is read every half minute, looked at in memory and forgotten. It has not been
+  tried on a busy network yet, so it is off by itself.
+- `detection.ports` names networks whose devices are asked once a week which of some hundred
+  ports they offer. One that was closed the last time is told. Telnet, Android debugging and a
+  few more that malware uses are noted the first time already. `/ports` shows what is open.
+- A device can be isolated, with a tap or by a program (`/isolated`): for a day, or as long as somebody says,
+  it reaches neither the internet nor another network nor whoever is beside it. Open
+  connections end, and it does not get into the Wi-Fi again. It ends by itself or by a tap, and
+  a router that was restarted is told again. A device on a cable is cut off from its own network
+  only if it is alone at a port of one of your devices: that port is switched off for the time.
+  Otherwise the answer says that it still reaches what is plugged in beside it.
+- `detection.isolate: sure` does that by itself for what is sure. It is off, and needs
+  `detection.never` first: devices that are never isolated, by nobody. Home Assistant, your
+  routers and access points and the computer that LibreControlCenter runs on never are.
+- A message about a finding has its number with it (`finding`), so that whoever gets it can
+  answer: isolate, or fine here (`/findings/<number>/fine`).
+- A rule of the firewall can name a device of the VPN, `@vpn:Phone`, and a group can have one as
+  a member, `vpn:Phone`. Until now a rule was about the whole VPN. If the device is removed, the
+  rules about it go too, so whoever gets its address next has none of its rights.
+- A rule can allow websites by their names: `dest_name: [example.org]` is that name and
+  everything below it. The router notes which addresses it answers with, so whoever asks another
+  DNS server does not get there. Sites that share an address are allowed together, and an
+  address that is not used stays for a day. Blocking goes through the names, not through such a rule.
+- A rule can go by countries or by a list that somebody publishes: `firewall.lists` has them, and
+  `src_list` or `dest_list` in a rule names one, `src_list` in a port forward as well. So a port can
+  be open for one country only. Lists are fetched once a day, private addresses and your own
+  networks are left out, and the router keeps them over a restart. One may have 100,000 networks,
+  which takes 20 MB of the router's memory. If a list is missing or old, that is told: a rule
+  that refuses by it refuses nobody until it is there. Countries come from ipdeny.com.
+- A rule can allow something to a user, `src_user: [anna]`: whatever device somebody is signed in
+  with as `anna`, at a Wi-Fi or a port with 802.1X. The controller tells the router who that is, up
+  to half a minute after the login. If the controller is away, the rule is closed after ten
+  minutes, so only rules that allow can have it. What was opened before stays open. Users of
+  somebody else's RADIUS server do not count, because nobody here has checked their names.
+- Under `dns.special` a client, a group or a network can be kept away from apps (`apps: [tiktok]`),
+  from kinds of websites (`categories: [adult, gambling]`) and from names (`blocked`), each with
+  exceptions (`allowed`). It goes by names: AdGuard's list of 148 apps and HaGeZi's lists, which
+  the controller fetches once a day. Known DNS servers and VPNs that lead around it are blocked
+  as well, and so is encrypted DNS on port 853. A VPN that nobody knows gets through, an app that
+  is open goes on for a while, and some names in the lists have gaps the router does not know.
+  All lists together need about 50 MB of its memory; a big one is only taken if 200 MB stay free.
+- `priority` knows apps, `app:youtube`, as first or last when the line is full. An app is known by
+  the addresses its names lead to, so another service at the same address goes along. This needs
+  `dnsmasq-full`, which is installed with it.
+- The devices of a network can be kept apart (`apart` at the network). `on`: nobody reaches
+  anybody in it, only the internet and what else the network may. `rules`: they reach each other
+  through the router, so the zone's `forward`, the rules from the network to itself and the search
+  for attacks count, and it is as fast as the router's processor. Cables and Wi-Fi both count, at
+  the router and at every access point and switch. What stays open: another switch behind one
+  port, and two cables at two different devices of yours, which the switches pass on by
+  themselves; that is said on the overview. A switch chip that cannot do it is told. Finding
+  printers and televisions no longer works inside such a network. The one your routers and
+  access points are in cannot have it. Not yet tried on a real switch chip.
+- A rule or a port forward that nobody has used on 90 days is said, on the overview. Only what lets
+  somebody through counts, and only days on which the router was asked.
+- One device can be learned, so far only by programs, at `/learn`: for 14 days it is noted which names it
+  looks up and whom it reaches, and then there are rules to look at that let it do exactly
+  that and nothing else. Nothing is changed by itself: `/learn/<MAC>` gives the changes, and
+  they are saved and applied like any other. The notes are gone a month later, or at once when
+  somebody says so. It needs `detection.names` and `detection.connections`, and is meant for
+  things such as a camera or a plug. What a device only does once a year is not in it.
+- Other programs can report a device, a virus scanner for example (`POST /findings`). Such a
+  report alone is never sure.
+- The list of names that were looked up cannot fill the router's memory any more while the
+  controller is away. That concerned "DNS queries" under "Data retention".
+- `/findings/report` is the report of a month, to print and to file: what was found, what
+  became of it, when a detector did not work, and who was isolated. `/api/findings` shows what
+  was found at more than one of your sites.
+- With a log server, findings go there as well: when something is found, when it gets worse
+  and when somebody has dealt with it. The names of their fields stay as they are.
+- `docs/operating.md` says what to do with a finding, and what of the BSI's list for detecting
+  attacks (DER.1) this covers and what it does not.
+- Known attacks, wishes for addresses on a blocklist, failed logins, foreign DHCP servers
+  and foreign access points come together as findings: one for each device and thing, with
+  how often it was seen, since when, and how sure it is. For programs at `/findings`.
+- Two detectors that say the same about a device within an hour are told as "Two different
+  signs of malware".
+- `detection.fine` in the site says what is meant to be like that. It is still counted, and
+  nobody gets a message.
+- A detector that sees nothing is told, as "Detection does not work", and again when it is
+  over: Snort does not run or misses packets, its rules or a blocklist are older than three
+  days, a blocklist is missing, or messages do not get through to the web address or by
+  mail.
+- More that is found, by what the log and the counters say already:
+  - a device that is refused at eight addresses in the other networks, or at twelve ports of
+    one, within ten minutes;
+  - wrong passwords that somebody tries slowly: twelve within a day, besides five within ten
+    minutes;
+  - the first login at the router or an access point from somewhere new, and any with a key
+    that the site does not know. It learns for a day first. At this page as well, for whoever
+    signs in with an account;
+  - an hour in which a device sends three times as much to the internet as ever before, and
+    at least 500 MB. That is only noted, and needs "Traffic per client";
+  - somebody who says that the router's address is their own. "Stop foreign DHCP servers"
+    stops them, and the router's address stays the router's.
+- The kind of message "Failed logins" is called "Logins".
+- `tools/replay.py` runs a log from the past through all of it.
+- "Test the detection", for programs at `/detection/test`: a made-up client on the router asks
+  a server on the internet for a harmless page that one of Snort's rules looks for. It says at
+  which step it ends: the request, Snort, the controller, the message. Which server is asked is
+  `detection.test`, example.com unless somebody changes it.
+- The blocklists of the threat blocking and of the ad blocking are fetched again every day.
+  Until now that only happened when something was applied or the router started.
+- Known attacks that the rule itself is sure of are marked on the router in "Only tell" as
+  well. For that the changes have to be applied once.
+- Threat blocking tells when a device of yours wanted to reach an address on one of its
+  lists: a message of the kind "Known attacks". That is how a device with malware on it
+  gives itself away. Not every list works in that direction.
+- It blocks whoever fails to log in to the router three times, for 24 hours. Until now one
+  opened connection was enough, without any attempt to log in, and it was for good. Whom it
+  has on its list for good from before stays there until you take them off.
+- Fast roaming works with WPA3. The access points could not ask each other for the key, so
+  whoever changed over was turned away and had to come in again with the password. Every
+  Wi-Fi with fast roaming and WPA3 restarts once when this is applied.
+- The device log does not warn of a key that the radio did not take if the client came in
+  all the same: with fast roaming it is there a moment before the client is.
+- "Clients do not reach each other" holds between 2.4 and 5 GHz too. Until now it held only
+  among those on the same band. Two access points that are linked by cable still let guests
+  of the one reach guests of the other.
+- "Look at the air" knows how strong a channel may send in your country. From channel 149 on
+  that is a tenth of the rest in much of Europe, and such a channel was recommended because
+  it was empty. "Automatic" does not go there any more in those countries.
+- A change is not taken back any more because a radio is still looking for a channel or
+  waiting for weather radar. That hit Wi-Fis which are only on that radio.
+- The usage counter gets the buffer it asks for, and misses no connections on a busy line.
+- A redirect without an address behind it, as for making everybody ask the router for names,
+  counts for IPv6 as well if it is for one of your own networks.
+
 ## 0.5.6 (2026-12-24)
 
 - "Device log" speaks in sentences: who joined or left which Wi-Fi, who logged in over SSH

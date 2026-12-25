@@ -33,11 +33,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import air, limit
+from . import air, detect, findings, flows, health, learn, limit, names as looked
 from .alerts import Watch
 from .checks import PROBE
 from .credentials import login_wlans, name_them, needs
-from .logs import Logs
+from .apps import Apps
+from .lists import Lists
+from .logs import Logs, own_key
 from .model import BUNDLE, Site
 from .render import MESH
 from .store import Store
@@ -58,7 +60,8 @@ def ssh_poll(site: Site, name: str, ssh: Ssh, control_dir: str, timeout: int = 2
     if ssh.key:
         argv += ["-i", str(Path(ssh.key).expanduser())]
     want = {"probe": [str(a) for a in site.alerts.probe], "cut": True, "ddns": [f"{x.id}{six}" for x in site.ddns for six in (("", "_v6") if x.ipv6 else ("",))],
-            "wg": [v.name for v in (site.vpn, site.links, *site.exits) if v]} if site.device(name).is_gateway else {}
+            "wg": [v.name for v in (site.vpn, site.links, *site.exits) if v],
+            **({"flows": [site.peer_ip(p) for p in (site.vpn.peers if site.vpn else [])]} if site.detection.connections else {})} if site.device(name).is_gateway else {}
     if login_wlans(site, name) or needs(site, name):
         want["logins"] = True
     want["now"] = round(time.time())
@@ -114,7 +117,13 @@ class Monitor:
         weakref.finalize(self, shutil.rmtree, self._control, True)          # with it, or when the program ends
         self._poll = poll or (lambda site, name: ssh_poll(site, name, ssh, self._control, log=self._read.get((site.id, name), -1)))
         self._read: dict[tuple[str, str], int] = {}    # (site, device) → the last line of its log that is here
+        self.refused: Callable[[Site], str | None] = lambda site: None      # why it does not have the rules of its own key
+        self.flows = flows.Flows()
+        self.lists: Lists | None = None                 # addresses for rules of the firewall
+        self.apps: Apps | None = None                   # names of apps, for the DNS
+        self.names: looked.Names | None = None          # what names are looked up, against the lists
         self.logs = Logs()
+        self.logs.own = own_key(ssh.key)
         stores: dict[str, Store] = {}
         self.store = store or (lambda name: stores.setdefault(name, Store()))
         self.watch = watch or Watch()
@@ -153,6 +162,21 @@ class Monitor:
         said = {n: got for n, r in results.items() if isinstance(r, dict) and (got := r.pop("log", None))}
         for n, got in said.items():
             got["clock"] = results[n].get("time")
+        # Who looked up what is not for the page, nor for anybody who asks how the devices are.
+        asked = {n: got for n, r in results.items() if isinstance(r, dict) and (got := r.pop("names", None)) is not None}
+        # Neither is who is connected with whom.
+        connected = {n: {k: r.pop(k, None) for k in ("flows", "answers", "six")} for n, r in results.items() if isinstance(r, dict)}
+        if site.detection.connections and isinstance(r := results.get(site.gateway.name), dict):
+            r["flows_read"] = connected[site.gateway.name]["flows"] is not None
+        for r in results.values():
+            if isinstance(r, dict) and r.get("intrusion"):
+                r["intrusion"]["refused"] = self.refused(site)
+            if isinstance(r, dict) and self.lists and r.get("sets") is not None:
+                r["address_lists"] = self.lists.state(site, r["sets"])
+            if isinstance(r, dict) and self.apps and r.get("apps") is not None:
+                r["app_lists"] = self.apps.state(site, r["apps"])
+            if isinstance(r, dict) and self.names and site.detection.names:
+                r.setdefault("name_lists", self.names.state(site))          # the simulated router brings its own
         with self._lock:
             states = self.state.setdefault(name, {})
             for gone in set(states) - {d.name for d in site.devices}:
@@ -178,7 +202,7 @@ class Monitor:
             snap = gw.snap if gw and gw.snap and gw.error is None and gw.last_seen == now else {}
             fresh = {n: st.snap for n, st in states.items() if st.error is None and st.last_seen == now}
         name_them(self.store(name), seen["clients"])
-        self._book(name, site, seen, snap, now)
+        self._book(name, site, seen, snap, asked.get(site.gateway.name), connected.get(site.gateway.name) or {}, now)
         self._log(name, site, seen, said, now)
         if self.settle:
             self.settle(name, site, seen, fresh, now)
@@ -189,14 +213,16 @@ class Monitor:
 
     def _log(self, name: str, site: Site, seen: dict, said: dict[str, dict], now: float) -> None:
         store = self.store(name)
+        with self._lock:
+            macs = {m for st in self.state.get(name, {}).values() if st.snap for m in _macs(st.snap)}
         for n, got in said.items():
-            events = self.logs.take(site, store, n, got, seen["clients"], (seen["devices"].get(n) or {}).get("uptime"), now)
+            events = self.logs.take(site, store, n, got, seen["clients"], (seen["devices"].get(n) or {}).get("uptime"), now, macs)
             store.note(f"log:{n}", str(got["last"]))
             self._read[site.id, n] = got["last"]
             if events:
                 self.watch.tell(site, events, now)
 
-    def _book(self, name: str, site: Site, seen: dict, snap: dict, now: float) -> None:
+    def _book(self, name: str, site: Site, seen: dict, snap: dict, asked: dict | None, connected: dict, now: float) -> None:
         """What this poll adds to the site's memory, and whom it concerns."""
         store = self.store(name)
         self._stands_in(site, store, now)
@@ -210,16 +236,37 @@ class Monitor:
             store.forget_presence()
         if site.history.usage and snap.get("usage"):
             store.usage(now, {m: tuple(v) for m, v in snap["usage"].items() if m not in _macs(snap)})
-        if site.history.names and snap.get("names"):
+            # Once for each hour that is over.
+            hour = int(now // 3600 - 1) * 3600
+            if store.note("uploads") != str(hour):
+                store.note("uploads", str(hour))
+                findings.book(site, store, detect.uploads(store, hour))
+        found: list[dict] = []
+        by_ip: dict[str, dict] = {}
+        if asked and site.notes_names or connected.get("flows"):
             by_ip = {c["ip"]: c for c in seen["clients"] if c.get("ip")}
-            by_ip |= {n["ip"]: {"mac": n["mac"], "network": by_ip.get(n["ip"], {}).get("network")}
+            called = {mac: c.name for c in site.clients for mac in c.all_macs}
+            by_ip |= {n["ip"]: {"mac": n["mac"], "name": called.get(n["mac"]), "network": by_ip.get(n["ip"], {}).get("network")}
                       for n in snap.get("neighbours", []) if n["ip"] not in by_ip}
+            by_mac = {c["mac"]: c for c in seen["clients"]}
+            by_ip |= {ip: by_mac[mac] | {"ip": ip} for ip, mac in (connected.get("six") or {}).items() if mac in by_mac and ip not in by_ip}
+        if asked and site.notes_names:
             nets = {n.name: n.address.network for n in site.networks if n.name in site.history.names}
-            store.names(now, [(by_ip[ip]["mac"], n, a, min(a, b)) for ip, names in snap["names"].items() if ip in by_ip
-                              and any(_inside(ip, net) for net in nets.values()) for n, (a, b) in names.items()])
+            store.names(now, [(by_ip[ip]["mac"], n, a, min(a, b)) for ip, theirs in asked.items() if ip in by_ip
+                              and any(_inside(ip, net) for net in nets.values()) for n, (a, b, *_) in theirs.items() if a or b])
+            if self.names and site.detection.names:
+                found = self.names.judge(site, asked, by_ip, now)
+        if asked is not None and site.detection.names and site.detection.connections:
+            who = lambda ip: (by_ip.get(ip) or {}).get("mac") or ip                  # noqa: E731
+            self.flows.names(site, connected.get("answers") or [], {who(ip) for ip in asked}, {h["whose"] for h in found if h["kind"] == "own-dns"}, now)
+        if connected.get("flows") and site.detection.connections:
+            found = found + self.flows.judge(site, connected["flows"], by_ip, now)
+        if site.detection.names and site.detection.connections:
+            for who in learn.look(site, store, asked, connected.get("flows"), *self.flows.named(site, now), by_ip, now):
+                store.event("applied", f"What {who} needs is known: there are rules for it to look at", "info")
         if seen["clients"]:
             store.note("watching", "1")
-        self.watch.tell(site, self.watch.look(site, store, seen, new, first, now), now)
+        self.watch.tell(site, self.watch.look(site, store, seen, new, first, now) + self.logs.looked_up(site, store, found, now), now)
         if self.onward:
             self.onward(name, site)
         day = str(int(now // 86400))
@@ -720,4 +767,5 @@ def view(site: Site, states: dict[str, DeviceState], history: list, interval: in
     return {"interval": interval, "time": now, "standing": site.gateway.name if site.stood else None, "devices": devices, "wan": _wan(site, states),
             "networks": networks, "clients": sorted(clients.values(), key=lambda c: (not c["known"], c.get("name") or c.get("hostname") or c["mac"])),
             "rules": rules, "paused": paused, "uncarried": uncarried(site, links), "ddns": _names(site, gws), "tunnels": _tunnels(site, gws), "exits": _ways(site, gws),
-            "intrusion": (gws or {}).get("intrusion"), "history": history}
+            "intrusion": (gws or {}).get("intrusion"), "history": history,
+            "detectors": health.detectors(site, gws, now, states[site.gateway.name].prev) + health.apart(site, snaps) if gws else []}

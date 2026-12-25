@@ -3,6 +3,7 @@
 # or from the internet for known attacks. What decides is in ./intrusion.
 #   ready   can the watcher start?
 #   rules   fetches the rules, and new ones every day
+#   take    gets the ones of the site's own key from the controller
 #   gate    hands it the packets; none is held up while nobody takes them
 #   open    takes that away again
 # shellcheck source=/dev/null
@@ -12,20 +13,49 @@ AT=/var/run/lcc-intrusion
 say() { logger -t lcc-intrusion -p "daemon.$1" "$2"; }
 
 # Those that are worth a line, without the ones the site does not want. The
-# ones that are sure enough cut the connection, if it is to.
+# ones that are sure enough cut the connection, if it is to. What a server
+# answers says something about whoever asked it: the line only names both.
 pick() {
-	awk -v ignore=" $IGNORE " -v mode="$MODE" '
-		!/^alert / || !/policy security-ips/ { next }
-		match($0, /sid:[0-9]+;/) && index(ignore, " " substr($0, RSTART + 4, RLENGTH - 5) " ") { next }
-		mode == "block" && /policy balanced-ips drop/ { sub(/^alert /, "block "); sub(/msg:"/, "msg:\"Cut off: ") }
+	awk -v ignore=" $IGNORE " -v mode="$MODE" -v level="policy ${1:-security}-ips" '
+		!/^alert / || !index($0, level) { next }
+		match($0, /[ ;]sid:[0-9]+;/) && index(ignore, " " substr($0, RSTART + 5, RLENGTH - 6) " ") { next }
+		/^alert [a-z]+ \$EXTERNAL_NET / && /msg:"MALWARE-/ && /flow:[^;]*to_client/ { sub(/msg:"/, "msg:\"Answer: ") }
+		/policy balanced-ips drop/ { if (mode == "block") sub(/^alert /, "block "); sub(/msg:"/, mode == "block" ? "msg:\"Cut off: " : "msg:\"Sure: ") }
 		{ print }'
 }
-unpack() { tar -xzOf "$1" snort3-community-rules/snort3-community.rules 2>/dev/null; }
+# The free ones, or those that came for the key of this site.
+unpack() { if [ "$1" = free ]; then tar -xzOf "${2:-all.tgz}" snort3-community-rules/snort3-community.rules; else gunzip -c own.gz; fi 2>/dev/null; }
 
-# Our networks, with what the provider gives out for IPv6 at the moment.
+# Our networks, with what the provider gives out for IPv6 at the moment. Whoever
+# looks between them too has strangers in there as well.
 home() {
 	six=$(for d in $DEVICES; do ip -6 route show dev "$d" proto kernel | sed -n 's/^\([23f][0-9a-f:]*\/[0-9]*\) .*/\1/p' | grep -v ^fe80; done | sort -u | tr '\n' ' ')
 	echo "HOME_NET = '$HOME4 $six'"
+	[ "$BETWEEN" ] && echo "EXTERNAL_NET = 'any'" || echo "EXTERNAL_NET = '!\$HOME_NET'"
+}
+
+# What is free, and what the one that runs would give back; what so many rules need.
+there() {
+	p=$(pidof snort | cut -d' ' -f1)
+	echo $(($(sed -n 's/^MemAvailable: *\([0-9]*\) kB/\1/p' /proc/meminfo) + $([ -z "$p" ] || sed -n 's/^VmRSS:[^0-9]*\([0-9]*\) kB/\1/p' "/proc/$p/status") + 0))
+}
+needs() { echo $((ROOM + $1 * EACH)); }
+
+# The most rules that there is memory for and that Snort can start with: which
+# ones, and why not more.
+choose() {
+	rm -f less
+	if [ "$OWN" ] && [ -s own.gz ]; then
+		mine=$(cut -c1-16 own)
+		for level in security balanced; do
+			grep -qx "$mine $level" bad 2>/dev/null && { echo start > less; continue; }
+			n=$(unpack own | grep -c "policy $level-ips")
+			[ "$n" -ge "$LEAST" ] || continue
+			[ "$(there)" -ge $(($(needs "$n") + SPARE)) ] && { echo "$level $mine"; return; }
+			echo memory > less
+		done
+	fi
+	[ -s all.tgz ] && echo "free $(date -r all.tgz +%s)"
 }
 
 # Something waits, and since the last look nothing was dealt with.
@@ -41,9 +71,8 @@ stuck() {
 case "$1" in
 ready)
 	[ -s $AT/rules ] || exit 1
-	free=$(sed -n 's/^MemAvailable: *\([0-9]*\) kB/\1/p' /proc/meminfo)
-	if [ -z "$(pidof snort)" ] && [ "$free" -lt "$ROOM" ]; then
-		say err "there is not enough memory: $((free / 1024)) MB are free, it needs $((ROOM / 1024))"
+	if [ "$(there)" -lt "$(needs "$(cat $AT/count)")" ]; then
+		say err "there is not enough memory: $(($(there) / 1024)) MB are free, it needs $(($(needs "$(cat $AT/count)") / 1024))"
 		echo memory > $AT/why
 		exit 1
 	fi
@@ -52,30 +81,52 @@ ready)
 	chgrp -R snort /etc/snort; chmod -R g+rX /etc/snort ;;
 rules)
 	mkdir -p $AT; cd $AT || exit 1
+	[ "$OWN" ] || rm -f own own.gz own.at bad
+	snort -V 2>&1 | sed -n 's/.*Version \([0-9.]*\).*/\1/p' > version
+	took='' knew=''
 	while :; do
 		# New ones every day, and until there are some every five minutes.
 		if [ ! -s all.tgz ] || [ "$(($(date +%s) - $(date -r all.tgz +%s)))" -gt 86400 ]; then
-			uclient-fetch -q -T 30 -O new.tgz "$URL" 2>/dev/null && [ "$(unpack new.tgz | grep -c '^alert .*sid:')" -ge "$LEAST" ] &&
+			uclient-fetch -q -T 30 -O new.tgz "$URL" 2>/dev/null && [ "$(unpack free new.tgz | grep -c '^alert .*sid:')" -ge "$LEAST" ] &&
 				mv new.tgz all.tgz && touch all.tgz
 			rm -f new.tgz
 		fi
-		if [ -s all.tgz ]; then
-			unpack all.tgz | pick > new; home > new.lua
+		# Anew only when there is something new: what is free changes all the time.
+		knows="$(cat own bad 2>/dev/null) $(date -r all.tgz +%s 2>/dev/null)" take=$took
+		[ "$knows" = "$knew" ] || { knew=$knows; take=$(choose); }
+		home > new.lua
+		if [ -n "$take" ] && { [ "$take" != "$took" ] || ! cmp -s new.lua home.lua; }; then
+			took=$take; set=${take%% *}
+			case $set in free) unpack free | pick ;; *) unpack own | pick "$set" ;; esac > new
 			if ! cmp -s new rules || ! cmp -s new.lua home.lua; then
-				mv new rules; mv new.lua home.lua
-				say info "$(wc -l < rules) rules"
+				mv new rules; mv new.lua home.lua; grep -c . rules > count
+				say info "$(cat count) rules ($set)"
 				/etc/init.d/lcc-intrusion start
 			fi
-			rm -f new new.lua
+			echo "$set" > 'set'; rm -f new
 		fi
-		# One that hangs would hold up every new connection.
-		n=0
-		while [ $n -lt 30 ]; do
-			sleep 10; n=$((n + 1)); stuck || continue
+		rm -f new.lua
+		# One that hangs would hold up every new connection. One that does not
+		# start with the rules of the site has to do with the free ones.
+		n=0 gone=0 had=$(cat own 2>/dev/null)
+		while [ $n -lt 30 ] && [ "$had" = "$(cat own 2>/dev/null)" ]; do
+			sleep 10; n=$((n + 1))
+			if [ -n "$(pidof snort)" ]; then gone=0; else gone=$((gone + 1)); fi
+			if [ $gone -ge 6 ] && [ "$(cat set 2>/dev/null)" != free ] && [ ! -e why ]; then
+				say err "it does not start with these rules"
+				echo "$(cut -c1-16 own) $(cat set)" >> bad; break
+			fi
+			stuck || continue
 			say err "it hangs, and is started again"
 			kill -9 "$(pidof snort)"
 		done
 	done ;;
+take)
+	# The rules for the site's own key, from the controller: which, and how old.
+	[ "$OWN" ] && mkdir -p $AT && cd $AT || exit 1
+	cat > own.new
+	[ "$(sha256sum own.new | cut -d' ' -f1)" = "$2" ] || { rm -f own.new; echo "they did not arrive whole" >&2; exit 1; }
+	mv own.new own.gz; echo "$3" > own.at; echo "$2" > own ;;
 gate)
 	nft -f - <<-N
 		table inet lcc_intrusion
@@ -85,6 +136,7 @@ gate)
 				type filter hook forward priority filter + 10; policy accept;
 				oifname $WAYS ct packets < $FIRST counter queue flags bypass to 61
 				iifname $WAYS ct packets < $FIRST counter queue flags bypass to 61
+				${BETWEEN:+iifname $BETWEEN oifname $BETWEEN ct packets < $FIRST counter queue flags bypass to 61}
 			}
 		}
 	N

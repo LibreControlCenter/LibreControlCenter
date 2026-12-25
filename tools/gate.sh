@@ -78,7 +78,8 @@ run() {
     touch "$passed"
     echo "$1: passed in $((SECONDS - start)) s$(sed -n 's/^\([0-9]* passed before\)$/, \1 for the same code/p' "$passed.log" | head -1)"
   else
-    grep -E "^(FAILED|ERROR|SKIPPED|E  )" "$passed.log" | head -20 || true
+    grep -E "^(FAILED|ERROR|SKIPPED)" "$passed.log" | cut -c1-300 | head -30 || true
+    grep -E "^E  " "$passed.log" | head -20 || true
     echo "$1: FAILED after $((SECONDS - start)) s, see $passed.log"
     return 1
   fi

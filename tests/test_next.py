@@ -18,7 +18,7 @@ from test_ui import serve  # noqa: E402
 
 from lcc.server import Config, create_app  # noqa: E402
 
-PAGES = ["#/" + p for p in ("map", "devices", "hardware", "networks", "wifi", "internet", "dns", "vpn", "rules", "ports", "blocked", "users", "fwlog", "devlog", "log", "settings", "sites", "menu", "review")]
+PAGES = ["#/" + p for p in ("map", "devices", "hardware", "networks", "wifi", "internet", "dns", "vpn", "rules", "ports", "blocked", "findings", "users", "fwlog", "devlog", "log", "settings", "sites", "menu", "review")]
 DEMO = Path(__file__).parent.parent / "examples" / "demo"
 
 

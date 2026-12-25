@@ -53,7 +53,7 @@ def _zone(z: Any) -> str:
 
 def _end(o: dict, side: str) -> str:
     """One end of a rule: the network, or who in it."""
-    who = [x.lstrip("@") for k in (f"{side}_mac", f"{side}_ip") for x in _list(o.get(k))]
+    who = [x.lstrip("@") for k in (f"{side}_mac", f"{side}_ip", f"{side}_name") for x in _list(o.get(k))]
     zone = _zone(o.get(side))
     return escape(f"{', '.join(who)} ({zone})" if who else zone)
 

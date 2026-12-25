@@ -4,6 +4,7 @@ the German fits on a phone."""
 import ast
 import json
 import re
+import urllib.request
 from pathlib import Path
 
 from lcc.words import german
@@ -60,7 +61,7 @@ def walk(phone, lang):
 
 def test_everything_it_says_can_be_translated(phone):
     """With brackets around all that goes through lang.js, only names are left outside of them."""
-    data = json.dumps([phone.api(), phone.api("/live"), phone.api("/events?limit=200")]).lower()
+    data = json.dumps([phone.api(), phone.api("/live"), phone.api("/events?limit=200"), json.load(urllib.request.urlopen(phone.base + "api/apps"))]).lower()
     left = {}
     for where, texts in walk(phone, "xx").items():
         for s in texts:

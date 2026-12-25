@@ -19,16 +19,41 @@ replaced.
 | When a client was there, by the hour, with its signal | yes | 90 days | "Data retention" |
 | First and last time an address was seen | yes | 90 days after the last time | "Data retention" |
 | How much a client used, by the hour | no | 90 days | "Data retention" |
+| Dangerous names a device looked up, and nothing else of what it looked up | no | 90 days | `detection.names` |
+| Addresses a device called like clockwork, tried in numbers or brought mail to, and nothing else of its connections | no | 90 days | `detection.connections` |
+| Which apps and websites somebody is not to reach | when somebody sets it | as long as it is set; earlier states of the site stay in its history | `dns.special` |
+| Which ports a device offers | no, per network | 90 days after the last look; until it is switched off | `detection.ports` |
+| Which names one device looks up and which addresses it reaches, to propose rules for it | no, for each device by itself, 14 days | a month after that, or until somebody deletes it | `/learn` |
+| That a device was isolated, and by whom | when it happens | 90 days | "Data retention" |
 | Which names it looked up | no, per network | 90 days | "Data retention" |
 | What happened: new, came, went, blocked | yes | 90 days | "Data retention", "What to report" |
 | Connections the firewall refused, with source and destination | yes | 30 days | "Time and log" |
-| Known attacks: which device, which address outside, which attack | no | 30 days | "Blocked", "Known attacks" |
+| Known attacks: which device, which address at the other end, which attack | no | 30 days | "Blocked", "Known attacks" |
+| Findings: which device, what was found, the last addresses at the other end, how often | yes | 90 days after the last time | "Data retention" |
 | The devices' own logs, with addresses of clients | yes | 30 days | "Time and log" |
+| From which device somebody logged in to the router or an access point, and with which key | yes | 90 days after the last time | "Data retention" |
 | Which device used a voucher of the welcome page | with vouchers | a week after the voucher is over | the network, "Welcome page" |
 | Who changed what in the controller, from which address | with accounts | 2 years | "Data retention" |
 
 Not kept at all: what somebody reads or writes, which pages of a website, and
-connections that were let through.
+connections that were let through. The one exception is a device that is being learned,
+as in the table: tell whoever it belongs to. It is meant for things, and not for people's phones.
+
+With `detection.names` the controller looks at the names that devices in all networks look
+up. The router notes them in its memory for half a minute, the controller compares them with
+its lists in its own memory, and then both forget them. Only what was found is kept. The lists
+come from GitHub once a day, or from where `detection.lists` says; nobody there learns which
+names are looked up here.
+
+Who is kept away from an app or a kind of website gets no answer for its names. Trying is not
+noted, unless one of the lines above notes the names. The lists come from AdGuard and from
+GitHub once a day; nobody there learns who is kept away from what.
+
+With `detection.connections` the controller reads every half minute which devices are
+connected with which addresses. It remembers in its memory only which addresses belong to
+names (two days), when a device called an address without a name (a day), and at which
+addresses it tried the ports that malware tries, or that of mail (an hour). A restart of the
+controller forgets all of it.
 
 ## Who sees it
 

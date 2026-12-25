@@ -34,7 +34,8 @@ function configured() {
 	u.foreach('wireless', 'wifi-iface', (s) => {
 		let id = match(s['.name'], /^(wifi_.+)_[256]g$/);
 		if (!id || s.mode != 'ap' || s.disabled == '1' || u.get('wireless', s.device, 'disabled') == '1') return;
-		let w = out[id[1]] ??= { ssid: s.ssid, who: [] };
+		let w = out[id[1]] ??= { ssid: s.ssid, who: [], bands: [] };
+		push(w.bands, substr(s['.name'], -2));
 		push(w.who, [s['.name'], map(WHO, (k) => s[k]), s.wpa_psk_file ? fs.readfile(s.wpa_psk_file) : null,
 			s.auth_server ? fs.readfile('/etc/lcc/radius/users') : null]);
 	});
@@ -45,6 +46,16 @@ function configured() {
 // Whether somebody could have gone to another access point of ours.
 function elsewhere() {
 	return length(conn.call('usteer', 'remote_info') ?? {}) > 0;
+}
+
+// A radio that looks for a channel or waits for radar. Until it is done hostapd
+// answers for none of its Wi-Fis, as if they were gone; only the log says so.
+const NOT_YET = ['COUNTRY_UPDATE', 'ACS', 'HT_SCAN', 'DFS'];
+let state = {};                            // interface → what hostapd said of it last
+function waits(w) {
+	for (let name, r in conn.call('network.wireless', 'status') ?? {})
+		if (r.config?.band in w.bands && length(filter(r.interfaces ?? [], (i) => state[i.ifname] in NOT_YET))) return true;
+	return false;
 }
 
 // ssid → { on, in: { mac: { at, signal } } }
@@ -88,6 +99,8 @@ if (p) {
 	for (let line = p.read('line'); length(line); line = p.read('line')) {
 		if (index(line, 'lcc-check: looking') >= 0) { since = {}; start = true; heard = 0; }
 		if (index(line, 'lcc-bridge: watching') >= 0) { since = {}; start = true; heard++; }
+		let s = match(line, / hostapd: ([^ ]+): interface state [A-Z_]+->([A-Z_]+)/);
+		if (s) state[s[1]] = s[2];
 		let m = match(line, /\[([0-9]+)\.[0-9]+\].* ([^ ]+): STA (([0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}) IEEE 802.11: (authenticated|associated)/);
 		if (!m) continue;
 		let mac = lc(m[3]), t = int(m[1]), old = last[mac];
@@ -108,7 +121,7 @@ let busy = one.busy || two.busy;
 for (let id, w in want) {
 	let a = one[w.ssid], b = two[w.ssid], old = was[id];
 	// Waiting for radar or looking for a channel is not off.
-	printf('%s air %s\n', id, a?.on && b?.on ? 'ok' : (a || b || busy) ? (late ? '?' : 'wait') : 'no');
+	printf('%s air %s\n', id, a?.on && b?.on ? 'ok' : (a || b || busy || waits(w)) ? (late ? '?' : 'wait') : 'no');
 	if (!old || !length(old.in) || old.who != w.who) {
 		printf('%s join ?\n', id);
 		continue;

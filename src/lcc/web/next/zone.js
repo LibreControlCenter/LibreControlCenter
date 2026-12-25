@@ -16,7 +16,18 @@ import {
   useSaver,
   useState,
 } from "./base.js";
-import { SERVICES, inputRules, list, makeServiceRule, newRuleId, off, pool, serviceOf, serviceOpen } from "./net.js";
+import {
+  SERVICES,
+  inputRules,
+  list,
+  makeServiceRule,
+  narrow,
+  newRuleId,
+  off,
+  pool,
+  serviceOf,
+  serviceOpen,
+} from "./net.js";
 import { Here, useSpot } from "./parts.js";
 import { checkPort, saveFirewall, shownAs } from "./rulepart.js";
 import { ruleSheet, whenWords } from "./rules.js";
@@ -37,7 +48,8 @@ const how = (r) => {
     .filter(Boolean)
     .join(", ");
 };
-const from = (r) => [...list(r.src_mac), ...list(r.src_ip)].map(shownAs).join(", ");
+const from = (r) =>
+  [...[...list(r.src_mac), ...list(r.src_ip)].map(shownAs), ...list(r.src_user), ...list(r.src_list)].join(", ");
 
 export const zoneWords = (n) => {
   const z = (n.zone || {}).input || "REJECT",
@@ -108,7 +120,7 @@ function Add({ n, target, onDone }) {
     [own, setOwn] = useState(false),
     s = useSaver(),
     have = inputRules(store.doc, n.name)
-      .filter((r) => r.src === n.name)
+      .filter((r) => r.src === n.name && !narrow(r))
       .map((r) => (serviceOf(r) || {}).id),
     what = target === "ACCEPT" ? tr("allowed") : tr("blocked");
   const put = (make, label) =>

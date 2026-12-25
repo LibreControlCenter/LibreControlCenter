@@ -13,11 +13,11 @@ import json
 import re
 from dataclasses import dataclass, field, replace
 from importlib import resources
-from typing import Any
+from typing import Any, NamedTuple
 
 from .logs import LIMIT
 from . import ddns as ddns_scripts
-from .model import JOINED, OPEN, WPA2_PERSONAL, Device, Limit, Site, in_bridge
+from .model import APP, JOINED, OPEN, WPA2_PERSONAL, Client, Device, DnsFor, Limit, Site, in_bridge
 from .uci import to_uci, ubus_uci_to_sections
 
 NS = "lcc"                     # name of the controller's files on the device
@@ -58,8 +58,7 @@ def _ref(site: Site, key: str, value):
     """`@client` or `@group` in an address or MAC option stands for them."""
     def one(v):
         if isinstance(v, str) and v.startswith("@"):
-            who = site.people(v)
-            out = [m for c in who for m in c.all_macs] if key == "src_mac" else [site.client_ip(c.name) for c in who]
+            out = [m for c in site.people(v) for m in c.all_macs] if key == "src_mac" else site.addresses(v)
             return out[0] if len(out) == 1 else out
         if key == "src_mac" and isinstance(v, str):
             return v.lower()
@@ -93,6 +92,53 @@ def _fw_options(site: Site, r) -> dict:
     return out
 
 
+def _fw_rules(site: Site, r) -> list[tuple[str, dict]]:
+    """A rule as fw4 knows it. One with names is about a set of addresses, and a
+    set is for IPv4 or for IPv6. No other rule has a capital in its id."""
+    o = _fw_options(site, r)
+    if o.pop("src_user", None):
+        return [(r.id, o | {"ipset": f"who_{r.id}"})]
+    if o.pop("dest_name", None):
+        name = f"to_{r.id}_%d"
+    elif r.lists_of:
+        (end, which), = r.lists_of.items()
+        del o[f"{end}_list"]
+        name = f"list_{which}_%d {end}"
+    else:
+        return [(r.id, o)]
+    return [(r.id if v == 4 else f"{r.id}_V6", o | {"family": f"ipv{v}", "ipset": name % v}) for v in _versions(r)]
+
+
+def _versions(r) -> list[int]:
+    """Also what the addresses in it are: clients are known by their IPv4 address."""
+    said = [str(x) for k in ("src_ip", "dest_ip", "src_dip") if (v := r.options.get(k)) for x in (v if isinstance(v, list) else [v])]
+    return [v for v in (4, 6) if r.options.get("family", "any") in ("any", f"ipv{v}") and (not said or any((":" in x and x[0] != "@") == (v == 6) for x in said))]
+
+
+def _named(site: Site) -> list[str]:
+    """The sets for rules with names."""
+    return [f"to_{r.id}_{v}" for r in site.firewall.rules if r.names for v in _versions(r)]
+
+
+# An address stays as long after its last use: the kernel does not start anew
+# when dnsmasq adds it again. And as many of them.
+KEPT, MOST = 86400, 10000
+SIGNED_IN = 600                            # seconds: who is signed in, if the controller does not say so again
+
+
+def names_nft(c: Ctx) -> str:
+    return (f"# {MANAGED}\n# An address that is used stays in its set. fw4 cannot say that itself.\n"
+            + "".join(f"ct state new ip{'' if s.endswith('4') else '6'} daddr @{s} update @{s} {{ ip{'' if s.endswith('4') else '6'} daddr }}\n" for s in _named(c.site)))
+
+
+def _both(site: Site, r) -> dict:
+    """What our own networks ask and the router answers itself (DNS) counts for IPv6 as well.
+    fw4 takes IPv4 alone if nobody says so, and whoever asks over IPv6 gets past it."""
+    o = r.options
+    ours = o.get("src") in {n.name for n in site.networks}
+    return {"family": "any"} if ours and not {"dest_ip", "src_dip", "src_ip", "ipset"} & set(o) and o.get("target", "DNAT") == "DNAT" else {}
+
+
 # --- network -------------------------------------------------------------------
 
 # Spanning tree. A port that comes up is listened to for twice the delay before
@@ -107,6 +153,14 @@ HEART, LISTENS = "169.254.253.1/30", "169.254.253.2/30"
 OUTSIDE = "169.254.253.5/30"           # and at the modem, for when only the cable between the two is out
 
 
+def _lone(c: Ctx) -> list[str]:
+    """Ports with nothing but networks whose devices are apart: they are kept from each
+    other in the switch chip as well. Never one that leads to another device of ours,
+    that has the management network, too. One with a login is lcc-ports' matter."""
+    return [p for p, x in c.dev.ports.items() if not x.login and (on := {*x.tagged, *([x.untagged] if x.untagged else [])})
+            and all(c.site.network(n).split for n in on)]
+
+
 def network(c: Ctx) -> list[dict]:
     site, dev = c.site, c.dev
     also = lambda n: ([f"{dev.address}/{n.address.network.prefixlen}", LISTENS] if c.standing else [HEART] if site.spare else []) if n.name == site.management_network else []   # noqa: E731
@@ -116,12 +170,14 @@ def network(c: Ctx) -> list[dict]:
     loops = LOOPS | {"priority": 4096 if dev.is_gateway else 32768} if dev.loops or mesh else {}
     g = (c.uci.get("network") or {}).get("globals") or {}
     globals_ = {k: g[k] for k in ("dhcp_default_duid", "ula_prefix") if k in g}
+    lone = _lone(c)
     out = [
         {"type": "interface", "name": "loopback",
          "options": {"device": "lo", "proto": "static", "ipaddr": ["127.0.0.1/8"]}},
         {"type": "globals", "name": "globals", "options": {**globals_, "packet_steering": 1}},
         *({"type": "device", "name": "bundle_" + _slug(p), "options": {
-            "name": in_bridge(p, x), "type": "bonding", "ports": [p, *x.beside], "policy": "802.3ad", "xmit_hash_policy": "layer2+3"}} for p, x in dev.ports.items() if x.beside),
+            "name": in_bridge(p, x), "type": "bonding", "ports": [p, *x.beside], "policy": "802.3ad", "xmit_hash_policy": "layer2+3"} | ({"isolate": 1} if p in lone else {})} for p, x in dev.ports.items() if x.beside),
+        *({"type": "device", "name": "alone_" + _slug(p), "options": {"name": p, "isolate": 1}} for p in lone if not dev.ports[p].beside),
         *({"type": "device", "name": "door_" + _slug(p), "options": {"name": p, "auth": 1}} for p in dev.doors),
         {"type": "device", "name": "br_lan",
          "options": {"name": "br-lan", "type": "bridge", "ports": [*(in_bridge(p, x) for p, x in dev.ports.items()), *([MESH] if mesh else [])], **loops}},
@@ -144,7 +200,8 @@ def network(c: Ctx) -> list[dict]:
                                 **({"local": 0} if dev.is_switch and n.name != site.management_network else {})}})
     if dev.is_gateway:
         for n in site.networks:
-            opts = {"device": f"br-lan.{n.vlan}", "proto": "static", "ipaddr": [str(n.address), *also(n)]}
+            decoys = [f"{ip}/32" for ip in sorted(site.detection.decoys) if ip in n.address.network]
+            opts = {"device": f"br-lan.{n.vlan}", "proto": "static", "ipaddr": [str(n.address), *also(n), *decoys]}
             if n.ip6assign > 0:
                 opts |= {"ip6assign": n.ip6assign, "ip6hint": str(n.vlan)}
             out.append({"type": "interface", "name": n.name, "options": opts})
@@ -371,46 +428,112 @@ ADBLOCK_SERVERS = "/var/run/adblock-fast/dnsmasq.servers"
 VIEWS, DOH = 5300, 5400                # ports on the router, counted from here
 
 
-def dns_views(site: Site) -> list[tuple[int, bool, list[str], list[str]]]:
-    """Who gets other answers than everyone: (port, ads blocked, servers, who).
-    Each is a second dnsmasq that only looks up; the first keeps the names of
-    the house, the addresses and everybody else."""
-    found: dict[tuple, list[str]] = {}
+class View(NamedTuple):
+    port: int
+    ads: bool                              # blocked
+    no: str                                # which apps and websites it does not know, one of `choices`
+    servers: tuple[str, ...]
+
+    @property
+    def name(self) -> str:
+        return f"view_{self.port}"
+
+
+def _choice(kind: str, what: dict) -> tuple[str, dict]:
+    return f"{kind}_{hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:8]}", what
+
+
+def no_for(x: DnsFor | None) -> tuple[str, dict]:
+    return _choice("no", {k: sorted(set(getattr(x, k))) for k in ("apps", "categories", "blocked", "allowed")}) if x and x.filters else ("", {})
+
+
+def _go(site: Site) -> tuple[str, dict]:
+    """Apps that go first, or last."""
+    sets = {rank: sorted({x.removeprefix(APP) for x in whom if x.startswith(APP)}) for rank, whom in (("first", site.priority.first), ("last", site.priority.last))}
+    return _choice("go", {"sets": sets}) if site.ranked and any(sets.values()) else ("", {})
+
+
+def choices(site: Site) -> dict[str, dict]:
+    """Every list of names that apps.py puts together: under the same key the same ones."""
+    return {k: c for k, c in [*(no_for(x) for x in site.dns.special), _go(site)] if k}
+
+
+def named_sets(site: Site) -> list[tuple[str, str]]:
+    """Which names a rule of the firewall is about, and its sets."""
+    return [(n, f"to_{r.id}_{v}") for r in site.firewall.rules for n in r.names for v in _versions(r)]
+
+
+class Answers(NamedTuple):
+    ads: bool
+    no: str
+    servers: tuple[str, ...]
+
+
+def _answers(site: Site, *whos: str) -> Answers:
+    """`whos`: the closest one first."""
+    said = [x for w in whos for x in site.dns.special if x.who == w]
+    x = said[0] if said else None
+    return Answers(not site.ad_blocking.enabled or (x.ads if x else True), no_for(next((y for y in said if y.filters or y.open), None))[0],
+                   tuple(str(v) for v in x.servers) if x else ())
+
+
+def _whos(site: Site, cl: Client) -> list[str]:
+    return [f"@{cl.name}", *(f"@{g.name}" for g in site.groups if cl.name in g.members), cl.network]
+
+
+def _special(site: Site) -> list[tuple[str, str, list[str], Answers]]:
+    """Every entry in each network it is about: who, the network, the hardware addresses, the answers."""
+    out = []
     for x in site.dns.special:
-        key = (x.ads or not site.ad_blocking.enabled, tuple(str(v) for v in x.servers))
-        if key != (True, ()):
-            found.setdefault(key, []).append(x.who)
+        one = next((cl for cl in site.clients if x.who == f"@{cl.name}"), None)
+        out += [(x.who, zone, macs, _answers(site, *(_whos(site, one) if one else dict.fromkeys((x.who, zone))))) for zone, macs in _behind(site, x.who).items()]
+    return out
+
+
+def dns_views(site: Site) -> list[View]:
+    """Who gets other answers than everyone. Each is a second dnsmasq that only
+    looks up; the first keeps the names of the house, the addresses and everybody else."""
     # Whoever goes out through a provider asks there too.
-    for key in dict.fromkeys(k for k in (*_asks_out(site).values(), *_nets_out(site).values())):
-        found.setdefault(key, [])
-    return [(VIEWS + i, ads, list(servers), who) for i, ((ads, servers), who) in enumerate(found.items(), 1)]
+    found = dict.fromkeys(a for a in (*(a for *_, a in _special(site)), *_asks_out(site).values(), *_nets_out(site).values()) if a != Answers(True, "", ()))
+    return [View(VIEWS + i, *a) for i, a in enumerate(found, 1)]
 
 
-def _ads_for(site: Site, *whos: str) -> bool:
-    x = next((x for w in whos for x in site.dns.special if x.who == w), None)
-    return not site.ad_blocking.enabled or (x.ads if x else True)
+def reads(site: Site) -> dict[str, tuple[str, list[str]]]:
+    """dnsmasq → its folder for names (lcc-apps), and which are in it."""
+    go = _go(site)[0]
+    what = {name: [k for k in (no, go) if k] for name, no in [("main", ""), *((v.name, v.no) for v in dns_views(site))]}
+    return {name: (f"/tmp/{NS}-apps/{name}." + ".".join(keys), keys) for name, keys in what.items() if keys}
 
 
-def _asks_out(site: Site) -> dict[str, tuple]:
+def _asks_out(site: Site) -> dict[str, Answers]:
     """Known clients that go out through a provider: which answers they get."""
     asked = {e.name: tuple(_asked(i, j) for j in range(len(e.dns))) for i, e in ways_out(site)}
-    return {cl.name: (_ads_for(site, f"@{cl.name}", *(f"@{g.name}" for g in site.groups if cl.name in g.members), cl.network), asked[e.name])
-            for cl in site.clients if asked and (e := site.exit_of(cl))}
+    return {cl.name: _answers(site, *_whos(site, cl))._replace(servers=asked[e.name]) for cl in site.clients if asked and (e := site.exit_of(cl))}
 
 
-def _nets_out(site: Site) -> dict[str, tuple]:
+def _nets_out(site: Site) -> dict[str, Answers]:
     asked = {e.name: tuple(_asked(i, j) for j in range(len(e.dns))) for i, e in ways_out(site)}
-    return {n.name: (_ads_for(site, n.name), asked[e.name]) for n in site.networks if (e := site.exit_of_network(n.name))}
+    return {n.name: _answers(site, n.name)._replace(servers=asked[e.name]) for n in site.networks if (e := site.exit_of_network(n.name))}
+
+
+def _behind(site: Site, who: str) -> dict[str, list[str]]:
+    """Network → hardware addresses of `@client` or `@group`; none of a whole network."""
+    if not who.startswith("@"):
+        return {who: []}
+    out: dict[str, list[str]] = {}
+    for cl in site.people(who):
+        out.setdefault(cl.network, []).extend(cl.all_macs)
+    return out
 
 
 def _dns_redirects(site: Site) -> list[dict]:
     """The way there: a client's own, then its group's, then its network's."""
     def rule(name, zone, port, macs=None):
         return {"type": "redirect", "name": re.sub(r"[^A-Za-z0-9]", "_", name).lower(), "options": {
-            "name": name, "src": zone, **({"src_mac": macs} if macs else {}), "proto": ["tcp", "udp"],
+            "name": name, "family": "any", "src": zone, **({"src_mac": macs} if macs else {}), "proto": ["tcp", "udp"],
             "src_dport": 53, "dest_port": port, "target": "DNAT"}}
     out: list[list[dict]] = [[], [], []]
-    ways, port_of = {}, {(ads, tuple(servers)): port for port, ads, servers, _ in dns_views(site)}
+    ways, port_of = {}, {Answers(*v[1:]): v.port for v in dns_views(site)}
     nets, named = _nets_out(site), {cl.name for x in site.dns.special if x.who.startswith("@") for cl in site.people(x.who)}
     for name, key in _asks_out(site).items():
         if key == nets.get(site.client(name).network) and name not in named:
@@ -418,21 +541,11 @@ def _dns_redirects(site: Site) -> list[dict]:
         ways.setdefault((port_of[key], site.client(name).network), []).extend(site.client(name).all_macs)
     first = [rule(f"DNS-out-{port}-in-{zone}", zone, port, macs) for (port, zone), macs in ways.items()]
     last = [rule(f"DNS-out-of-{zone}", zone, port_of[key]) for zone, key in nets.items()]
-    groups = {g.name for g in site.groups}
-    views = dns_views(site)
-    other = {w for *_, who in views for w in who}
-    # One who gets what everybody gets, though its group or network does not.
-    plain = [x.who for x in site.dns.special if x.who.startswith("@") and x.who not in other] if views else []
-    for port, who in [*((v[0], v[3]) for v in views), (53, plain)]:
-        for w in who:
-            if not w.startswith("@"):
-                out[2].append(rule(f"DNS-of-{w}", w, port))
-                continue
-            zones: dict[str, list[str]] = {}
-            for cl in site.people(w):
-                zones.setdefault(cl.network, []).extend(cl.all_macs)
-            for zone, macs in zones.items():
-                out[w[1:] in groups].append(rule(f"DNS-of-{w[1:]}-in-{zone}", zone, port, macs))
+    groups = {f"@{g.name}" for g in site.groups}
+    for who, zone, macs, key in _special(site) if port_of else []:
+        # One who gets what everybody gets, though its group or network does not, goes to the first.
+        if key in port_of or who.startswith("@"):
+            out[who in groups if who.startswith("@") else 2].append(rule(f"DNS-of-{who[1:]}-in-{zone}" if macs else f"DNS-of-{who}", zone, port_of.get(key, 53), macs or None))
     if site.dns.force:
         out[2] += [rule(f"DNS-forced-{n.name}", n.name, 53) for n in site.networks]
     return [*first, *out[0], *out[1], *last, *out[2]]
@@ -466,7 +579,7 @@ def dhcp(c: Ctx) -> list[dict]:
         out[0]["options"]["localservice"] = 0
         if far := _far(site):
             out[0]["options"]["rebind_domain"] = [*site.dns.rebind_allow, *far]
-    if site.history.names:
+    if site.notes_names:
         out[0]["options"] |= {"logqueries": 1, "logfacility": NAMES_LOG}
     upstream = [f"127.0.0.1#{DOH + i}" for i in range(1, len(site.dns.https) + 1)] or site.dns.servers
     if upstream:
@@ -476,10 +589,12 @@ def dhcp(c: Ctx) -> list[dict]:
     if site.ad_blocking.enabled:
         # adblock-fast would write this in itself, and every plan would show it.
         out[0]["options"]["serversfile"] = ADBLOCK_SERVERS
-    views = dns_views(site)
-    if views:
+    views, folders = dns_views(site), reads(site)
+    if views or folders:
         out[0]["name"] = "main"
-    for port, ads, servers, _ in views:
+    if "main" in folders:
+        out[0]["options"]["confdir"] = folders["main"][0]
+    for port, ads, _, servers in views:
         o = {k: v for k, v in out[0]["options"].items() if k in (
             "filterwin2k", "localise_queries", "rebind_protection", "rebind_localhost", "domain", "expandhosts",
             "nonegcache", "cachesize", "resolvfile", "nonwildcard", "localservice", "ednspacket_max", "noresolv",
@@ -489,8 +604,8 @@ def dhcp(c: Ctx) -> list[dict]:
         # Names of the house are asked of the first one, which answers with
         # addresses of the house.
         home = [f"/{d}/127.0.0.1" for d in (site.dns.domain, *_far(site))]
-        out.append({"type": "dnsmasq", "name": f"view_{port}", "options": o | {
-            "port": port, "rebind_domain": [site.dns.domain, *_far(site), *site.dns.rebind_allow], "server": home + (servers or upstream)}})
+        out.append({"type": "dnsmasq", "name": f"view_{port}", "options": o | ({"confdir": folders[f"view_{port}"][0]} if f"view_{port}" in folders else {}) | {
+            "port": port, "rebind_domain": [site.dns.domain, *_far(site), *site.dns.rebind_allow], "server": home + (list(servers) or upstream)}})
     for n in site.networks:
         if n.dhcp is None:
             opts = {"interface": n.name, "ignore": 1}
@@ -503,9 +618,11 @@ def dhcp(c: Ctx) -> list[dict]:
             if n.ip6assign > 0:
                 opts |= {"dhcpv6": "server", "ra": "server", "ra_slaac": 1,
                          "ra_flags": ["managed-config", "other-config"]}
+                if n.split:
+                    opts["ra_offlink"] = 1        # nobody is beside them: everything goes to the router
             if n.dhcp.options:
                 opts["dhcp_option"] = n.dhcp.options
-            if views:
+            if views or folders:
                 opts["instance"] = "main"
         out.append({"type": "dhcp", "name": n.name, "options": opts})
     out += [
@@ -531,12 +648,17 @@ def dhcp(c: Ctx) -> list[dict]:
     for n in site.dns.names:
         out.append({"type": "domain", "name": "name_" + re.sub(r"[^A-Za-z0-9]", "_", n.name), "options": {
             "name": n.name, "ip": site.client_ip(n.client) if n.client else str(n.address)}})
+    # dnsmasq goes by the longest name alone: a name below another one's has to bring that one's sets.
+    by = {r.id: r for r in site.firewall.rules if r.names}
+    for i, name in enumerate(sorted({n for r in by.values() for n in r.names}), 1):
+        out.append({"type": "ipset", "name": f"to_{i}", "options": {
+            "name": [f"to_{r.id}_{v}" for r in by.values() if any(f".{name}".endswith(f".{n}") for n in r.names) for v in _versions(r)], "domain": [name]}})
     return out
 
 
 def adblock(c: Ctx) -> list[dict]:
     a = c.site.ad_blocking
-    opts = {"enabled": 1 if a.enabled else 0, "dns": "dnsmasq.servers", "dnsmasq_instance": ["main" if dns_views(c.site) else "*"],
+    opts = {"enabled": 1 if a.enabled else 0, "dns": "dnsmasq.servers", "dnsmasq_instance": ["main" if dns_views(c.site) or reads(c.site) else "*"],
             # Redirects are rules of the site, and the file stays as written.
             "force_dns": 0, "config_update_enabled": 0, "update_config_sizes": 0,
             "download_timeout": 20, "parallel_downloads": 4, "curl_retry": 3, "verbosity": 2,
@@ -573,10 +695,14 @@ def ddns(c: Ctx) -> list[dict]:
     return out
 
 
+NLBW_BUFFER = 524288
+COUNTS = f"/etc/sysctl.d/20-{NS}-counts.conf"
+
+
 def nlbwmon(c: Ctx) -> list[dict]:
     # In memory only: the controller keeps the history.
     return [{"type": "nlbwmon", "options": {
-        "netlink_buffer_size": 524288, "commit_interval": "24h", "refresh_interval": "30s",
+        "netlink_buffer_size": NLBW_BUFFER, "commit_interval": "24h", "refresh_interval": "30s",
         "database_directory": "/var/lib/nlbwmon", "database_generations": 2, "database_interval": "1",
         "database_limit": 10000, "protocol_database": "/usr/share/nlbwmon/protocols",
         "local_network": [str(n.address.network) for n in c.site.networks]}}]
@@ -629,6 +755,9 @@ def in_order(wlans: list) -> list:
     return sorted(wlans, key=lambda w: (bool(w.hours or w.toggle), w.encryption in WPA2_PERSONAL))
 
 
+# Where 5 GHz from channel 149 on is for gadgets, with 14 dBm at most and not 23 and
+# more (wireless-regdb). Automatic goes by how empty a channel is, not by how far it gets.
+WEAK_149 = frozenset("AD AL AT BA BE BG CH CY CZ DE DK EE ES FI FR GR HR HU IE IL IS IT LI LT LU LV MC MD ME MK MT NL NO PL PT RO SE SI SK ZA".split())
 WEEK = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
@@ -644,6 +773,9 @@ def wireless(c: Ctx) -> list[dict]:
                 "htmode": of("htmode"), "country": wifi.country, "cell_density": 0}
         if of("power") is not None:
             opts["txpower"] = of("power")
+        if band == "5g" and of("channel") == "auto" and wifi.country in WEAK_149:
+            # 132 at 80 MHz reaches into what is as weak.
+            opts["channels"] = ["36-64", "100-128" if int(re.sub(r"\D", "", of("htmode")) or 20) >= 80 else "100-140"]
         if own and own.off:
             opts["disabled"] = 1
         out.append({"type": "wifi-device", "name": f"radio_{band}", "options": opts})
@@ -671,14 +803,17 @@ def wireless(c: Ctx) -> list[dict]:
                 opts["hidden"] = 1
             if w.ieee80211w is not None:
                 opts["ieee80211w"] = w.ieee80211w
-            if w.isolate:
-                opts["isolate"] = 1
+            if w.isolate or c.site.network(w.network).split:
+                opts |= {"isolate": 1, "bridge_isolate": 1}      # on its own radio, and from one radio to the other
             if w.fast_roaming and w.enterprise:
                 opts |= {"ieee80211k": 1, "bss_transition": 1}
             elif w.fast_roaming:
                 opts |= {"ieee80211r": 1,
                          "mobility_domain": hashlib.md5(w.ssid.encode()).hexdigest()[:4],
-                         "ft_over_ds": 0, "ft_psk_generate_local": 1,
+                         "ft_over_ds": 0,
+                         # A key of WPA3 cannot be worked out on the other side: the
+                         # access points ask each other, under one they derive from the password.
+                         "ft_psk_generate_local": 0 if w.encryption.startswith("sae") else 1,
                          "ieee80211k": 1, "bss_transition": 1}
             if w.ppsk:
                 opts["wpa_psk_file"] = f"/var/run/{NS}-{w.id}.psk"
@@ -705,7 +840,7 @@ def wireless(c: Ctx) -> list[dict]:
         ifaces = [f"wifi_{w.id}_{b}" for w in _wlans(c) if w.assign_network and w.isolate == bool(isolate) for b in w.bands]
         for n in c.site.networks if ifaces else []:
             out.append({"type": "wifi-vlan", "name": f"vlan_{n.name}{'_isolated' if isolate else ''}", "options": {
-                "iface": ifaces, "name": f"v{n.vlan}", "vid": n.vlan, "network": n.name, "isolate": isolate}})
+                "iface": ifaces, "name": f"v{n.vlan}", "vid": n.vlan, "network": n.name, **dict.fromkeys(("isolate", "bridge_isolate"), 1 if isolate or n.split else 0)}})
     return out
 
 
@@ -740,7 +875,8 @@ def doors(c: Ctx) -> str:
         ask = _asks(c, p)
         out.append({"port": name, "vlan": vlan(p.untagged), "others": vlan(p.others), "server": ask["auth_server"], "server_port": ask["auth_port"],
                     "key": ask["auth_secret"], "name": ask["nasid"], "own": not p.radius})
-    return json.dumps({"ports": out}, indent=1) + "\n"
+    split = [n.vlan for n in c.site.networks if n.split]
+    return json.dumps({"ports": out} | ({"split": split} if split else {}), indent=1) + "\n"
 
 
 def radiusd(c: Ctx) -> str:
@@ -844,26 +980,87 @@ WAN_RULES = [
 ]
 
 
-GUARD = "lcc foreign DHCP:"
+GUARD, ROUTER = "lcc foreign DHCP:", "lcc foreign router:"
 
 
 def guard_nft(c: Ctx) -> str:
     """What passes from port to port and claims to be a DHCP server or a router
-    without being ours. By its address: which port leads to the router, no
+    without being ours, or says that the router's address is its own (ARP). By its address: which port leads to the router, no
     device knows for sure. A network where we give out nothing has a server of
     its own, and Thread's border routers call out too, but lead nowhere (0 s)."""
     ours = sorted({n.router_ip if n.dhcp else str(n.address.network) for n in c.site.networks})
-    log = f'limit rate {LIMIT} log prefix "{GUARD} "' if c.site.firewall.log else ""
+    log = lambda why: f'limit rate {LIMIT} log prefix "{why} "' if c.site.firewall.log else ""          # noqa: E731
     # Router calls have only a changing address: on the gateway none of them may pass, on the others none that come over the air.
     air = "" if c.dev.is_gateway else 'iifname "phy*" '
     what = [f"ip saddr != {{ {', '.join(ours)} }} udp sport 67", f"{air}icmpv6 type nd-router-advert @th,48,16 != 0", f"{air}ether type ip6 udp sport 547"]
-    rules = "".join(f"\t\t{w} {x}\n" for w in what for x in (log, "drop") if x)
-    return (f"# {MANAGED}\ntable bridge lcc\ndelete table bridge lcc\ntable bridge lcc {{\n\tchain guard {{\n\t\ttype filter hook forward priority 0;\n{rules}\t}}\n}}\n")
+    us = f"{air}arp saddr ip {{ {', '.join(sorted({n.router_ip for n in c.site.networks}))} }}"
+    lines = lambda w, why: "".join(f"\t\t{w} {x}\n" for x in (log(why), "drop") if x)                    # noqa: E731
+    rules = "".join(lines(w, GUARD) for w in what) + lines(us, ROUTER)
+    # What is for everybody comes in at the router itself too, also where the switch chip passes it on.
+    here = f"\tchain here {{\n\t\ttype filter hook input priority 0;\n{lines(us, ROUTER)}\t}}\n" if c.dev.is_gateway else ""
+    return (f"# {MANAGED}\ntable bridge lcc\ndelete table bridge lcc\ntable bridge lcc {{\n\tchain guard {{\n\t\ttype filter hook forward priority 0;\n{rules}\t}}\n{here}}}\n")
+
+
+ALONE, ALONE_ARP = f"/etc/{NS}/alone.nft", f"/etc/sysctl.d/21-{NS}-alone.conf"
+
+
+def alone_nft(c: Ctx) -> str:
+    """Networks whose devices are apart. An isolated port or Wi-Fi keeps them from
+    each other on one device. From one device to the next they would still get
+    there, through the port between the two: so whoever is not the router hears
+    from the router only, and says something to nobody else. Which address the
+    router has is what it says itself in the management network, where only our
+    own cables lead. What two switch chips pass on by themselves never gets here."""
+    site, gw = c.site, c.dev.is_gateway
+    split, m = [n for n in site.networks if n.split], c.mgmt
+    vlans = lambda x: "{ " + ", ".join(map(str, x)) + " }"                      # noqa: E731
+    v = vlans(n.vlan for n in split)
+    into = [f"vlan id {v} meta mark set 1", f"ether type != 8021q meta ibrpvid {v} meta mark set 1"]
+    if gw:
+        across = ["meta mark 1 drop"]
+    else:
+        # With the management network on it, it leads to another device of ours.
+        theirs = [in_bridge(p, x) for p, x in c.dev.ports.items() if x.login or m.name not in (x.untagged, *x.tagged)] + (["phy*"] if _wlans(c) else [])
+        into += [f"vlan id {m.vlan} vlan type arp arp saddr ip {m.router_ip} add @router {{ ether saddr }}",
+                 f"meta ibrpvid {m.vlan} ether type arp arp saddr ip {m.router_ip} add @router {{ ether saddr }}",
+                 *(f'meta mark 1 iifname "{p}" ether daddr & 01:00:00:00:00:00 == 00:00:00:00:00:00 ether daddr != @router drop' for p in theirs)]
+        across = [f'meta mark 1 oifname "{p}" ether saddr != @router drop' for p in theirs]
+    chain = lambda name, hook, at, rules: f"\tchain {name} {{\n\t\ttype filter hook {hook} priority {at};\n" + "".join(f"\t\t{r}\n" for r in rules) + "\t}\n"     # noqa: E731
+    known = "" if gw else "\tset router {\n\t\ttype ether_addr\n\t\tsize 16\n\t\tflags dynamic\n\t}\n"
+    # Not deleted first, as the others are: it would forget who the router is.
+    out = (f"# {MANAGED}\ntable bridge lcc_alone\nflush table bridge lcc_alone\ntable bridge lcc_alone {{\n{known}"
+           + chain("into", "prerouting", -300, into) + chain("here", "input", 0, ["meta mark 1 meta mark set 0"]) + chain("across", "forward", 0, across) + "}\n")
+    if not gw:
+        return out
+    # Whoever names the router as the way gets no further than that. And the router does
+    # not tell anybody of a shorter way.
+    never = [r for n in split if n.apart == "on" for i in [f'iifname "br-lan.{n.vlan}" oifname "br-lan.{n.vlan}"']
+             for r in [*([f'{i} limit rate {LIMIT} log prefix "reject {n.name} forward: "'] if site.firewall.log else []), f"{i} reject"]]
+    at = "oifname { " + ", ".join(f'"br-lan.{n.vlan}"' for n in split) + " }"
+    return (out + "table inet lcc_alone\ndelete table inet lcc_alone\ntable inet lcc_alone {\n" + chain("forward", "forward", -5, never)
+            + chain("output", "output", 0, [f"{at} icmp type redirect drop", f"{at} icmpv6 type nd-redirect drop"]) + "}\n")
+
+
+def alone_arp(site: Site) -> str:
+    """The router answers for everybody in there, so that they send it to the router."""
+    return f"# {MANAGED}\n" + "".join(f"net.ipv4.conf.br-lan.{n.vlan}.proxy_arp_pvlan=1\nnet.ipv4.neigh.br-lan.{n.vlan}.proxy_delay=0\n" for n in site.networks if n.apart == "rules")
+
+
+DECOY = "lcc decoy:"
+
+
+def decoy_nft(c: Ctx) -> str:
+    """Nobody has these addresses. It stands before everything else, or the
+    router's own doors would open there for whom they are open."""
+    at = f'iifname != "lo" ip daddr {{ {", ".join(map(str, sorted(c.site.detection.decoys)))} }}'
+    return f'# {MANAGED}\n{at} limit rate {LIMIT} log prefix "{DECOY} "\n{at} meta l4proto tcp counter reject with tcp reset\n{at} counter reject\n'
 
 
 def firewall(c: Ctx) -> list[dict]:
     site, dev = c.site, c.dev
     guard = [{"type": "include", "name": "lcc_guard", "options": {"type": "nftables", "path": f"/etc/{NS}/guard.nft", "position": "ruleset-append"}}] if site.firewall.only_our_dhcp else []
+    if any(n.split for n in site.networks):
+        guard.append({"type": "include", "name": "lcc_alone", "options": {"type": "nftables", "path": ALONE, "position": "ruleset-append"}})
     log = {"log": 1, "log_limit": LIMIT} if site.firewall.log else {}
     if not dev.is_gateway:
         # An access point forwards nothing and is reachable from the
@@ -922,18 +1119,34 @@ def firewall(c: Ctx) -> list[dict]:
             "name": f"DNS-over-TLS-{n.name}", "src": n.name, "dest": "wan", "proto": ["tcp", "udp"], "dest_port": 853, "target": "REJECT",
             **({"log": f"dns_tls_{n.name}: ", "log_limit": LIMIT} if log else {})}}
             for n in site.networks]
+    else:
+        # Or the filter for apps would be off as soon as a phone asks somebody else, encrypted.
+        for who, zone, macs, key in _special(site):
+            if key.no:
+                but = [f"!{m}" for cl in site.clients if cl.network == zone and not _answers(site, *_whos(site, cl)).no for m in cl.all_macs] if not macs else macs
+                out.append({"type": "rule", "name": re.sub(r"[^A-Za-z0-9]", "_", f"dns_tls_of_{who}_in_{zone}").lower(), "options": {
+                    "name": f"DNS-over-TLS-of-{who.lstrip('@')}-in-{zone}", "src": zone, "dest": "*", **({"src_mac": but} if but else {}), "proto": ["tcp", "udp"], "dest_port": 853, "target": "REJECT"}})
     for r in site.firewall.rules:
         if not _names_nobody(site, r):
             # By name: the zone alone would not say which rule it was.
             own = {"log": f"{r.id}: ", "log_limit": LIMIT} if log and r.options.get("target") in ("DROP", "REJECT") and "log" not in r.options else {}
-            out.append({"type": "rule", "name": r.id,
-                        "options": _fw_options(site, r) | own})
+            out += [{"type": "rule", "name": ident, "options": o | own} for ident, o in _fw_rules(site, r)]
     out += _dns_redirects(site)
     for r in site.firewall.redirects:
         if not _names_nobody(site, r):
-            out.append({"type": "redirect", "name": r.id,
-                        "options": _fw_options(site, r)})
+            out += [{"type": "redirect", "name": ident, "options": _both(site, r) | o} for ident, o in _fw_rules(site, r)[:1]]
     out += guard
+    out += [{"type": "ipset", "name": s, "options": {
+        "name": s, "family": f"ipv{s[-1]}", "match": ["dest_ip"], "timeout": KEPT, "maxelem": MOST}} for s in _named(site)]
+    # Filled by the controller (signed_in.py).
+    out += [{"type": "ipset", "name": f"who_{r.id}", "options": {
+        "name": f"who_{r.id}", "match": ["src_mac"], "timeout": SIGNED_IN, "maxelem": MOST}} for r in site.firewall.rules if r.users]
+    # Filled by files/lcc-sets.
+    out += [{"type": "ipset", "name": s, "options": {"name": s, "family": f"ipv{v}", "match": ["net"]}} for x in site.firewall.used for v in (4, 6) for s in [f"list_{x.name}_{v}"]]
+    if _named(site):
+        out.append({"type": "include", "name": "lcc_names", "options": {"type": "nftables", "path": f"/etc/{NS}/names.nft", "position": "chain-prepend", "chain": "forward"}})
+    if site.detection.decoys:
+        out.append({"type": "include", "name": "lcc_decoy", "options": {"type": "nftables", "path": f"/etc/{NS}/decoy.nft", "position": "chain-prepend", "chain": "input"}})
     out.append({"type": "include", "name": "lcc_cut", "options": {
         "type": "script", "path": f"/etc/{NS}/cut.sh", "fw4_compatible": 1}})
     if log:
@@ -967,6 +1180,9 @@ def _out(c: Ctx) -> str:
 # How much of a connection is looked at: attacks stand at its beginning, and
 # every packet of a big download would cost more than any router has.
 LOOKED_AT = 40
+# KB of memory: what Snort needs without any rules, for each rule, and what has to stay
+# free beside the long list. Measured with 729, 9,984 and 20,772 rules.
+SNORT, A_RULE, SPARE = 81920, 9, 204800
 ATTACKS = "https://www.snort.org/downloads/community/snort3-community-rules.tar.gz"
 
 
@@ -975,8 +1191,9 @@ def intrusion(c: Ctx) -> list[File]:
     package's knows neither the networks nor what is to happen."""
     i, at = c.site.intrusion, f"/etc/{NS}/intrusion"
     nets = [str(n.address.network) for n in c.site.networks] + ([str(c.site.vpn.address.network)] if c.site.vpn else [])
+    inside = ", ".join(f'"{x}"' for x in [*(f"br-lan.{n.vlan}" for n in c.site.networks), *([c.site.vpn.name] if c.site.vpn else [])])
     conf = (f"# {MANAGED}\nMODE={i.mode}\nIGNORE=\"{' '.join(map(str, sorted(set(i.ignore))))}\"\nURL={ATTACKS}\nWAYS='{_out(c)}'\n"
-            f"FIRST={LOOKED_AT}\nROOM=81920\nLEAST=1000\nHOME4=\"{' '.join(nets)}\"\nDEVICES=\"{' '.join(f'br-lan.{n.vlan}' for n in c.site.networks)}\"\n")
+            f"FIRST={LOOKED_AT}\nROOM={SNORT}\nEACH={A_RULE}\nSPARE={SPARE}\nLEAST=1000\nOWN={1 if i.key else ''}\nBETWEEN='{f'{{ {inside} }}' if i.between else ''}'\nHOME4=\"{' '.join(nets)}\"\nDEVICES=\"{' '.join(f'br-lan.{n.vlan}' for n in c.site.networks)}\"\n")
     return [File(at, conf, ["intrusion"]), File(f"{at}.sh", _static(f"{NS}-intrusion"), ["intrusion"], "0755"),
             File(f"{at}.lua", _static(f"{NS}-intrusion.lua"), ["intrusion"]), File(f"{at}.caps", _static(f"{NS}-intrusion.caps"), ["intrusion"]),
             File(f"/etc/init.d/{NS}-intrusion", _static(f"{NS}-intrusion.init"), ["intrusion"], "0755")]
@@ -1041,9 +1258,14 @@ def _ranks(site: Site) -> list[str]:
     out, p = [], site.priority
     to = lambda what, n: f"add rule inet lcc forward oifname $wan {what} ct mark set ct mark & {0xffffffff ^ CLASS:#x} | {n:#x}"   # noqa: E731
     for whom, n in ((p.last, LAST), (p.first, FIRST)):
-        out += [to(f'iifname "br-lan.{site.network(w).vlan}"', n) for w in whom if not w.startswith("@")]
+        out += [to(f'iifname "br-lan.{site.network(w).vlan}"', n) for w in whom if not w.startswith(("@", APP))]
         if macs := sorted({m for w in whom if w.startswith("@") for cl in site.people(w) for m in cl.all_macs}):
             out.append(to(f"ether saddr {{ {', '.join(macs)} }}", n))
+    # An app before whoever uses it. An address stays in its set as long as it is used.
+    for rank in sorted(k for k, apps in _go(site)[1].get("sets", {}).items() if apps)[::-1]:
+        for ip, v in (("ip", 4), ("ip6", 6)):
+            out += [f"add rule inet lcc forward ct state new {ip} daddr @app_{rank}_{v} update @app_{rank}_{v} {{ {ip} daddr }}",
+                    to(f"{ip} daddr @app_{rank}_{v}", {"first": FIRST, "last": LAST}[rank])]
     if p.calls:
         out.append(to(f"udp dport {{ {CALLS} }}", FIRST))
     # Who was in one of the lists and is not any more: its open connections, too.
@@ -1085,6 +1307,21 @@ SPLIT = """split)
 """
 
 
+def _asked_anew(site: Site) -> str:
+    """The sets for names are empty after fw4 has started anew, and dnsmasq only
+    fills them from answers it fetches: what it remembers has to go. Beside
+    fw4, which waits for us and holds its lock."""
+    if not (sets := [s for s in _named(site) if s.endswith("4")] or _named(site)):
+        return ""
+    names = sorted({n for r in site.firewall.rules for n in r.names})
+    return f"""[ -z "$what" ] && for s in {' '.join(sets)}; do
+	nft list set inet fw4 $s 2>/dev/null | grep -q elements && continue
+	( killall -HUP dnsmasq; sleep 1; for n in {' '.join(names)}; do nslookup $n 127.0.0.1; done ) </dev/null >/dev/null 2>&1 1000>&- &
+	break
+done
+"""
+
+
 def cut_sh(c: Ctx) -> str:
     """Who is kept out, in a table next to fw4's: `lcc.people` calls it, and
     so does every start of the firewall. An address added on the spot stays
@@ -1118,6 +1355,8 @@ def cut_sh(c: Ctx) -> str:
         chains = [*chains, *(x for n, what in LINE_CHAINS for x in (f"add chain inet lcc {n} {what}".strip(), f"flush chain inet lcc {n}"))]
     sign = hashlib.sha256("\n".join(ways + greet).encode()).hexdigest()[:12] if ways or greet else ""
     sets = "".join(f"add set inet lcc in_{v} {{ type ether_addr; flags timeout; }}\n" for v in guests)
+    sets += "".join(f"add set inet lcc app_{rank}_{v} {{ type ipv{v}_addr; flags timeout; timeout {KEPT}s; size {MOST}; }}\n"
+                    for rank, apps in _go(site)[1].get("sets", {}).items() if apps for v in (4, 6))
     gone = [*([] if ways else [n for n, _ in WAY_CHAINS]), *([] if greet else ["greet"]), *([] if ranks else ["rank"]),
             *([] if two else [n for n, _ in LINE_CHAINS])]
     lines = "\n".join(x for x in [spent, *chains, *ways, *two, *_speed_rules(site), *ranks, *gates, *greet, fill("banned", [b.mac for b in site.banned]),
@@ -1186,7 +1425,7 @@ done
 # A connection handed to the fast path never comes by here again; reloading
 # the firewall brings it back.
 case "$what" in ban|pause{"|spent" if timed else ""}{"|unwelcome" if guests else ""}) fw4 -q reload ;; esac
-exit 0
+{_asked_anew(site)}{'[ -z "$what" ] && /etc/lcc/sets.sh fill 1000>&-' + chr(10) if site.firewall.used else ""}exit 0
 """
 
 
@@ -1197,7 +1436,10 @@ def banip(c: Ctx) -> list[dict]:
     if t.countries:
         opts["ban_country"] = t.countries
     six = [f"{n}6" for n, w in c.dev.lines.items() if w.ipv6]
-    opts |= {"ban_logterm": ["Exit before auth from", "luci: failed login"],
+    # Who tried to log in, and not who only opened a connection: a look whether the
+    # port answers is no attack. One line for each connection, or it counts double.
+    opts |= {"ban_logterm": ["Exit before auth from .*(user ", "Login attempt for nonexistent user from", "luci: failed login"],
+             "ban_logcount": 3, "ban_nftexpiry": "24h",
              "ban_fetchcmd": "uclient-fetch", "ban_protov4": 1, "ban_ifv4": list(c.dev.lines),
              "ban_protov6": 1 if six else 0, "ban_ifv6": six,
              "ban_dev": [*c.dev.ways, *(e.name for _, e in ways_out(c.site))], "ban_loginbound": 1 if c.site.firewall.log else 0, "ban_logoutbound": 1 if c.site.firewall.log else 0}
@@ -1331,7 +1573,8 @@ SERVICES = {f"/etc/init.d/{NS}-bridge": f"/etc/rc.d/S99{NS}-bridge", f"/etc/init
             f"/etc/init.d/{NS}-hours": f"/etc/rc.d/S18{NS}-hours", f"/etc/init.d/{NS}-lines": f"/etc/rc.d/S21{NS}-lines",
             f"/etc/init.d/{NS}-dial": f"/etc/rc.d/S22{NS}-dial", f"/etc/init.d/{NS}-ports": f"/etc/rc.d/S97{NS}-ports",
             f"/etc/init.d/{NS}-welcome": f"/etc/rc.d/S95{NS}-welcome", f"/etc/init.d/{NS}-stand": f"/etc/rc.d/S98{NS}-stand",
-            f"/etc/init.d/{NS}-intrusion": f"/etc/rc.d/S96{NS}-intrusion"}
+            f"/etc/init.d/{NS}-intrusion": f"/etc/rc.d/S96{NS}-intrusion", f"/etc/init.d/{NS}-lists": f"/etc/rc.d/S97{NS}-lists",
+            f"/etc/init.d/{NS}-names": f"/etc/rc.d/S18{NS}-names", f"/etc/init.d/{NS}-apps": f"/etc/rc.d/S18{NS}-apps"}
 
 
 def sysupgrade_conf(files: list[File]) -> str:
@@ -1399,7 +1642,8 @@ def own_list(c: Ctx, files: list[File]) -> str:
                                             f"/etc/{NS}/ports.json", f"/etc/{NS}/ports.uc", f"/etc/init.d/{NS}-ports",
                                             f"/etc/{NS}/welcome.json", f"/etc/{NS}/welcome.uc", f"/etc/init.d/{NS}-welcome",
                                             f"/usr/lib/sqm/{NS}.qos", *(f"/etc/{NS}/intrusion{x}" for x in ("", ".sh", ".lua", ".caps")), f"/etc/init.d/{NS}-intrusion",
-                                            f"/etc/{NS}/guard.nft", f"/etc/{NS}/stand.sh", f"/etc/init.d/{NS}-stand", f"/etc/hotplug.d/iface/90-{NS}-here"}
+                                            f"/etc/{NS}/lists.sh", f"/etc/init.d/{NS}-lists", f"/etc/{NS}/names.sh", f"/etc/init.d/{NS}-names",
+                                            f"/etc/{NS}/guard.nft", ALONE, ALONE_ARP, f"/etc/{NS}/decoy.nft", f"/etc/{NS}/names.nft", f"/etc/{NS}/sets", f"/etc/{NS}/sets.sh", f"/etc/{NS}/apps", f"/etc/{NS}/apps.sh", f"/etc/init.d/{NS}-apps", COUNTS, f"/etc/{NS}/stand.sh", f"/etc/init.d/{NS}-stand", f"/etc/hotplug.d/iface/90-{NS}-here"}
     out = [f"file {f.dest}" for f in files if f.dest in mine or f.dest.startswith((f"/etc/{NS}/uci.d/", f"/etc/{NS}/spare/"))]
     pk = c.site.packages.get(c.dev.role)
     theirs = tuple(p.partition("-")[0] for p in (pk.install if pk else []))      # what the site has for itself stays
@@ -1456,6 +1700,7 @@ def packages(site: Site, role: str) -> tuple[list[str], list[str]]:
     install, remove = list(pk.install) if pk else [], list(pk.remove) if pk else []
     needs = {"gateway": [("ppp-mod-pppoe", _dials(site)),
                          ("conntrack", _share(site)),
+                         ("ucode-mod-socket", bool(site.detection.ports)),
                          ("wireguard-tools", bool(site.vpn or site.links or ways_out(site))),
                          ("adblock-fast", site.ad_blocking.enabled),
                          ("banip", site.threat_blocking.enabled),
@@ -1475,12 +1720,14 @@ def packages(site: Site, role: str) -> tuple[list[str], list[str]]:
              "switch": [("ucode-mod-rtnl", True)]}
     wlans = site.wifi.wlans if site.wifi and role != "switch" else []
     full = any(w.enterprise or w.assign_network for w in wlans) or role != "switch" and bool(site.wifi and site.wifi.mesh)
-    both = [("kmod-nft-bridge", site.firewall.only_our_dhcp), ("hostapd-utils", any(w.enterprise or w.ppsk for w in wlans))]
+    both = [("kmod-nft-bridge", any(n.split for n in site.networks) or site.firewall.only_our_dhcp or site.detection != type(site.detection)()), ("hostapd-utils", any(w.enterprise or w.ppsk for w in wlans))]
     for name, wanted in [*needs.get(role, []), *both]:
         if wanted and name not in install:
             install.append(name)
     if full:
         install, remove = _whole_hostapd(install, remove)
+    if role == "gateway" and (_named(site) or _go(site)[0]) and "dnsmasq-full" not in install:      # the small one knows no sets
+        install, remove = [*install, "dnsmasq-full"], [*remove, *(p for p in ("dnsmasq", "dnsmasq-dhcpv6") if p not in remove)]
     # The check brings ip-tiny along, and only one of the two fits.
     if "ip-full" in install and "ip-tiny" not in remove:
         remove.append("ip-tiny")
@@ -1489,8 +1736,8 @@ def packages(site: Site, role: str) -> tuple[list[str], list[str]]:
 
 # --- all files of a device -----------------------------------------------------
 
-ORDER = ["own", "system", "dropbear", "network", "credentials", "radius", "wireless", "ports", "hours", "dhcp", "firewall", "cut", "lines", "dial", "welcome",
-         "adblock-fast", "rpcd", "avahi", "banip", "sqm", "bridge", "intrusion", "stand"]      # what lcc-reload restarts, one after the other
+ORDER = ["own", "sysctl", "system", "dropbear", "network", "credentials", "radius", "wireless", "ports", "hours", "apps", "dhcp", "firewall", "cut", "lines", "dial", "welcome",
+         "adblock-fast", "rpcd", "avahi", "banip", "sqm", "bridge", "intrusion", "lists", "names", "stand"]      # what lcc-reload restarts, one after the other
 
 
 def _words(files: list[File]) -> str:
@@ -1533,6 +1780,10 @@ def _files(site: Site, device: str, facts: dict | None = None, standing: bool = 
 
     left = dict(c.dev.extra)
     guard = [File(f"/etc/{NS}/guard.nft", guard_nft(c), ["firewall"])] if site.firewall.only_our_dhcp else []
+    if any(n.split for n in site.networks):
+        guard.append(File(ALONE, alone_nft(c), ["firewall"]))
+    if gw and any(n.apart == "rules" for n in site.networks):
+        guard.append(File(ALONE_ARP, alone_arp(site), ["firewall"]))
 
     def uci(dest, sections, reload, secret=False):
         # What the site adds may be a secret nobody marked as one: the file
@@ -1561,6 +1812,17 @@ def _files(site: Site, device: str, facts: dict | None = None, standing: bool = 
             files.append(File(f"/etc/{NS}/fw4-forward-pre.nft", forward_pre_nft(c), ["firewall"]))
         if site.firewall.log:
             files.append(File(f"/etc/{NS}/fw4-quiet.nft", quiet_nft(c), ["firewall"]))
+        if site.detection.decoys:
+            files.append(File(f"/etc/{NS}/decoy.nft", decoy_nft(c), ["firewall"]))
+        if named := site.firewall.used:
+            files += [File(f"/etc/{NS}/sets", f"# {MANAGED}\n" + "".join(f"{x.name}\n" for x in named), ["firewall"]),
+                      File(f"/etc/{NS}/sets.sh", _static(f"{NS}-sets"), ["firewall"], "0755")]
+        if folders := reads(site):
+            files += [File(f"/etc/{NS}/apps", f"# {MANAGED}\n" + "".join(f"{name} {at} {' '.join(keys)}\n" for name, (at, keys) in folders.items()), ["apps"]),
+                      File(f"/etc/{NS}/apps.sh", _static(f"{NS}-apps"), ["apps"], "0755"),
+                      File(f"/etc/init.d/{NS}-apps", _static(f"{NS}-apps.init"), ["apps"], "0755")]
+        if _named(site):
+            files.append(File(f"/etc/{NS}/names.nft", names_nft(c), ["firewall"]))
         files.append(File(f"/etc/{NS}/cut.sh", cut_sh(c), ["cut"], "0755"))
         files.append(uci("/etc/config/firewall", firewall(c), ["firewall"]))
         files.append(uci("/etc/config/banip", banip(c), ["banip"]))
@@ -1571,7 +1833,8 @@ def _files(site: Site, device: str, facts: dict | None = None, standing: bool = 
         if site.ddns:
             files.append(uci("/etc/config/ddns", ddns(c), ["service:ddns"], True))
         if site.counts:
-            files.append(uci("/etc/config/nlbwmon", nlbwmon(c), ["service:nlbwmon"]))
+            files += [File(COUNTS, f"# {MANAGED}\n# As much as nlbwmon asks for. With less it misses connections.\nnet.core.rmem_max={NLBW_BUFFER}\n", ["sysctl", "service:nlbwmon"]),
+                      uci("/etc/config/nlbwmon", nlbwmon(c), ["service:nlbwmon"])]
         if c.dev.wan2:
             files += [File(f"/etc/{NS}/lines", lines(c), ["lines"]), File(f"/etc/{NS}/lines.sh", _static(f"{NS}-lines"), ["lines"], "0755"),
                       File(f"/etc/init.d/{NS}-lines", _static(f"{NS}-lines.init"), ["lines"], "0755")]
@@ -1583,6 +1846,12 @@ def _files(site: Site, device: str, facts: dict | None = None, standing: bool = 
                       File(f"/etc/init.d/{NS}-dial", _static(f"{NS}-dial.init"), ["dial"], "0755")]
         if site.intrusion.mode != "off":
             files += intrusion(c)
+        if site.threat_blocking.enabled or site.ad_blocking.enabled:
+            files += [File(f"/etc/{NS}/lists.sh", _static(f"{NS}-lists"), ["lists"], "0755"),
+                      File(f"/etc/init.d/{NS}-lists", _static(f"{NS}-lists.init"), ["lists"], "0755")]
+        if site.notes_names:
+            files += [File(f"/etc/{NS}/names.sh", _static(f"{NS}-names"), ["names"], "0755"),
+                      File(f"/etc/init.d/{NS}-names", _static(f"{NS}-names.init"), ["names"], "0755")]
         if _sqm(site):
             files.append(uci("/etc/config/sqm", sqm(c), ["sqm"]))
         if site.ranked:

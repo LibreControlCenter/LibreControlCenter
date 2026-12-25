@@ -28,6 +28,7 @@ words; this is for writing the file by hand and for programs that use the API.
 | `firewall` | [Firewall](#firewall) |  |  |
 | `threat_blocking` | [ThreatBlocking](#threatblocking) |  |  |
 | `intrusion` | [Intrusion](#intrusion) |  |  |
+| `detection` | [Detection](#detection) |  |  |
 | `ad_blocking` | [AdBlocking](#adblocking) |  |  |
 | `routes` | list of [Route](#route) |  |  |
 | `ddns` | list of [DynamicName](#dynamicname) |  |  |
@@ -86,6 +87,7 @@ words; this is for writing the file by hand and for programs that use the API.
 | `dhcp` | [Dhcp](#dhcp) |  |  |
 | `zone` | [Zone](#zone) |  |  |
 | `new_devices` | `in`, `wait` | `in` | Whom nobody here knows yet: gets in, or waits until somebody says yes. |
+| `apart` | `off`, `on`, `rules` | `off` | Whether its devices reach each other: directly, not at all, or only through the router, where the zone's `forward` and the rules from the network to itself count. |
 | `welcome` | [Welcome](#welcome) |  |  |
 | `title` | text |  |  |
 | `color` | text |  |  |
@@ -115,7 +117,7 @@ A rule can name it like a client, `@kids`.
 |---|---|---|---|
 | `name` | text | must |  |
 | `icon` | text |  |  |
-| `members` | list of text |  | names of clients |
+| `members` | list of text |  | names of clients, and `vpn:Phone` for a device of the VPN |
 
 ## Banned
 
@@ -129,7 +131,9 @@ Stays out of the Wi-Fi and gets nothing from the router.
 ## Priority
 
 Who goes first when a line with traffic shaping is full, and who last:
-clients and groups (`@name`), networks.
+clients and groups (`@name`), networks, and apps as in AdGuard's list
+(`app:youtube`). An app is known by the addresses its names lead to; what
+else is there goes along.
 
 | Setting | Takes | If not said | |
 |---|---|---|---|
@@ -178,6 +182,7 @@ are the controller's to know (credentials.py).
 | `forwardings` | list of [Forwarding](#forwarding) |  |  |
 | `rules` | list of [Rule](#rule) |  |  |
 | `redirects` | list of [Redirect](#redirect) |  |  |
+| `lists` | list of [AddressList](#addresslist) |  |  |
 | `log` | yes or no | yes | every connection that is refused |
 | `only_our_dhcp` | yes or no | no | somebody else's answers do not get from port to port |
 
@@ -201,6 +206,25 @@ cuts off what is sure enough.
 |---|---|---|---|
 | `mode` | `off`, `watch`, `block` | `off` |  |
 | `ignore` | list of number |  | numbers of rules that are wrong here |
+| `key` | text |  | From snort.org, for its much longer list of rules. It stays with the controller. |
+| `between` | yes or no | no | also looks at what goes from one of our networks to another |
+
+## Detection
+
+What is looked for besides, and what becomes of the findings (findings.py).
+
+| Setting | Takes | If not said | |
+|---|---|---|---|
+| `decoys` | list of text |  | Addresses that nobody has, best one in each network, outside of what is given out. The router answers for them and refuses everything. Whoever knocks there is looking around. |
+| `names` | yes or no | no | Look at the names that all networks look up: whether they stand on a list of dangerous ones, or look like malware that searches for its server or hides data in them. Nothing of that is kept but what was found; `history.names` is what keeps them. |
+| `lists` | list of text | `['https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.mini-onlydomains.txt']` | Lists of dangerous names, one in each line. The controller fetches them once a day. |
+| `connections` | yes or no | no | Look at who is connected with whom, in all networks: a device that calls an address like clockwork though no name led there (that needs `names` as well, for a day), one that tries the same port at many addresses, one that brings mail to many servers itself. Nothing of that is kept but what was found. |
+| `ports` | list of text |  | Networks whose devices are asked once a week which ports they offer. A port that was not open the last time is told. The router only connects and hangs up again, at some hundred ports; still, leave out networks with machines that must not be disturbed. |
+| `isolate` | `off`, `sure` | `off` | A device with a finding that is sure is isolated by itself, for so many hours. It may be the wrong one, so first say here who never is, best also the device you look at this with. |
+| `hours` | 1 to 720 | `24` |  |
+| `never` | list of text |  | "@client" or "@group" |
+| `fine` | list of [Fine](#fine) |  |  |
+| `test` | text | `http://example.com` | "Test the detection" asks this server for a harmless page. Any that answers without encryption will do, also one of your own on the internet. |
 
 ## AdBlocking
 
@@ -312,7 +336,7 @@ address, e.g. a webhook of Home Assistant, by mail, or both.
 |---|---|---|---|
 | `webhook` | text |  |  |
 | `mail` | [Mail](#mail) |  |  |
-| `kinds` | list of `new`, `away`, `line`, `box`, `load`, `attack`, `firmware`, `time`, `applied`, `login`, `air`, `outside`, `backup`, `dhcp`, `agree` | `['new', 'away', 'line', 'box', 'load', 'attack', 'firmware', 'login', 'air', 'outside', 'backup', 'dhcp', 'agree']` |  |
+| `kinds` | list of `new`, `away`, `line`, `box`, `load`, `attack`, `firmware`, `time`, `applied`, `login`, `air`, `outside`, `backup`, `dhcp`, `agree`, `blind` | `['new', 'away', 'line', 'box', 'load', 'attack', 'firmware', 'login', 'air', 'outside', 'backup', 'dhcp', 'agree', 'blind']` |  |
 | `watch` | list of [Watched](#watched) |  |  |
 | `quiet` | [Quiet](#quiet) |  |  |
 | `language` | `en`, `de` | `en` |  |
@@ -398,13 +422,20 @@ written out.
 
 ## DnsFor
 
-Different answers for one client, group or network.
+Different answers for one client, group or network. The closest one counts:
+a client's own, else its group's, else its network's. What is blocked comes
+from the closest one that says something about it.
 
 | Setting | Takes | If not said | |
 |---|---|---|---|
 | `who` | text | must | "@client", "@group" or a network |
 | `ads` | yes or no | yes | block ads for it, when they are blocked |
 | `servers` | list of text |  | asked for it instead of `Dns.servers` |
+| `apps` | list of text |  | What it is not to reach, by the names of it: apps as in AdGuard's list (youtube, tiktok), kinds of websites, and names with everything below them. Known DNS servers and VPNs that lead around it are blocked as well. A VPN that nobody knows gets through, and what is open already stays open. |
+| `categories` | list of `adult`, `ai`, `dating`, `gambling`, `gaming`, `messenger`, `piracy`, `shopping`, `social`, `streaming` |  |  |
+| `blocked` | list of text |  |  |
+| `allowed` | list of text |  | of those, these all the same |
+| `open` | yes or no | no | nothing is blocked, though it is for the group or the network |
 
 ## Dhcp
 
@@ -468,7 +499,7 @@ the one link. Who has both uses the cable while it is there.
 | `encryption` | `sae`, `sae-mixed`, `psk2+ccmp`, `psk2`, `psk-mixed`, `owe`, `none`, `wpa3`, `wpa3-mixed`, `wpa2+ccmp` | `sae-mixed` |  |
 | `key` | text |  | of the password ones |
 | `hidden` | yes or no | no |  |
-| `isolate` | yes or no | no | clients do not reach each other |
+| `isolate` | yes or no | no | clients do not reach each other, except from one access point to another |
 | `ieee80211w` | number |  | protected management frames: 0 off, 1 can, 2 must |
 | `fast_roaming` | yes or no | no | 802.11r/k/v. With 802.1X only k and v: r would let somebody whose login was revoked walk on to the next access point. |
 | `enabled` | yes or no | yes |  |
@@ -514,11 +545,43 @@ A switch, an access point of another make, ... that may ask ours.
 
 ## Rule
 
-`id` is a short name of its own. Beside it stand the options of OpenWrt's firewall, with the same meaning as there: `dest`, `enabled`, `extra`, `family`, `ipset`, `limit`, `limit_burst`, `log`, `log_limit`, `mark`, `name`, `src`, `start_date`, `start_time`, `stop_date`, `stop_time`, `target`, `utc_time`, and as a list or a single one `dest_ip`, `dest_port`, `icmp_type`, `monthdays`, `proto`, `src_ip`, `src_mac`, `src_port`, `weekdays`.
+Beside fw4's options `dest_name`: websites and everything below them,
+`example.org`. The router notes the addresses it answers with. `src_list` or
+`dest_list`: one of the `lists`. `src_user`: who is signed in with one of these
+users of the site's own RADIUS server, at the Wi-Fi or at a port. Only to allow:
+it counts up to half a minute later, and as long as the controller is there.
+
+`id` is a short name of its own. Beside it stand the options of OpenWrt's firewall, with the same meaning as there: `dest`, `dest_list`, `enabled`, `extra`, `family`, `ipset`, `limit`, `limit_burst`, `log`, `log_limit`, `mark`, `name`, `src`, `src_list`, `start_date`, `start_time`, `stop_date`, `stop_time`, `target`, `utc_time`, and as a list or a single one `dest_ip`, `dest_name`, `dest_port`, `icmp_type`, `monthdays`, `proto`, `src_ip`, `src_mac`, `src_port`, `src_user`, `weekdays`.
 
 ## Redirect
 
-`id` is a short name of its own. Beside it stand the options of OpenWrt's firewall, with the same meaning as there: `dest`, `dest_ip`, `dest_port`, `enabled`, `extra`, `family`, `icmp_type`, `ipset`, `limit`, `limit_burst`, `log`, `log_limit`, `mark`, `name`, `reflection`, `reflection_src`, `src`, `src_dport`, `src_ip`, `src_port`, `start_date`, `start_time`, `stop_date`, `stop_time`, `target`, `utc_time`, and as a list or a single one `monthdays`, `proto`, `reflection_zone`, `src_mac`, `weekdays`.
+Beside fw4's options `src_list`: one of the `lists`, for who may come in.
+
+`id` is a short name of its own. Beside it stand the options of OpenWrt's firewall, with the same meaning as there: `dest`, `dest_ip`, `dest_port`, `enabled`, `extra`, `family`, `icmp_type`, `ipset`, `limit`, `limit_burst`, `log`, `log_limit`, `mark`, `name`, `reflection`, `reflection_src`, `src`, `src_dport`, `src_ip`, `src_list`, `src_port`, `start_date`, `start_time`, `stop_date`, `stop_time`, `target`, `utc_time`, and as a list or a single one `monthdays`, `proto`, `reflection_zone`, `src_mac`, `weekdays`.
+
+## AddressList
+
+Addresses that rules can name: countries, or a list that somebody publishes.
+Fetched every day. Private ones and those of the site's own networks are left out.
+
+| Setting | Takes | If not said | |
+|---|---|---|---|
+| `name` | text | must |  |
+| `title` | text |  |  |
+| `url` | text |  | one network or address in each line |
+| `countries` | list of text |  | two letters each |
+
+## Fine
+
+Something that was found and is meant to be like that here: it is still
+noted, but nobody is told and nothing is done about it.
+
+| Setting | Takes | If not said | |
+|---|---|---|---|
+| `kind` | `malware`, `attack`, `address`, `login`, `dhcp`, `air`, `scan`, `access`, `upload`, `router`, `decoy`, `name`, `made-up`, `hidden`, `own-dns`, `calls`, `many`, `mail`, `opened`, `report` | must |  |
+| `who` | text |  | the MAC or the address of a device; without it, everybody |
+| `what` | text |  | the number of a rule, the name of a list, a device: what the finding is about |
+| `note` | text |  |  |
 
 ## VpnPeer
 

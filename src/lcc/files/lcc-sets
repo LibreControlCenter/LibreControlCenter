@@ -1,0 +1,51 @@
+#!/bin/sh
+# Managed by LibreControlCenter. Lists of addresses for rules of the firewall, in
+# the sets list_<name>_4 and _6. The names stand in ./sets, the lists in sets.d.
+#   fill                  what the firewall does not have, after it has started
+#   take <name> <digest>  gets one from the controller, packed
+# Which one is in the firewall says a counter beside it: it goes when fw4 starts
+# anew, as what is in the sets does, and a reload leaves both.
+at=/etc/lcc/sets.d
+names=$(grep -v '^#' /etc/lcc/sets)
+there() { nft -t list table inet fw4 2>/dev/null | sed -n 's/^\tcounter lcc_\(.*\)_\([0-9a-f]\{16\}\) {$/\1 \2/p'; }
+
+put() { # <name> <digest>
+	n=$(gunzip -c "$at/$1.$2.gz" | wc -l)
+	free=$(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo)
+	# While nft puts it in, it needs three times what stays.
+	[ "$free" -gt $((n * 4 / 5 + 40960)) ] || { echo "the router has not enough memory" >&2; return 1; }
+	old=$(there | sed -n "s/^$1 //p")
+	{
+		for v in 4 6; do
+			echo "flush set inet fw4 list_$1_$v"
+			gunzip -c "$at/$1.$2.gz" | if [ $v = 4 ]; then grep -v :; else grep :; fi |
+				awk -v s="list_$1_$v" 'NR == 1 { print "add element inet fw4 " s " {" } { print $0 "," } END { if (NR) print "}" }'
+		done
+		for o in $old; do echo "delete counter inet fw4 lcc_$1_$o"; done
+		echo "add counter inet fw4 lcc_$1_$2"
+	} | nft -f - 2>/tmp/lcc-sets.err || { echo "nft: $(head -n 1 /tmp/lcc-sets.err | cut -c1-120)" >&2; return 1; }
+}
+
+mkdir -p $at
+exec 9>/var/run/lcc-sets.lock; flock 9
+case "$1" in
+fill)
+	have=$(there)
+	for f in "$at"/*.gz; do
+		[ -e "$f" ] || continue
+		x=${f##*/}; x=${x%.gz}; name=${x%.*}; digest=${x##*.}
+		case " $(echo $names) " in *" $name "*) ;; *) rm -f "$f"; continue ;; esac
+		echo "$have" | grep -qx "$name $digest" || put "$name" "$digest" 2>&1 | logger -t lcc-sets -p daemon.warn
+	done
+	# What no rule names any more. fw4 leaves the sets where they are.
+	echo "$have" | while read -r name digest; do
+		case " $(echo $names) " in *" ${name:--} "*) continue ;; esac
+		[ -z "$name" ] || nft "delete counter inet fw4 lcc_${name}_$digest; delete set inet fw4 list_${name}_4; delete set inet fw4 list_${name}_6" 2>/dev/null
+	done ;;
+take)
+	cat > "$at/new" || { rm -f "$at/new"; echo "the router has no room for it" >&2; exit 1; }
+	case "$(sha256sum "$at/new")" in "$3"*) ;; *) rm -f "$at/new"; echo "it did not arrive whole" >&2; exit 1 ;; esac
+	mv "$at/new" "$at/$2.$3.gz"
+	for f in "$at/$2".*.gz; do [ "$f" = "$at/$2.$3.gz" ] || rm -f "$f"; done
+	put "$2" "$3" ;;
+esac

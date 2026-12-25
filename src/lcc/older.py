@@ -19,6 +19,7 @@ from . import __version__
 from .access import BACK as ACCOUNTS_BACK
 from .access import STEPS as ACCOUNTS
 from .db import back
+from .model import APP, DIALS
 from .rollouts import OPEN
 from .store import BACK as SITE_BACK
 from .store import STEPS as SITE
@@ -58,9 +59,30 @@ NEW = {
         "networks[].welcome": "a welcome page",
         "exits": "the way out through a VPN provider",
     },
+    "0.7.0": {
+        "detection": "what is done with findings",
+        "alerts.kinds[]=blind": "alerts about a detector that sees nothing",
+        "intrusion.key": "more rules for known attacks, with a key of one's own",
+        "intrusion.between": "known attacks from one network to another",
+        "detection.names": "looking at the names that are looked up",
+        "detection.connections": "looking at the connections",
+        "detection.ports": "looking which ports the devices offer",
+        "detection.lists": "lists of dangerous names",
+        "detection.isolate": "isolating a device by itself",
+        "detection.hours": "how long a device is isolated",
+        "detection.never": "devices that are never isolated",
+        "detection.decoys": "addresses that are only there as a decoy",
+        "firewall.lists": "lists of addresses for rules",
+        "networks[].apart": "keeping the devices of a network apart",
+        "dns.special[].apps": "blocked apps",
+        "dns.special[].categories": "blocked kinds of websites",
+        "dns.special[].blocked": "blocked names for some",
+        "dns.special[].allowed": "blocked names for some",
+        "dns.special[].open": "nothing blocked for some",
+    },
 }
 # The steps of accounts.db and of a site's database that a version has.
-DATABASES = {"0.4.0": (1, 1), "0.4.1": (1, 1), "0.4.2": (1, 1), "0.4.3": (1, 1), "0.5.0": (2, 1), "0.5.1": (2, 1), "0.5.2": (2, 1), "0.5.4": (2, 1), "0.5.5": (2, 1), "0.5.6": (2, 1)}
+DATABASES = {"0.4.0": (1, 1), "0.4.1": (1, 1), "0.4.2": (1, 1), "0.4.3": (1, 1), "0.5.0": (2, 1), "0.5.1": (2, 1), "0.5.2": (2, 1), "0.5.4": (2, 1), "0.5.5": (2, 1), "0.5.6": (2, 1), "0.7.0": (2, 2)}
 
 
 def number(version: str) -> tuple[int, ...]:
@@ -88,6 +110,15 @@ def not_understood(raw: dict[str, Any], version: str) -> list[str]:
     """What a site file has that `version` would refuse, in words."""
     new = {p: words for v, paths in NEW.items() if number(v) > number(version) for p, words in paths.items()}
     out = [f"{where}: {new[path]}" for path, where in _said(raw) if path in new]
+    if number(version) < (0, 7, 0):
+        fw = raw.get("firewall") or {}
+        said = [(f"group {g['name']}", g.get("members") or []) for g in raw.get("groups") or []]
+        said += [(f"rule {r['id']}", [str(x).lstrip("@") for k in ("src_ip", "dest_ip") for x in (r.get(k) if isinstance(r.get(k), list) else [r.get(k)])])
+                 for r in [*(fw.get("rules") or []), *(fw.get("redirects") or [])]]
+        out += [f"rule {r['id']}: the names of websites" for r in fw.get("rules") or [] if r.get("dest_name")]
+        out += [f"rule {r['id']}: users" for r in fw.get("rules") or [] if r.get("src_user")]
+        out += [f"priority: the app {x.removeprefix(APP)}" for k in ("first", "last") for x in (raw.get("priority") or {}).get(k) or [] if str(x).startswith(APP)]
+        out += [f"{where}: a device of the VPN" for where, names in said if any(n.startswith(DIALS) for n in names)]
     if number(version) < (0, 5, 0):
         for n in raw.get("networks") or []:
             if ipaddress.ip_interface(str(n["address"])).network.prefixlen != 24:

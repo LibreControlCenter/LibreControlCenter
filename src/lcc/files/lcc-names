@@ -1,0 +1,13 @@
+#!/bin/sh
+# Managed by LibreControlCenter. The controller reads which names were looked up and
+# empties the list. While it is away the list would grow until the memory is full.
+
+LOG=/tmp/lcc-names.log
+
+while sleep "${EVERY:-20}"; do
+	size="$(wc -c 2>/dev/null < "$LOG")"
+	if [ "${size:-0}" -gt "${MOST:-8000000}" ]; then
+		: > "$LOG"
+		: > "$LOG.cut"
+	fi
+done

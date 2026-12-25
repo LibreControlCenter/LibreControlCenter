@@ -169,9 +169,40 @@ for (let br, list in out.fdb) {
 
 // Whoever looks for attacks: does it run, and how old are its rules?
 if (fs.access('/etc/lcc/intrusion.sh')) {
-	let at = '/var/run/lcc-intrusion/', all = fs.stat(at + 'all.tgz');
-	out.intrusion = { runs: output('pidof snort') != '', rules: +(trim(output(`grep -c . ${at}rules 2>/dev/null`) || '') || 0),
-		since: all ? all.mtime : null, why: trim(read(at + 'why') || '') || null };
+	let at = '/var/run/lcc-intrusion/', all = fs.stat(at + 'all.tgz'), says = (name) => trim(read(at + name) || '') || null, set = says('set');
+	out.intrusion = { runs: output('pidof snort') != '', rules: +(says('count') || 0), set, version: says('version'), why: says('why'), less: says('less'),
+		since: set && set != 'free' ? +says('own.at') : all ? all.mtime : null,
+		// Which rules for the site's own key are here; null if it has none.
+		own: match(read('/etc/lcc/intrusion') || '', /\nOWN=1\n/) ? says('own') || '' : null };
+	// What the firewall had for it, and how many of them came into its queue.
+	for (let line in split(output('nft list chain inet lcc_intrusion forward 2>/dev/null') || '', '\n')) {
+		let m = match(line, /counter packets ([0-9]+) .*queue/);
+		if (m)
+			out.intrusion.offered = (out.intrusion.offered ?? 0) + int(m[1]);
+	}
+	for (let line in split(read('/proc/net/netfilter/nfnetlink_queue') || '', '\n')) {
+		let f = split(trim(line), /\s+/);
+		if (f[0] == '61')
+			out.intrusion.taken = int(f[7]);
+	}
+}
+
+// The lists of bad addresses: which are in use, when each was fetched, which way it works.
+let lists = read('/var/run/banIP/banIP.runtime.json');
+if (lists) {
+	let r = {}, ways = {}, ages = {};
+	try {
+		r = json(lists);
+		for (let file in ['banip.feeds', 'banip.custom.feeds'])
+			for (let name, f in json(read('/etc/banip/' + file) || '{}'))
+				ways[name] = f.chain ?? 'in';
+	} catch (e) {}
+	for (let path in fs.glob('/tmp/banIP-backup/banIP.*.gz') ?? []) {
+		let name = match(path, /banIP\.([^\/]+)\.gz$/);
+		if (name)
+			ages[name[1]] = max(0, time() - fs.stat(path).mtime);
+	}
+	out.blocklists = { status: r.status, active: r.active_feeds ?? [], ages, ways };
 }
 
 // Who came in by the page before the internet with which voucher.
@@ -264,11 +295,27 @@ if (arp) {
 // Packets each firewall rule has matched (fw4 counts every rule it writes).
 out.rules = {};
 if (fs.access('/usr/sbin/nft')) {
-	let p = fs.popen('nft -j list table inet fw4 2>/dev/null', 'r');
+	let p = fs.popen('nft -j -t list table inet fw4 2>/dev/null', 'r');
 	let doc = p ? json(p.read('all') || '{}') : {};
 	p?.close();
+	// Which list of addresses is in it (files/lcc-sets).
+	if (fs.access('/etc/lcc/sets'))
+		out.sets = {};
 	for (let item in doc.nftables ?? []) {
-		let r = item.rule;
+		// Who is signed in, for the rules of a user: hardware address → seconds left.
+		let who = item.set && match(item.set.name, /^who_(.+)$/);
+		if (who) {
+			let q = fs.popen(`nft -j list set inet fw4 ${item.set.name} 2>/dev/null`, 'r');
+			let all = json(q?.read('all') || '{}');
+			q?.close();
+			(out.who ??= {})[who[1]] = {};
+			for (let x in all.nftables ?? [])
+				for (let e in x.set?.elem ?? [])
+					out.who[who[1]][e?.elem?.val ?? e] = e?.elem?.expires ?? 0;
+		}
+		let r = item.rule, m = out.sets && item.counter && match(item.counter.name, /^lcc_(.+)_([0-9a-f]+)$/);
+		if (m)
+			out.sets[m[1]] = m[2];
 		if (!r?.comment || !match(r.comment, /^!fw4: /))
 			continue;
 		let pk = 0;
@@ -278,6 +325,24 @@ if (fs.access('/usr/sbin/nft')) {
 		let name = substr(r.comment, 6);
 		out.rules[name] = (out.rules[name] ?? 0) + pk;
 	}
+}
+
+// Ports that are to be kept from each other, and a switch chip that cannot do it.
+if (fs.access('/etc/lcc/alone.nft')) {
+	out.not_apart = [];
+	require('uci').cursor().foreach('network', 'device', (s) => {
+		let is = s.isolate == '1' && trim(read(`/sys/class/net/${s.name}/brport/isolated`) || '');
+		if (is === '0')
+			push(out.not_apart, s.name);
+	});
+}
+
+// Which names of apps the DNS has (files/lcc-apps).
+if (fs.access('/etc/lcc/apps')) {
+	out.apps = {};
+	for (let k in fs.lsdir('/tmp/lcc-apps') ?? [])
+		if (match(k, /^(no|go)_[0-9a-f]+$/))
+			out.apps[k] = trim(read(`/tmp/lcc-apps/${k}`) || '');
 }
 
 // Whether the internet answers, and how fast: a link can be up and lead nowhere.
@@ -381,22 +446,69 @@ if (fs.access('/var/run/nlbwmon.sock')) {
 		out.usage[lc(r[0])] = [r[2], r[4]];
 }
 
-// Names looked up since the last poll: address → name → [asked, blocked].
-// Read once, then gone from the device.
-const NAMES = '/tmp/lcc-names.log';
+// Who is isolated here (apart.sh), with the seconds that are left, and which ports are off for it.
+if (fs.access('/var/run/lcc-apart')) {
+	let p = fs.popen('nft -j list table inet lcc_apart 2>/dev/null', 'r');
+	let doc = json(p?.read('all') || '{}');
+	p?.close();
+	out.apart = { macs: {}, ports: {} };
+	for (let item in doc.nftables ?? [])
+		for (let e in item.set?.elem ?? [])
+			out.apart.macs[e?.elem?.val ?? e] = e?.elem?.expires ?? 0;
+	for (let f in fs.lsdir('/var/run/lcc-apart', 'port-*') ?? []) {
+		let port = substr(f, 5);
+		out.apart.ports[port] = !(int(trim(fs.readfile(`/sys/class/net/${port}/flags`) ?? '0x1'), 16) & 1);
+	}
+}
+
+// The address that asks: whoever runs the controller is never isolated.
+out.asker = split(getenv('SSH_CONNECTION') ?? '', ' ')[0] || null;
+
+// Names looked up since the last poll: address → name → [asked, blocked, how often
+// there was no such name, asked for something else than an address]. Read once, then
+// gone from the device. Whoever asks for more than anybody can read is cut short.
+// With the connections it also counts which addresses belong to a name.
+const NAMES = '/tmp/lcc-names.log', EACH = 2000, ALL = 20000;
 if (fs.access(NAMES)) {
 	out.names = {};
-	let f = fs.open(NAMES, 'r'), line;
+	let answers = {};
+	let f = fs.open(NAMES, 'r'), line, many = {}, all = 0;
+	if (fs.access(NAMES + '.cut')) {
+		out.names_cut = true;
+		fs.unlink(NAMES + '.cut');
+	}
 	while ((line = f.read('line')) != null && line != '') {
-		let m = match(line, /: [0-9]+ ([0-9a-f.:]+)\/[0-9]+ (query\[(A|AAAA|HTTPS)\]|config|\/[^ ]*) ([^ ]+) (from|is)( NXDOMAIN| 0\.0\.0\.0)?/);
+		if (want.flows) {
+			let a = match(line, / (reply|cached|config|\/[^ ]*) [^ ]+ is ([0-9a-f.:]+)\n?$/);
+			if (a) {
+				answers[a[2]] = true;
+				continue;
+			}
+		}
+		let m = match(line, /: [0-9]+ ([0-9a-f.:]+)\/[0-9]+ (query\[([A-Za-z0-9=]+)\]|config|reply|cached|\/[^ ]*) (<name unprintable>|[^ ]+) (from|is)( NXDOMAIN| 0\.0\.0\.0)?/);
 		if (!m)
 			continue;
-		let asked = substr(m[2], 0, 5) == 'query';
-		if (!asked && !m[6])
+		let asked = substr(m[2], 0, 5) == 'query', gone = m[2] == 'reply' || m[2] == 'cached';
+		if (!asked && !m[6] || gone && m[6] != ' NXDOMAIN')
 			continue;
-		let e = (out.names[m[1]] ??= {})[lc(m[4])] ??= [0, 0];
-		if (!asked)
+		let of = (out.names[m[1]] ??= {}), name = lc(m[4]);
+		if (!of[name]) {
+			if ((many[m[1]] ??= 0) >= EACH)
+				continue;
+			if (all >= ALL) {
+				out.names_cut = true;
+				continue;
+			}
+			many[m[1]]++;
+			all++;
+		}
+		let e = of[name] ??= [0, 0, 0, 0];
+		if (gone)
+			e[2]++;
+		else if (!asked)
 			e[1]++;
+		else if (m[3] != 'A' && m[3] != 'AAAA' && m[3] != 'HTTPS')
+			e[3]++;
 		else if (m[3] == 'A')
 			e[0]++;           // the same question comes once more for IPv6
 		else
@@ -404,6 +516,53 @@ if (fs.access(NAMES)) {
 	}
 	f.close();
 	fs.writefile(NAMES, '');
+	if (want.flows)
+		out.answers = keys(answers);
+}
+
+// What is connected right now: address → "tcp <to> <port>" → [how many nobody
+// answered, the ports it is called from …]. Only of those next to this device and
+// of the given addresses (VPN); names and the time are not worth the words.
+const FLOWS = '/proc/net/nf_conntrack', MOST = 10000;
+if (want.flows) {
+	let ours = {}, f = fs.open(FLOWS, 'r'), line, all = 0;
+	for (let a in want.flows)
+		ours[a] = true;
+	for (let n in out.neighbours)
+		ours[n.ip] = true;
+	out.six = {};
+	for (let l in split(output('ip -6 neigh show 2>/dev/null') ?? '', '\n')) {
+		let m = match(l, /^([0-9a-f:]+) dev ([^ ]+) .*lladdr ([0-9a-f:]{17})/);
+		if (m && substr(m[1], 0, 4) != 'fe80') {
+			out.six[m[1]] = m[3];
+			ours[m[1]] = true;
+		}
+	}
+	out.flows = f ? {} : null;
+	while (f && (line = f.read('line')) != null && line != '') {
+		// Its own way comes first, then the one of the answers.
+		let proto = match(line, /^[^ ]+ +[0-9]+ (tcp|udp) /)?.[1];
+		let m = match(split(line, ' src=')[1] ?? '', /^([^ ]+) dst=([^ ]+) sport=([0-9]+) dport=([0-9]+)/);
+		if (!proto || !m || m[4] == '53' || m[4] == '123')
+			continue;
+		let from = m[1], to = m[2];
+		if (index(from, ':') >= 0) {
+			from = arrtoip(iptoarr(from) ?? []) ?? from;     // written out in full there
+			to = arrtoip(iptoarr(to) ?? []) ?? to;
+		}
+		if (!ours[from])
+			continue;
+		if (++all > MOST) {
+			out.flows_cut = true;
+			break;
+		}
+		let one = ((out.flows[from] ??= {})[`${proto} ${to} ${m[4]}`] ??= [0]);
+		if (index(line, '[UNREPLIED]') >= 0)
+			one[0]++;
+		if (length(one) < 60)
+			push(one, +m[3]);
+	}
+	f?.close();
 }
 
 print(sprintf('%J\n', out));

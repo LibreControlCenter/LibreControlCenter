@@ -112,7 +112,7 @@ def test_own_files_and_services(root):
         d.pop("radius")
     f = files(root, change=change)
     assert f["/etc/crontabs/root"].reload == ["service:cron"] and f["/usr/bin/hi"].mode == "0755"
-    assert f["/etc/lcc/own"].content == "file /etc/crontabs/root\nfile /usr/bin/hi\nservice adblock-fast off\nservice ddns off\nservice https-dns-proxy off\nservice nlbwmon off\nservice radiusd off\nservice uhttpd off\n"
+    assert f["/etc/lcc/own"].content == "file /etc/crontabs/root\nfile /etc/init.d/lcc-lists\nfile /etc/lcc/lists.sh\nfile /usr/bin/hi\nservice adblock-fast off\nservice ddns off\nservice https-dns-proxy off\nservice nlbwmon off\nservice radiusd off\nservice uhttpd off\n"
     assert "/etc/crontabs/root" in f["/etc/sysupgrade.conf"].content
     for bad in ("/etc/config/network", "/etc/lcc/own", "/etc/../etc/shadow", "relative", "/etc/shadow"):
         with pytest.raises(ValueError):

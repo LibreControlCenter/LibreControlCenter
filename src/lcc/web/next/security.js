@@ -14,6 +14,7 @@ import { Radius, radiusWords } from "./radius.js";
 import { Links, linkWords } from "./links.js";
 import { Exits, exitWords } from "./exits.js";
 import { Attacks, attackWords } from "./attacks.js";
+import { Detection, detectionWords } from "./detection.js";
 import { tr } from "./lang.js";
 
 function Ports() {
@@ -103,6 +104,7 @@ export const Blocked = ({ open }) => (
         body: () => html`<${Guard} />`,
       },
       { id: "attacks", label: tr("Known attacks"), tab: tr("Attacks"), says: attackWords(), body: () => html`<${Attacks} />` },
+      { id: "detection", label: tr("Detection"), says: detectionWords(), body: () => html`<${Detection} />` },
     ]}
   />`
 );

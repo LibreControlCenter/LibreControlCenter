@@ -24,7 +24,7 @@ import { asIs } from "./map.js";
 import { list, off, setNetReach, zoneName } from "./net.js";
 import { Here, useSpot } from "./parts.js";
 import { AddRule, moreOf, ruleSheet, whenWords } from "./rules.js";
-import { saveFirewall, shownAs } from "./rulepart.js";
+import { listWords, saveFirewall, shownAs } from "./rulepart.js";
 import { RouterServices } from "./zone.js";
 import { tr } from "./lang.js";
 
@@ -52,10 +52,18 @@ const DOES = { ACCEPT: tr("allowed"), REJECT: tr("rejected"), DROP: tr("dropped"
 const group = (v) => /^(22[4-9]|23\d)\./.test(v);
 
 const sides = (r) => ({
-  who: [...list(r.src_mac), ...list(r.src_ip)].map(shownAs),
-  where: list(r.dest_ip)
-    .filter((v) => !(group(v) && whatOf(r)))
-    .map(shownAs),
+  who: [
+    ...[...list(r.src_mac), ...list(r.src_ip)].map(shownAs),
+    ...list(r.src_user),
+    ...list(r.src_list).map(listWords),
+  ],
+  where: [
+    ...list(r.dest_ip)
+      .filter((v) => !(group(v) && whatOf(r)))
+      .map(shownAs),
+    ...list(r.dest_name),
+    ...list(r.dest_list).map(listWords),
+  ],
   what: whatOf(r),
   when: whenWords(r),
 });

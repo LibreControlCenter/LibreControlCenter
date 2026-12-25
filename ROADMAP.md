@@ -151,6 +151,19 @@ faults are gone and its check runs in the gate of step 6.
 - **More about the internet line.** A modem for LTE in the router itself (one
   that hands out addresses at a port works as the second line).
 
+### Threat detection, and what a next generation firewall does
+
+What others offer and what is possible on a router is in `docs/compared.md`. The programs
+behind it came with 0.7.0; `CHANGELOG.md` has them one by one. Still to do:
+
+- learning a device on the page. Until then it goes through the programs' interface;
+- all of it on a real router: memory and speed with the large set of Snort's rules, the
+  lists of names and countries, and devices kept apart by a real switch chip;
+- two weeks of findings from a real network, to see how many are wrong. Before that nobody
+  should let devices be isolated by themselves;
+- floods of forged Wi-Fi disconnects. The lab has no radio, so this can only be tried on
+  a real one.
+
 ### Before a company could run it
 
 The aim is a company of middle size that runs its own controller for its own

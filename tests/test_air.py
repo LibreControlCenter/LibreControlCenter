@@ -42,6 +42,41 @@ def test_which_channel(root):
     assert air.judge(site, raw(1, [loud(1) | {"ssid": ours}]), 5)["radios"][0]["neighbours"][0]["ours"]
 
 
+def test_how_strong_it_may_send_counts(root):
+    site = load_site(root / "s")
+    every = [*range(36, 65, 4), *range(100, 145, 4), *range(149, 166, 4)]
+    germany = {str(c): 23 if c < 52 else 20 if c < 100 else 26 if c < 144 else 13 for c in every}
+    look = lambda heard=(), **k: air.judge(site, raw(149, list(heard), "5g", "HE80", every, **k), 5)["radios"][0]   # noqa: E731
+    r = look(power=germany)
+    # Empty, and hardly heard in the next room. The block from 132 is as weak at its end.
+    assert r["crowd"] == 0 and r["power"] == 13 and r["suggest"] == 36
+    assert {c["channel"]: c["power"] for c in r["channels"]} == {36: 23, 52: 20, 100: 26, 116: 26, 132: 13, 149: 13}
+    full = [{"ssid": "x", "bssid": "02:00:00:00:00:01", "channel": c, "signal": -50, "vht": {"channel_width": 80}} for c in (36, 40, 52, 100)]
+    assert look(full, power=germany)["suggest"] == 116
+    # Where all may send alike, or the site wants less anyway, or nobody knows: as empty as it is, it stays.
+    for k in ({"power": dict.fromkeys(germany, 23)}, {"power": germany, "most": 10}, {}):
+        assert look(**k)["suggest"] is None
+    linked = site.model_copy(update={"wifi": site.wifi.model_copy(update={"mesh": type("M", (), {"band": "5g"})()})})
+    assert {c["channel"] for c in air.judge(linked, raw(149, [], "5g", "HE80", every, power=germany), 5)["radios"][0]["channels"]} == {36, 149}
+
+
+def test_automatic_keeps_off_the_weak_channels(root):
+    def on(country, channel="auto", htmode="HE80"):
+        def change(d):
+            d["wifi"]["country"] = country
+            d["wifi"]["radios"]["5g"].update(channel=channel, htmode=htmode)
+        return files(root, change=change)["/etc/config/wireless"].content
+    assert "list channels '36-64'" in on("DE") and "list channels '100-128'" in on("DE") and "list channels '100-140'" in on("DE", htmode="HE40")
+    assert "list channels" not in on("US") and "list channels" not in on("DE", 149)
+
+
+def test_apart_on_every_band(root):
+    wifi = files(root, change=lambda d: wlan(d, "main").update(isolate=True))["/etc/config/wireless"].content
+    for part in wifi.split("config wifi-iface ")[1:]:
+        assert ("option isolate '1'" in part) == ("option bridge_isolate '1'" in part)
+    assert "option bridge_isolate '1'" in wifi.split("'wifi_main_2g'")[1].split("config ")[0]
+
+
 def test_a_scan_in_the_demo(tmp_path):
     api = TestClient(create_app(Config(tmp_path / "sites", demo=True, monitor_interval=0)))
     assert api.get("/api/sites/demo/air").json() == {}

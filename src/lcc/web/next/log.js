@@ -18,6 +18,7 @@ import {
   html,
   item,
   items,
+  may,
   saveSecret,
   Switch,
   store,
@@ -43,8 +44,13 @@ const KINDS = [
   ["load", tr("Heat and full storage"), "heat", tr("Above the limits below")],
   ["firmware", tr("New firmware"), "up", tr("Looked for once a day")],
   ["applied", tr("Changes"), "check", tr("Applied, or gone back")],
-  ["attack", tr("Known attacks"), "shield", tr("Found by the router, if it looks for them")],
-  ["login", tr("Failed logins"), "lock", tr("Several within 10 minutes, at a device or at this page")],
+  [
+    "attack",
+    tr("Known attacks"),
+    "shield",
+    tr("Found by the router, on the way to a blocked address, or trying one door after the other"),
+  ],
+  ["login", tr("Logins"), "lock", tr("Several that failed, or the first one from somewhere new")],
   ["air", tr("Foreign access points"), "wifi", tr("One that is not yours uses the name of your Wi-Fi")],
   [
     "outside",
@@ -57,6 +63,12 @@ const KINDS = [
     tr("Foreign DHCP server"),
     "nas",
     tr("Something else hands out addresses in your networks. Looked for once an hour"),
+  ],
+  [
+    "blind",
+    tr("Detection does not work"),
+    "shield",
+    tr("Nobody looks for attacks, a blocklist is missing or old, or messages do not get through"),
   ],
   ["agree", tr("Second person"), "people", tr("Somebody asks for one, what they said, and changes that went without")],
   ["backup", tr("Backup of the controller"), "nas", tr("When the next one is late")],
@@ -78,8 +90,8 @@ export const place = (e) => {
           ? item("devices", e.who)
             ? line("box", e.who)
             : href("hardware")
-          : e.kind === "attack"
-            ? line("attacks")
+          : (e.kind === "attack" || e.kind === "blind") && may("everyday")
+            ? href("findings")
             : e.kind === "line"
               ? line("internet")
               : e.kind === "applied"

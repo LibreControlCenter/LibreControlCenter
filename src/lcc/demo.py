@@ -9,6 +9,7 @@ keeps its state across restarts.
 """
 from __future__ import annotations
 
+import json
 import math
 import random
 import shutil
@@ -20,7 +21,7 @@ from collections import deque
 from importlib import resources
 from pathlib import Path
 
-from . import attacks, state
+from . import attacks, findings, state
 from .load import _resolve, _yaml, load_facts, load_site
 from .logs import Logs
 from .model import Site
@@ -40,7 +41,7 @@ def seed(folder: Path) -> Path:
     with resources.as_file(resources.files("lcc").joinpath("demo_site")) as src:
         shutil.copytree(src, d)
     f = d / "site.yml"
-    f.write_text(f.read_text() + "intrusion: {mode: block}\n")          # there is something to see then
+    f.write_text(f.read_text() + "intrusion: {mode: block}\ndetection: {names: true, connections: true, decoys: [192.168.10.250, 192.168.20.250]}\n")     # there is something to see then
     git = lambda *a: subprocess.run(["git", "-C", str(folder), *a], check=True,  # noqa: E731
                                     capture_output=True, text=True)
     if not state.in_repo(folder):
@@ -254,6 +255,8 @@ def remember(store, site: Site) -> None:
     for ago, text in found[::2]:
         f = attacks.sides(site, attacks.finding(f"snort[1]: {text}") or {}, {c[6]: {"mac": c[0], "name": c[5]} for c in CLIENTS})
         store.event("attack", attacks.words(f), "bad", f["mac"], now - ago, sid=f["sid"], ip=f["ip"], other=f["other"])
+    if site.name == NAME:
+        suspects(store, site, now)
     for ago, kind, text, level, who in [
             (9.4 * day, "applied", f"Changes are on {gw}", "good", None), (6.2 * day, "line", "The internet is gone", "bad", None),
             (6.2 * day - 1500, "line", "The internet is back after 25 min", "good", None),
@@ -270,6 +273,34 @@ def remember(store, site: Site) -> None:
     store.note(f"told:{gw}", "25.12.7")
     store.note("watching", "1")
     store.note("counting", "1")
+
+
+def apps() -> list[str]:
+    """A few of the apps that can be blocked, as apps.py keeps them."""
+    return [json.dumps({"id": i, "name": name, "group": group, "no": [f"{i}.example"], "but": []}) for i, name, group in [
+        ("discord", "Discord", "messenger"), ("fortnite", "Fortnite", "gaming"), ("instagram", "Instagram", "social_network"), ("netflix", "Netflix", "streaming"),
+        ("roblox", "Roblox", "gaming"), ("snapchat", "Snapchat", "social_network"), ("tiktok", "TikTok", "social_network"), ("youtube", "YouTube", "streaming")]]
+
+
+def suspects(store, site: Site, now: float) -> None:
+    """What the detectors found, made up: with two that agree, one that somebody
+    outside tried, one that is nobody of ours, and some that are dealt with."""
+    c = {x[5]: {"mac": x[0], "ip": x[6], "hostname": x[5]} for x in CLIENTS if x[5]}
+    camera, ben, anna, tablet = c["camera-yard"], c["phone-ben"], c["laptop-anna"], c["Galaxy-Tab"]
+    line = lambda sid, what, a, b: attacks.sides(site, attacks.finding(f'snort[1]: [1:{sid}:3] "{what}" [Classification: x] [Priority: 1] {{TCP}} {a} -> {b}') or {}, {x["ip"]: x for x in c.values()})   # noqa: E731
+    beacon, bypass = "MALWARE-CNC a camera calls its operator", "Cut off: SERVER-WEBAPP known vulnerable router login bypass attempt"
+    findings.book(site, store, [
+        findings.snort(line(31977, beacon, "192.168.20.41:38486", "203.0.113.80:8080"), now - 1500),
+        *(findings.calls(camera, camera["ip"], "203.0.113.80", 8080, 600, True, now - ago) for ago in (4200, 2400, 900)),
+        findings.name(ben, ben["ip"], "parcel-toll.example", "pay.parcel-toll.example", False, now - 2 * 3600),
+        findings.upload(anna["mac"], "laptop-anna", 14_200_000_000, 2_900_000_000, now - 5 * 3600),
+        findings.snort(line(43287, bypass, "203.0.113.77:41922", "192.168.10.10:443"), now - 7 * 3600),
+        findings.air("Demo", "0a:5e:00:00:00:21", "ap-hall", now - 9 * 3600)])
+    done = [findings.scan({"mac": anna["mac"], "src": anna["ip"], "who": "laptop-anna", "dst": "192.168.20.30"}, "ports", 140, now - 6 * 86400),
+            findings.dhcp("visitors", tablet["ip"], tablet["mac"], "Galaxy-Tab", now - 11 * 86400)]
+    findings.book(site, store, done)
+    for f in store.findings("kind in ('scan', 'dhcp')"):
+        store.put_finding(f | {"state": "done", "ended": int(f["last"]) + 3600})
 
 
 # --- the live view --------------------------------------------------------------
@@ -331,6 +362,13 @@ class Live:
                 snap["cut"] = cut
                 if site.intrusion.mode != "off":
                     snap["intrusion"] = {"runs": True, "rules": 729, "since": int(time.time()) - 5 * 3600, "why": None}
+                if site.threat_blocking.enabled:
+                    feeds = site.threat_blocking.feeds
+                    snap["blocklists"] = {"status": "active", "active": [f"{f}.v4" for f in feeds], "ages": {f"{f}.v4": 5 * 3600 for f in feeds}, "ways": {f: "inbound, outbound" for f in feeds}}
+                if site.detection.connections:
+                    snap["flows"], snap["flows_cut"] = [], False
+                if site.detection.names:
+                    snap["name_lists"] = [{"at": int(time.time()) - 3 * 3600, "why": None} for _ in site.detection.lists]
                 snap["wg"] = {v.name: {p.public_key: {"ago": 40 + 60 * i, "rx": 48_000_000 * (i + 1), "tx": 9_000_000 * (i + 1)} for i, p in enumerate(v.peers)}
                               for v in (site.vpn, site.links) if v}
                 snap["wg"] |= {e.name: {e.public_key: {"ago": 30, "rx": 730_000_000, "tx": 52_000_000}} for e in site.exits}

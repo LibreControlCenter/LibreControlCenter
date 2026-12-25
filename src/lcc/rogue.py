@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import actions
+from . import actions, findings
 from .model import Site
 
 EVERY = 3600
@@ -47,12 +47,17 @@ def look(ctl: Any, name: str, site: Site, now: float | None = None) -> None:
         return
     store.note("dhcp asked", str(int(now)))
     was, got = json.loads(store.note("dhcp others") or "{}"), ask(ctl, site)
+    clients = ctl.monitor.live(name, site)["clients"] if got or was else []
+    meant = lambda net, x: findings.fine(site, findings.dhcp(net, x["address"], x["mac"], "", now))          # noqa: E731
+    names = {c["mac"]: c.get("name") or c.get("hostname") or "" for c in clients}
+    findings.book(site, store, [findings.dhcp(net, x["address"], x["mac"], names.get(x["mac"], ""), now) for net, x in got.items()])
     if got == was:
         return
     store.note("dhcp others", json.dumps(got))
-    clients = ctl.monitor.live(name, site)["clients"]
     events = []
     for net in sorted({n for n in {*was, *got} if was.get(n) != got.get(n)}):
+        if meant(net, got.get(net) or was[net]):
+            continue
         if x := got.get(net):
             c = next((c for c in clients if x["mac"] and c["mac"] == x["mac"]), {})
             via = c.get("via") or {}

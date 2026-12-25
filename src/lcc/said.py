@@ -45,7 +45,9 @@ KNOWN: list[tuple[str, str, str, str, str]] = [
     ("lcc-command|ucode", r"Error: Host is unreachable", "Home Assistant's MQTT did not answer", "", "bad"),
     ("lcc-bridge", r"the broker cannot be reached.*", "Home Assistant's MQTT did not answer", "", "bad"),
     ("lcc-bridge", r"the broker is back", "Home Assistant's MQTT answers again", "", ""),
-    ("banIP.*", r"add IP '{ip}' to local blocklist", "{ip} is blocked for good by the threat blocking", "after a failed login", "warn"),
+    ("banIP.*", r"add IP '{ip}' to local blocklist", "{ip} is on the threat blocking's own list for good", "after failed logins; it only counts on the internet side", "warn"),
+    ("banIP.*", r"add IP '{ip}' \(cnt: \d+, expiry: (?!0\))(?P<time>\w+)\) to blocklist.*", "{ip} is on the threat blocking's own list for {time}",
+     "after failed logins; it only counts on the internet side", "warn"),
     ("banIP.*", r"skip feed '(?P<what>[^']+)', no valid auth-key set", "Blocklist {what} is not used: it needs a key", "", "warn"),
     ("banIP.*", r"finish banIP processing", "Blocklists loaded", "", ""),
     ("nlbwmon", r"Unable to dump conntrack: .*|Netlink receive failure: .*", "The usage per client missed a moment", "", "warn"),
@@ -73,12 +75,16 @@ ROUTINE: list[tuple[str, str]] = [
     ("upgrade", r"Saving config files\.\.\."),
 ]
 # What lcc-reload calls the parts it restarts, for a reader.
-PIECES = {"wireless": "Wi-Fi", "dhcp": "addresses and names", "intrusion": "attack detection", "cut": "who is kept out", "banip": "threat blocking",
+PIECES = {"wireless": "Wi-Fi", "dhcp": "addresses and names", "intrusion": "attack detection", "cut": "who is kept out", "banip": "threat blocking", "lists": "the daily fetching of lists",
           "bridge": "Home Assistant", "own": "LCC's own parts", "service:nlbwmon": "usage counting", "service:https-dns-proxy": "encrypted DNS"}
 # Why a client is gone, in a line beside the one that says so.
 WHY = [("due to inactivity", "no answer any more"), ("local deauth request", "sent away by the device")]
 # Clients that lcc-check makes to look at the networks from inside.
 OWN = re.compile(r"\blcca?\d+\b|\b02:6c:63(?::[0-9a-f]{2}){3}\b")
+# With fast roaming the key is there before the client is. The radio does not take it
+# then, and gets it again a moment later: nothing went wrong if the client came.
+EARLY = re.compile(r"([\w.-]+): nl80211: kernel reports: key addition failed$")
+CAME = re.compile(r"([\w.-]+): AP-STA-CONNECTED ")
 STAMP = re.compile(r"^\[\s*\d+\.\d+\]\s*")
 
 

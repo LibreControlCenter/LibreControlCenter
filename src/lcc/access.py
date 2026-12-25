@@ -92,6 +92,8 @@ ROUTES = {
 
     "GET /api/across": SELF,                             # of those sites; what is new only for who may do everything on both
     "POST /api/across/bring": SELF,                      # likewise
+    "GET /api/apps": SELF,                               # what can be chosen, the same for everybody
+    "GET /api/findings": SELF,                           # of those sites
     "GET /api/rollouts": SELF,                           # of those sites
     "POST /api/rollouts": SELF,                          # asked again for each site, when its turn comes
     "POST /api/rollouts/{rollout}/stop": SELF,
@@ -108,6 +110,10 @@ ROUTES = {
     "GET /api/sites/{site}/log/devices": "everyday",
     "GET /api/sites/{site}/log/told": "everyday",
     "GET /api/sites/{site}/attacks": "everyday",
+    "GET /api/sites/{site}/findings": "everyday",
+    "POST /api/sites/{site}/findings/{number}": "everyday",
+    "POST /api/sites/{site}/findings": "everyday",
+    "POST /api/sites/{site}/findings/{number}/fine": "everything",
     "GET /api/sites/{site}/clients/{who}/history": "look",
     "GET /api/sites/{site}/history": "look",
     "GET /api/sites/{site}/history/{commit}": "look",
@@ -129,6 +135,8 @@ ROUTES = {
     "POST /api/sites/{site}/agree": "everyday",
     "POST /api/sites/{site}/agree/ask": "everyday",
     "POST /api/sites/{site}/who": "everyday",
+    "POST /api/sites/{site}/isolated": "everyday",
+    "DELETE /api/sites/{site}/isolated/{mac}": "everyday",
     "POST /api/sites/{site}/more": "everyday",
     "POST /api/sites/{site}/credentials": "everyday",
     "GET /api/sites/{site}/vouchers": "everyday",
@@ -153,11 +161,19 @@ ROUTES = {
     "GET /api/sites/{site}/source": "everything",
     "GET /api/sites/{site}/paper": "everything",
     "GET /api/sites/{site}/report": "everything",
+    "GET /api/sites/{site}/findings/report": "everyday",
+    "GET /api/sites/{site}/ports": "everyday",
+    "POST /api/sites/{site}/ports/{mac}": "everyday",
+    "GET /api/sites/{site}/learn": "everything",         # with the names that a device looks up
+    "GET /api/sites/{site}/learn/{mac}": "everything",
+    "POST /api/sites/{site}/learn": "everything",
+    "DELETE /api/sites/{site}/learn/{mac}": "everything",
     "GET /api/sites/{site}/clients/{who}/about": "everything",
     "DELETE /api/sites/{site}/clients/{who}/about": "everything",
     "GET /api/sites/{site}/record": "everything",
     "DELETE /api/sites/{site}/names": "everything",
     "POST /api/sites/{site}/alerts/test": "everything",
+    "POST /api/sites/{site}/detection/test": "everything",
     "POST /api/sites/{site}/history/{commit}/restore": "everything",
     "POST /api/sites/{site}/backup": "everything",
     "POST /api/sites/{site}/backup/restore": "everything",
@@ -662,6 +678,13 @@ class Accounts:
         except sqlite3.Error as e:                       # a full disk stops nobody from repairing something
             print(f"the record: {e}", file=sys.stderr)
 
+    def from_new(self, name: str, address: str) -> bool:
+        """Whether this person signed in before, but never from there. The record
+        knows; behind a proxy it has the proxy's address, and this says nothing."""
+        had = {whence(a) for a, in self._all("select distinct address from record where user = ? and status < 300 and "
+                                             "what in ('POST /api/login', 'POST /api/login/passkey', 'POST /api/oidc/in')", name)}
+        return bool(had) and whence(address) not in had
+
     def room(self) -> bool:
         """Whether one more line fits about somebody who did not get in. Anybody
         who reaches the page can cause them, and must not fill the disk."""
@@ -771,6 +794,12 @@ def allow(request: Request) -> None:
         raise PermissionError(f"On this site you may {who.role(site)}, and this needs {need}.")
 
 
+def hello(ctl: Any, name: str, request: Request) -> None:
+    """Tells that somebody came in from where they never did before."""
+    if ctl.accounts.from_new(name, address(request)):
+        ctl.tell_all("login", f"{name} signed in to LibreControlCenter from {address(request)} for the first time", "info")
+
+
 def add(app: FastAPI, ctl: Any) -> None:
     acc: Accounts = ctl.accounts
 
@@ -784,6 +813,8 @@ def add(app: FastAPI, ctl: Any) -> None:
             if acc.guessing(address(request)):
                 ctl.tell_all("login", f"Failed logins at LibreControlCenter from {address(request)}", "bad")
             raise
+        # Without a code as well: whoever gets that far has the password.
+        hello(ctl, name, request)
         return {k: out[k] for k in ("token", "until")} if out else {"code": True}
 
     @app.post("/api/login/passkey/new")
@@ -801,6 +832,7 @@ def add(app: FastAPI, ctl: Any) -> None:
             acc.guessing(address(request))
             raise HTTPException(401, f"That did not work: {e}.") from None
         request.state.user = Person(name, {})                                       # for the record
+        hello(ctl, name, request)
         return {k: out[k] for k in ("token", "until")}
 
     @app.get("/api/me/passkeys")

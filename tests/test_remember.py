@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from lcc import firmware, remember
 from lcc.alerts import Watch
 from lcc.load import edit_site, load_site
-from lcc.render import packages
+from lcc.render import _words, packages
 from lcc.server import Config, create_app
 from lcc.store import Store
 from test_features import DEMO, api, files, root  # noqa: F401
@@ -95,6 +95,20 @@ def test_names_are_off_until_a_network_is_listed(root):
     assert "option logfacility '/tmp/lcc-names.log'" in f["/etc/config/dhcp"].content
     assert "list local_network '192.168.20.0/24'" in f["/etc/config/nlbwmon"].content
     assert "nlbwmon" in packages(load_site(root / "s"), "gateway")[0]
+    # The buffer it asks for is raised first, then it starts anew.
+    raised = f["/etc/sysctl.d/20-lcc-counts.conf"]
+    assert "net.core.rmem_max=524288" in raised.content and "option netlink_buffer_size '524288'" in f["/etc/config/nlbwmon"].content
+    assert _words([raised]).split() == ["sysctl", "service:nlbwmon"] and "file /etc/sysctl.d/20-lcc-counts.conf" in f["/etc/lcc/own"].content
+
+
+def test_forced_names_count_for_ipv6(root):
+    def change(d):
+        d["firewall"]["redirects"] += [{"id": "ours", "name": "ours", "src": "lan", "src_dport": 53, "proto": ["tcp", "udp"], "target": "DNAT"},
+                                       {"id": "outside", "name": "outside", "src": "wan", "src_dport": 2222, "dest_port": 22, "proto": "tcp", "target": "DNAT"}]
+    fw = files(root, change=change)["/etc/config/firewall"].content
+    part = lambda n: fw.split(f"config redirect '{n}'")[1].split("config ")[0]     # noqa: E731
+    assert "option family 'any'" in part("ours")
+    assert "family" not in part("outside")         # nothing opens from outside that was not open
 
 
 def test_monitor_books_a_poll(root):
