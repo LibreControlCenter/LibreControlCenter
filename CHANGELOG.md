@@ -14,6 +14,9 @@ sites; the way back is in `docs/operating.md`, "A new version".
   stayed for a month, or until somebody deleted it.
 - Proposed anew, the rules for a client called `cam` no longer remove those for `cam-2`, and
   they are no longer refused when the first rule of the site is one that goes.
+- A device that has only just come and at once looks up a dangerous name is named in the
+  finding. If the router was slow, the finding was about a bare address, and then the same
+  thing was found once more at the device.
 
 ## 0.7.0 (2026-12-25)
 

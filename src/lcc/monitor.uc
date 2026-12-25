@@ -279,18 +279,20 @@ if (lf) {
 	}
 	lf.close();
 }
-out.neighbours = [];
-let arp = fs.open('/proc/net/arp', 'r');
-if (arp) {
+function near() {
+	let found = [], arp = fs.open('/proc/net/arp', 'r'), line;
+	if (!arp)
+		return found;
 	arp.read('line');
-	let line;
 	while ((line = arp.read('line')) != null && line != '') {
 		let f = split(trim(line), /\s+/);
 		if (length(f) >= 6 && f[2] != '0x0')
-			push(out.neighbours, { ip: f[0], mac: lc(f[3]), device: f[5] });
+			push(found, { ip: f[0], mac: lc(f[3]), device: f[5] });
 	}
 	arp.close();
+	return found;
 }
+out.neighbours = near();
 
 // Packets each firewall rule has matched (fw4 counts every rule it writes).
 out.rules = {};
@@ -516,6 +518,12 @@ if (fs.access(NAMES)) {
 	}
 	f.close();
 	fs.writefile(NAMES, '');
+	// Who came since the table was read would be an address without a device.
+	let known = {};
+	for (let n in out.neighbours)
+		known[n.ip] = true;
+	if (length(filter(keys(out.names), (a) => !known[a])))
+		push(out.neighbours, ...filter(near(), (n) => !known[n.ip]));
 	if (want.flows)
 		out.answers = keys(answers);
 }
