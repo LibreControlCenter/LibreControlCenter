@@ -36,7 +36,7 @@ THINGS_MAY = {"join": True, "dhcp": True, "dns": True, "internet": False, "route
 TABLET = {"mac": "02:00:00:00:00:99", "network": "lan", "host": 77}
 DEADMAN = vm.DEADMAN
 # The new files are there and the services are being restarted.
-IN_THE_MIDDLE = "while ! grep -qs ^reload /tmp/lcc-apply/stage; do sleep 1; done"
+IN_THE_MIDDLE = "for i in 1 2 3 4 5; do grep -qs ^reload /tmp/lcc-apply/stage && echo there && break; sleep 1; done"
 
 
 def fault(why):
@@ -46,6 +46,20 @@ def fault(why):
 def nft(rule):
     """A file of the site's own with one more firewall rule."""
     return {"path": "/etc/nftables.d/50-lab.nft", "content": f"chain lab {{\n\ttype filter hook {rule}\n}}\n"}
+
+
+def to_the_middle(home) -> str:
+    """Starts an apply and comes back when the router restarts its services. A busy machine
+    may be too slow before that, and then the controller has given up: once more."""
+    for again in (True, False):
+        job = home.start()
+        while home.router.ssh(IN_THE_MIDDLE, check=False).strip() != "there":
+            j = home.api("GET", f"jobs/{job}?log=1", full=True)
+            if j["state"] != "running":
+                break
+        else:
+            return job
+        assert again and "It took longer than" in j["log"], j["log"][-1500:]
 
 
 def many(home):
@@ -161,8 +175,7 @@ def test_a_power_cut_right_after_an_apply(home):
 def cut_in_the_middle(home):
     was = home.files()
     many(home)
-    job = home.start()
-    home.router.ssh(IN_THE_MIDDLE, 400)
+    job = to_the_middle(home)
     home.router.power_cut()
     home.kill()
     home.router.settled()
@@ -191,8 +204,7 @@ def test_a_power_cut_in_the_middle_leaves_a_network(cut_in_the_middle):
 def controller_stops(home):
     was, boot = home.files(), home.router.boot_id()
     many(home)
-    home.start()
-    home.router.ssh(IN_THE_MIDDLE, 400)
+    to_the_middle(home)
     home.kill()
     home.router.rebooted(boot, DEADMAN + 150)
     home.router.settled()
