@@ -1,6 +1,7 @@
 # The parts of tools/gate.sh that the quick checks leave out: every control on
 # every page, the images for both kinds of processor, and the failures on a
-# virtual router. A release still has to pass tools/gate.sh as a whole.
+# virtual router, shared among eight machines (tests/conftest.py). A release still
+# has to pass tools/gate.sh as a whole.
 name: whole
 on:
   pull_request:
@@ -17,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [crawl, image, lab]
+        part: [crawl, image, lab 1/8, lab 2/8, lab 3/8, lab 4/8, lab 5/8, lab 6/8, lab 7/8, lab 8/8]
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -35,7 +36,7 @@ jobs:
           case "${{ matrix.part }}" in
             crawl) ../venv/bin/playwright install --with-deps chromium ;;
             image) sudo apt-get -qq install -y qemu-user-static >/dev/null ;;
-            lab)
+            lab*)
               sudo apt-get -qq install -y qemu-system-x86 qemu-utils bubblewrap mosquitto-clients >/dev/null
               ../venv/bin/ansible-galaxy collection install -r requirements.yml
               sudo chmod 666 /dev/kvm ;;
@@ -43,7 +44,9 @@ jobs:
           sudo -n sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 || true
           git config --global init.defaultBranch main
       - name: Check
-        run: PATH="$(dirname "$PYTHON"):$PATH" tools/gate.sh "${{ matrix.part }}"
+        run: |
+          read -r part share <<<"${{ matrix.part }}"
+          LCC_PART=$share PATH="$(dirname "$PYTHON"):$PATH" tools/gate.sh "$part"
       - name: What it said
         if: always()
         run: tail -n 150 ~/.local/state/lcc-gate/*.log
