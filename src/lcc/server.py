@@ -555,6 +555,7 @@ class Controller:
                 if not check:
                     self.noted(name, site, out, None, user)
                     credentials.applied(self, name, site, names)
+                    learn.settled(site, self.store(name), names)
                 return out
             return self.start(name, "plan" if check else "apply", user, names, simulated)
 
@@ -586,6 +587,7 @@ class Controller:
             drift.forget(self, job.site, list(r.errors))
             drift.settle(self, job.site, site, done)
             if done:
+                learn.settled(site, self.store(job.site), done)
                 for dev, what in credentials.applied(self, job.site, site, done).items():
                     job.log += f"logins, {dev}: {what}\n"      # the next poll tries again
         return {n: (r.plans.get(n, {"write": None, "reload": None})

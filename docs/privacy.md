@@ -23,7 +23,7 @@ replaced.
 | Addresses a device called like clockwork, tried in numbers or brought mail to, and nothing else of its connections | no | 90 days | `detection.connections` |
 | Which apps and websites somebody is not to reach | when somebody sets it | as long as it is set; earlier states of the site stay in its history | `dns.special` |
 | Which ports a device offers | no, per network | 90 days after the last look; until it is switched off | `detection.ports` |
-| Which names one device looks up and which addresses it reaches, to propose rules for it | no, for each device by itself, 14 days | a month after that, or until somebody deletes it | `/learn` |
+| Which names one device looks up and which addresses it reaches, to propose rules for it | no, for each device by itself, 14 days | until its rules are applied, a month after the 14 days at the latest, or until somebody deletes it | the client, "Only what it needs" |
 | That a device was isolated, and by whom | when it happens | 90 days | "Data retention" |
 | Which names it looked up | no, per network | 90 days | "Data retention" |
 | What happened: new, came, went, blocked | yes | 90 days | "Data retention", "What to report" |

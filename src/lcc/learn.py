@@ -3,8 +3,9 @@ and whom it reaches, and then rules are proposed that let it do exactly that.
 
 An exception from "only what was found is kept", so it is only for a device that
 somebody has named here, and it ends by itself. When the days are over the notes
-become the proposal, and that is forgotten after a month or as soon as somebody
-says so. Nothing is changed by itself: the proposal is what `POST /changes` takes.
+become the proposal, and that is forgotten once its rules are on the router, after a
+month, or as soon as somebody says so. Nothing is changed by itself: the proposal is
+what `POST /changes` takes.
 
 It goes by what the detectors read anyway (names.py, flows.py), so both have to be on.
 """
@@ -19,7 +20,7 @@ from typing import Any
 
 from fastapi import Body, FastAPI, Request
 
-from .model import MAC, Site
+from .model import MAC, Rule, Site
 from .names import NAME, of
 from .store import Store
 
@@ -132,7 +133,7 @@ def shorter(names: list[str]) -> list[str]:
 
 
 def proposal(site: Site, mac: str, x: dict) -> dict:
-    """{"ops": for `POST /changes`, "but": what somebody should know first}."""
+    """{"ops": for `POST /changes`, "but": what somebody should know first, "taken": the site has these rules}."""
     c = _client(site, mac)
     if not c:
         raise KeyError(f"{mac} is no client of this site")
@@ -169,12 +170,26 @@ def proposal(site: Site, mac: str, x: dict) -> dict:
         but.append("it asks a DNS server of its own, so its addresses are not known by name and may change")
     if x["to"]:
         but.append("some addresses have no name, and they may change")
-    have = {r.id for r in site.firewall.rules}
-    first = next((r.id for r in site.firewall.rules if r.id not in dict(rules)), None)
+    # Another one's may begin the same: `cam` and `cam-2`.
+    old = {r.id for r in site.firewall.rules if r.id.startswith(ident + "_") and r.options.get("src_mac") in (base["src_mac"], [base["src_mac"]])}
+    first = next((r.id for r in site.firewall.rules if r.id not in old and r.id not in dict(rules)), None)
     # What a rule before it allows would go on: they come first, in this order.
-    ops = [{"op": "remove", "collection": "rules", "key": i} for i in sorted(i for i in have if i.startswith(ident + "_"))]
+    ops = [{"op": "remove", "collection": "rules", "key": i} for i in sorted(old)]
     ops += [{"op": "put", "collection": "rules", "key": i, "value": r} | ({"before": first} if first else {}) for i, r in rules]
-    return {"ops": ops, "but": but}
+    have = {r.id: r for r in site.firewall.rules}
+    taken = bool(rules) and old == set(dict(rules)) and all(Rule.model_validate({"id": i, **r}) == have[i] for i, r in rules)
+    return {"ops": ops, "but": but, "taken": taken}
+
+
+def settled(site: Site, store: Store, done: list[str]) -> None:
+    """After an apply to these devices: whose rules are on the router needs no notes any more."""
+    if not any(d.is_gateway and d.name in done for d in site.devices):
+        return
+    with store.lock:
+        have = noted(store)
+        left = {m: x for m, x in have.items() if not (x["done"] and _client(site, m) and proposal(site, m, x)["taken"])}
+        if left != have:
+            _put(store, left)
 
 
 def listed(site: Site, store: Store) -> list[dict]:

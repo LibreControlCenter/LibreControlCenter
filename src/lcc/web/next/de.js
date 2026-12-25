@@ -2769,4 +2769,28 @@ export default {
     "Regeln und die Suche nach Angriffen gelten auch zwischen ihnen. Es ist so schnell wie der Prozessor des Routers.",
   "Printers and televisions are not found by themselves any more. Behind another switch at one port they still reach each other.":
     "Drucker und Fernseher werden nicht mehr von selbst gefunden. Hinter einem weiteren Switch an einem Port erreichen sie sich trotzdem.",
+  "Only what it needs": "Nur was es braucht",
+  "not watched": "nicht beobachtet",
+  "the rules are ready": "die Regeln sind da",
+  "one more day": "noch ein Tag",
+  "{0} more days": "noch {0} Tage",
+  "Nothing was seen of it yet.": "Von ihm war noch nichts zu sehen.",
+  "everything else": "alles andere",
+  "The rules are saved. Once they are applied, what was noted is deleted.":
+    "Die Regeln sind gespeichert. Sobald sie angewendet sind, werden die Notizen gelöscht.",
+  "Take these rules": "Diese Regeln übernehmen",
+  "For 14 days it is noted which names it looks up and whom it reaches. Then there are rules here that let it do that and nothing else. Nothing changes by itself.":
+    "14 Tage lang wird notiert, welche Namen es nachschlägt und wen es erreicht. Danach stehen hier Regeln, die ihm das erlauben und sonst nichts. Von selbst ändert sich nichts.",
+  "Good for a camera, a plug or a television. A phone or a computer reaches too much for that. What it does only once a year is not in it.":
+    "Gut für eine Kamera, eine Steckdose oder einen Fernseher. Ein Handy oder Computer erreicht dafür zu viel. Was es nur einmal im Jahr tut, ist nicht dabei.",
+  "Watch it for 14 days": "14 Tage beobachten",
+  "Switch on names and connections first": "Erst Namen und Verbindungen einschalten",
+  "Watched from {0} to {1}. This is what it needed:": "Beobachtet vom {0} bis {1}. Das hat es gebraucht:",
+  "Watched since {0}, until {1}. So far it needs:": "Beobachtet seit {0}, bis {1}. Bisher braucht es:",
+  "Names or connections are switched off, so nothing is noted right now.":
+    "Namen oder Verbindungen sind ausgeschaltet, deshalb wird gerade nichts notiert.",
+  "Forget what was noted": "Notizen löschen",
+  "Stop and forget": "Beenden und löschen",
+  "Everything that was noted about it is deleted. Rules you took stay.":
+    "Alles, was über das Gerät notiert wurde, wird gelöscht. Übernommene Regeln bleiben.",
 };

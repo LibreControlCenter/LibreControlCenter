@@ -28,6 +28,7 @@ export const RECORD = [
   ["Allow DHCP from {0}", "DHCP aus {0} erlaubt"],
   ["Allow {0}", "{0} erlaubt"],
   ["Block {0}", "{0} blockiert"],
+  ["Rules for what {0} needs", "Regeln für das, was {0} braucht"],
   ["Undo {0}", "{0} zurückgenommen"],
   ["{0} was stolen: new passwords", "{0} wurde gestohlen: neue Passwörter"],
 ];

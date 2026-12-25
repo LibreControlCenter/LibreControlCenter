@@ -4,6 +4,17 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
+## 0.8.0 (not released)
+
+- "Only what it needs" on the page of a client: it is watched for 14 days, then the page lists
+  which websites and addresses it needed, and "Take these rules" allows those and refuses
+  everything else. It needs "Dangerous names" and "Connections" under "Blocked", "Detection",
+  and is there for who may do everything.
+- What was noted for that is deleted once its rules are applied to the router. Until now it
+  stayed for a month, or until somebody deleted it.
+- Proposed anew, the rules for a client called `cam` no longer remove those for `cam-2`, and
+  they are no longer refused when the first rule of the site is one that goes.
+
 ## 0.7.0 (2026-12-25)
 
 Before you update: this looks for a good deal more, and nearly all of it is off until you switch
