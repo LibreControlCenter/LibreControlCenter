@@ -142,6 +142,7 @@
   ["it reaches more than rules can say, as a computer or a phone does", "es erreicht mehr, als Regeln sagen können, wie ein Computer oder ein Handy"],
   ["it asks a DNS server of its own, so its addresses are not known by name and may change", "es fragt einen eigenen DNS-Server, deshalb sind seine Adressen nicht mit Namen bekannt und können sich ändern"],
   ["some addresses have no name, and they may change", "einige Adressen haben keinen Namen und können sich ändern"],
+  ["under a new MAC address its websites are refused, because rules with names go by the one in the settings", "mit einer neuen MAC-Adresse werden seine Webseiten abgelehnt, weil Regeln mit Namen nach der in den Einstellungen gehen"],
   ["What was learned about {0} is deleted", "Was über {0} gelernt wurde, ist gelöscht"],
   ["{0} is isolated for {1}", "{0} ist für {1} isoliert"],
   ["{0} was isolated for {1}, because it is sure that something is wrong with it", "{0} wurde für {1} isoliert, weil sicher etwas damit nicht stimmt"],
