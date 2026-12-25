@@ -161,6 +161,8 @@ ROUTES = {
     "GET /api/sites/{site}/paper": "everything",
     "GET /api/sites/{site}/report": "everything",
     "GET /api/sites/{site}/findings/report": "everyday",
+    "GET /api/sites/{site}/ports": "everyday",
+    "POST /api/sites/{site}/ports/{mac}": "everyday",
     "GET /api/sites/{site}/clients/{who}/about": "everything",
     "DELETE /api/sites/{site}/clients/{who}/about": "everything",
     "GET /api/sites/{site}/record": "everything",

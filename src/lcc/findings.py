@@ -29,7 +29,7 @@ OTHERS = 5                                 # addresses at the other end that are
 # MITRE ATT&CK, for whoever sorts by it.
 TECHNIQUE = {"malware": "T1071", "address": "T1071", "attack": "T1190", "login": "T1110", "dhcp": "T1557.003", "air": "T1557.004",
              "scan": "T1046", "access": "T1078", "upload": "T1048", "router": "T1557.002", "decoy": "T1018", "name": "T1071.004", "made-up": "T1568.002", "hidden": "T1048.003", "own-dns": "T1572",
-             "calls": "T1071", "many": "T1046", "mail": "T1071.003"}
+             "calls": "T1071", "many": "T1046", "mail": "T1071.003", "opened": "T1571"}
 
 
 def _hit(kind: str, family: str, subject: Any, severity: str, at: float, role: str, mac: str | None, ip: str, who: str, other: str = "", **more: Any) -> dict:
@@ -119,6 +119,11 @@ def many(c: dict, ip: str, port: int, outside: bool, tried: list[str], at: float
 
 def mail(c: dict, ip: str, to: list[str], at: float) -> dict:
     return _hit("mail", "connections", "mail", "likely", at, "suspect", c.get("mac"), ip, _called(c, ip), tried=len(to)) | {"others": to[:OTHERS]}
+
+
+def opened(c: dict, ip: str, port: int, bad: bool, new: bool, at: float) -> dict:
+    """A port that this device offers. `new`: not the last time somebody looked."""
+    return _hit("opened", "others", port, "likely" if bad else "look", at, "suspect", c["mac"], ip, _called(c, ip), port=port, new=new)
 
 
 def report(c: dict, by: str, what: str, at: float) -> dict:

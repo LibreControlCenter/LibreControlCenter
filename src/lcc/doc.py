@@ -247,6 +247,7 @@ def rename(doc: Any, collection: str, key: str, new: str) -> None:
     for k in ("first", "last"):
         _swap((doc.get("priority") or {}).get(k), key, new)
     _swap((doc.get("history") or {}).get("names"), key, new)
+    _swap((doc.get("detection") or {}).get("ports"), key, new)
     _swap(ha.get("report_unknown"), key, new)
     for d in _list(doc, "devices"):
         for port, spec in d["ports"].items():
@@ -287,6 +288,7 @@ def remove(doc: Any, collection: str, key: str) -> None:
         _swap(_Who((doc.get("dns") or {}).get("special") or []), key, None)
         _swap(doc.get("mdns_reflector"), key, None)
         _swap((doc.get("history") or {}).get("names"), key, None)
+        _swap((doc.get("detection") or {}).get("ports"), key, None)
         _swap(_ha(doc).get("report_unknown"), key, None)
         for d in _list(doc, "devices"):
             for port, spec in d["ports"].items():

@@ -23,7 +23,7 @@ from .store import Store
 KIND = {"malware": "Malware traffic", "attack": "Attack", "address": "Address on a blocklist", "login": "Wrong passwords", "dhcp": "Foreign DHCP server", "air": "Foreign access point",
         "scan": "Many addresses or ports tried", "access": "Login from somewhere new", "upload": "Far more sent than usual", "router": "Pretended to be the router", "decoy": "Knocked at a decoy",
         "name": "Dangerous name looked up", "made-up": "Made-up names looked up", "hidden": "Data hidden in names", "own-dns": "Its own encrypted DNS", "calls": "Calls at regular intervals",
-        "many": "The same port at many addresses", "mail": "Mail to many servers", "report": "Reported by another program"}
+        "many": "The same port at many addresses", "mail": "Mail to many servers", "opened": "Open port", "report": "Reported by another program"}
 STATE = {"open": "open", "done": "dealt with", "fine": "meant to be so"}
 # What says the same at every site. A network or a device of one site means nothing at another.
 ANYWHERE = {"malware", "attack", "address", "name", "hidden", "calls"}

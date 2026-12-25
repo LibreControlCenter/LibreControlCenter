@@ -1503,6 +1503,7 @@ def packages(site: Site, role: str) -> tuple[list[str], list[str]]:
     install, remove = list(pk.install) if pk else [], list(pk.remove) if pk else []
     needs = {"gateway": [("ppp-mod-pppoe", _dials(site)),
                          ("conntrack", _share(site)),
+                         ("ucode-mod-socket", bool(site.detection.ports)),
                          ("wireguard-tools", bool(site.vpn or site.links or ways_out(site))),
                          ("adblock-fast", site.ad_blocking.enabled),
                          ("banip", site.threat_blocking.enabled),

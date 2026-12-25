@@ -100,6 +100,7 @@
   ["Login at {0} from {1} with a key that this site does not know", "Anmeldung an {0} von {1} mit einem Schlüssel, den dieser Standort nicht kennt"],
   ["{0} signed in to LibreControlCenter from {1} for the first time", "{0} hat sich zum ersten Mal von {1} bei LibreControlCenter angemeldet"],
   ["{0} tries many addresses in the other networks and is refused", "{0} probiert viele Adressen in den anderen Netzen und wird abgewiesen"],
+  ["{0} offers a port that was closed before: {1}", "{0} bietet einen Port an, der vorher zu war: {1}"],
   ["{0} calls {1} every {2} minutes, and no name led there, like malware that waits for orders", "{0} ruft alle {2} Minuten {1} auf, und kein Name führte dorthin, wie Schadsoftware, die auf Befehle wartet"],
   ["{0} brings mail to many servers itself, like a device that sends spam", "{0} bringt selbst Mail zu vielen Servern, wie ein Gerät, das Spam verschickt"],
   ["{0} tries port {1} at many addresses on the internet, like malware that spreads", "{0} probiert Port {1} an vielen Adressen im Internet, wie Schadsoftware, die sich verbreitet"],

@@ -573,7 +573,7 @@ class Intrusion(Strict):
 class Fine(Strict):
     """Something that was found and is meant to be like that here: it is still
     noted, but nobody is told and nothing is done about it."""
-    kind: Literal["malware", "attack", "address", "login", "dhcp", "air", "scan", "access", "upload", "router", "decoy", "name", "made-up", "hidden", "own-dns", "calls", "many", "mail", "report"]
+    kind: Literal["malware", "attack", "address", "login", "dhcp", "air", "scan", "access", "upload", "router", "decoy", "name", "made-up", "hidden", "own-dns", "calls", "many", "mail", "opened", "report"]
     who: str | None = None                 # the MAC or the address of a device; without it, everybody
     what: str | None = Field(None, max_length=200)         # the number of a rule, the name of a list, a device: what the finding is about
     note: str | None = Field(None, max_length=200)
@@ -611,6 +611,10 @@ class Detection(Strict):
     # the same port at many addresses, one that brings mail to many servers itself. Nothing of
     # that is kept but what was found.
     connections: bool = False
+    # Networks whose devices are asked once a week which ports they offer. A port that was not
+    # open the last time is told. The router only connects and hangs up again, at some hundred
+    # ports; still, leave out networks with machines that must not be disturbed.
+    ports: list[str] = Field([], max_length=200)
     # A device with a finding that is sure is isolated by itself, for so many hours. It may be
     # the wrong one, so first say here who never is, best also the device you look at this with.
     isolate: Literal["off", "sure"] = "off"
@@ -1256,6 +1260,9 @@ class Site(Strict):
         for n in self.mdns_reflector:
             if n not in nets:
                 raise ValueError(f"mdns_reflector: unknown network {n!r}")
+        for n in self.detection.ports:
+            if n not in {x.name for x in self.networks}:
+                raise ValueError(f"detection.ports: unknown network {n!r}")
         for n in self.history.names:
             if n not in nets:
                 raise ValueError(f"history.names: unknown network {n!r}")

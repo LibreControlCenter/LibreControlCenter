@@ -1568,6 +1568,32 @@ i=0; for n in "lan 10 10.77.10" "lan 10 10.77.10" "things 20 10.77.20"; do set -
 done"""
 
 
+def test_which_ports_are_open(home):
+    """A device is asked which ports it offers, and the one that is new is found. What is no device says so."""
+    r, mac = home.router, "02:66:00:00:00:11"
+    home.api("PUT", "/sections/detection", {"ports": ["lan"]})
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
+    r.ssh(BESIDE)
+    r.ssh("ip netns exec k1 ping -c 2 -W 3 10.77.10.1")
+
+    def until(what, seconds: float = 60):
+        end = time.time() + seconds
+        while not (got := what()) and time.time() < end:
+            time.sleep(1)
+        return got
+    # By itself first: the controller asks whoever is there.
+    ports = lambda: {x["mac"]: [p["port"] for p in x["open"]] for x in home.api("GET", "/ports")["list"]}      # noqa: E731
+    assert until(lambda: ports().get(mac) == [80]), (ports(), r.ssh("logread | tail -20", check=False), home.api("GET", "/live")["clients"])
+    began = time.time()
+    r.ssh("ip netns exec k1 uhttpd -p 10.77.10.31:23 -p 10.77.10.31:8080 -h /tmp/k1 </dev/null >/dev/null 2>&1; ip netns exec k1 nft 'add table inet x; add chain inet x i { type filter hook input priority 0; }; add rule inet x i tcp dport 443 drop'")
+    assert home.api("POST", f"/ports/{mac}") == {"mac": mac, "answered": True, "open": [23, 80, 8080]}
+    assert time.time() - began < 30
+    got = {f["subject"]: f["severity"] for f in home.api("GET", "/findings")["list"] if f["kind"] == "opened"}
+    assert got == {"23": "likely", "8080": "look"} and any("offers a port that was closed before: 23" in e["text"] for e in home.api("GET", "/events")), got
+    assert "02:66:00:00:00:13" not in ports()                 # its network is not looked at
+
+
 def test_isolated(home):
     """Nobody hears from it any more, an open connection included; the others notice nothing; and it is over when somebody says so, or by itself."""
     r, mac, phone = home.router, "02:66:00:00:00:11", "02:00:00:00:00:77"

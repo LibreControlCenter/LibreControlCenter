@@ -21,6 +21,7 @@ replaced.
 | How much a client used, by the hour | no | 90 days | "Data retention" |
 | Dangerous names a device looked up, and nothing else of what it looked up | no | 90 days | `detection.names` |
 | Addresses a device called like clockwork, tried in numbers or brought mail to, and nothing else of its connections | no | 90 days | `detection.connections` |
+| Which ports a device offers | no, per network | 90 days after the last look; until it is switched off | `detection.ports` |
 | That a device was isolated, and by whom | when it happens | 90 days | "Data retention" |
 | Which names it looked up | no, per network | 90 days | "Data retention" |
 | What happened: new, came, went, blocked | yes | 90 days | "Data retention", "What to report" |

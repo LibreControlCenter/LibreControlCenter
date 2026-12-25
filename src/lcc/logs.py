@@ -209,6 +209,16 @@ class Logs:
         findings.book(site, store, [h])
         return findings.numbered(store, events)
 
+    def opened(self, site: Site, store: Store, hits: list[dict], now: float) -> list[dict]:
+        """What doors.py found: only what is new is told."""
+        events = []
+        for h in hits:
+            if h["more"].get("new") and not findings.fine(site, h) and self._attacks.new(site, h["whose"], f"port {h['subject']}", now):
+                bad = h["severity"] == "likely"
+                events.append(store.event("attack", f"{h['who']} offers a port that was closed before: {h['subject']}", "bad" if bad else "info", h["whose"], now, ip=h["ip"], port=h["more"]["port"]) | {"hit": h})
+        findings.book(site, store, hits)
+        return findings.numbered(store, events)
+
     @staticmethod
     def _wrongs(site: Site, device: str, ip: str, by_ip: dict[str, dict], at: float) -> dict:
         return findings.login(device, ip, by_ip.get(ip), ip in by_ip or attacks._ours(site, ip), at)

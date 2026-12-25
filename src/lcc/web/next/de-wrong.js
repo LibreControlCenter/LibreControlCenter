@@ -768,6 +768,14 @@ export const WRONG = [
   ],
   ["decoy {0} is in none of the networks", "Köder {0} liegt in keinem der Netze"],
   ["this device is never isolated: {0}", "dieses Gerät wird nie isoliert: {0}"],
+  ["detection.ports: unknown network {0}", "detection.ports: unbekanntes Netz {0}"],
+  ["detection: no network is named in `ports`", "detection: in `ports` steht kein Netz"],
+  [
+    "{0} is not there, or not in a network that is looked at",
+    "{0} ist nicht da oder nicht in einem Netz, das angesehen wird",
+  ],
+  ["{0} cannot look which ports are open: {1}", "{0} kann nicht nachsehen, welche Ports offen sind: {1}"],
+  ["{0} is no month, like 2026-12", "{0} ist kein Monat, wie 2026-12"],
   ["too many are isolated already", "es sind schon zu viele isoliert"],
   ["{0} is not isolated", "{0} ist nicht isoliert"],
   [
