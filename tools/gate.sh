@@ -52,7 +52,7 @@ trap 'kill $(jobs -p) 2>/dev/null || true; rm -rf "$work"' EXIT
 git archive HEAD | tar x -C "$work"
 export LCC_GATE=1 PYTHONPATH=$work/src PYTHONDONTWRITEBYTECODE=1
 
-check() { (cd "$work" && "$PYTHON" -m pytest -q -rs -p no:cacheprovider "$@"); }
+check() { (cd "$work" && "$PYTHON" -m pytest -q -rfEs -p no:cacheprovider "$@"); }
 part() {
   case $1 in
     tests)

@@ -257,6 +257,7 @@ def remember(store, site: Site) -> None:
         store.event("attack", attacks.words(f), "bad", f["mac"], now - ago, sid=f["sid"], ip=f["ip"], other=f["other"])
     if site.name == NAME:
         suspects(store, site, now)
+        learned(store, now)
     for ago, kind, text, level, who in [
             (9.4 * day, "applied", f"Changes are on {gw}", "good", None), (6.2 * day, "line", "The internet is gone", "bad", None),
             (6.2 * day - 1500, "line", "The internet is back after 25 min", "good", None),
@@ -273,6 +274,13 @@ def remember(store, site: Site) -> None:
     store.note(f"told:{gw}", "25.12.7")
     store.note("watching", "1")
     store.note("counting", "1")
+
+
+def learned(store, now: float) -> None:
+    """One device that is done, one that is still watched."""
+    one = lambda name, ago, names, doors, to, inside: {"name": name, "since": int(now - ago * 86400), "until": int(now + (14 - ago) * 86400), "done": ago >= 14, "names": names, "doors": doors, "to": to, "inside": inside, "much": False, "own": False}   # noqa: E731
+    mac = next(c[0] for c in CLIENTS if c[5] == "thermostat")
+    store.note("learning", json.dumps({mac: one("thermostat", 14.2, ["api.warm.example", "time.warm.example", "update.warm.example"], ["tcp 443", "tcp 8883"], ["udp 198.51.100.7 123"], ["tcp 192.168.10.10 1883"])}))
 
 
 def apps() -> list[str]:

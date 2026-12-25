@@ -170,6 +170,14 @@ that is known, what else it can be, and what to do:
 Below that stands what is looked for, and whether it works. "Test the detection" tries it with a
 harmless request. What is looked for is chosen under "Blocked", "Detection".
 
+### A camera or a plug should reach only what it needs
+
+Its page, "Only what it needs", "Watch it for 14 days". It is noted which names it looks up and
+whom it reaches. After that the same page lists what it needed: "Take these rules", "Apply", and
+everything else is refused to it. What it does only once a year is not in the list, so if
+something stops working later, allow that at its rules. "Dangerous names" and "Connections" have
+to be on under "Blocked", "Detection".
+
 ### "Malware traffic" or "Attack on" in the log
 
 The router found something it knows, under "Blocked", "Known attacks". Tap it to see

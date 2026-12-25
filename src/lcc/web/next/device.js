@@ -13,6 +13,7 @@ import {
   html,
   iconFor,
   items,
+  may,
   netName,
   nick,
   over,
@@ -26,6 +27,7 @@ import {
   bytes,
 } from "./base.js";
 import { WayOut, wayWords } from "./exits.js";
+import { Learn, learnWords, useLearned } from "./learn.js";
 import { Limits, limitWords, outOfTime } from "./limits.js";
 import { asIs, ipOf, liveOf, netOf } from "./map.js";
 import { list, off, reach } from "./net.js";
@@ -246,6 +248,7 @@ export function Device({ c, open }) {
     fwd = items("redirects").filter((r) => list(r.dest_ip).includes(at)),
     k = mine.length + fwd.length;
   const macs = [c.mac, ...(c.macs || [])].map((m) => m.toLowerCase()),
+    [learned, relearn] = useLearned(macs),
     groups = items("groups").filter((g) => g.members.includes(c.name)),
     theirs = groups.flatMap((g) =>
       items("rules")
@@ -358,6 +361,14 @@ export function Device({ c, open }) {
                 c: col,
                 says: answerWords(at),
                 body: () => html`<${Answers} who=${at} />`,
+              },
+              may("everything") && {
+                id: "learn",
+                label: tr("Only what it needs"),
+                icon: "eye",
+                c: col,
+                says: learnWords(learned),
+                body: () => html`<${Learn} c=${c} x=${learned} again=${relearn} />`,
               },
               store.doc.exits && {
                 id: "way",

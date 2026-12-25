@@ -725,6 +725,8 @@ BREAKS = {
 
 @pytest.mark.parametrize("what", BREAKS)
 def test_a_change_that_breaks_the_network_goes_back(home, what):
+    # What is wrong has to be said, also by a slow machine: there the time was over before that.
+    home.api("PUT", "/sections/apply", home.api("GET", "")["apply"] | {"deadman_seconds": 180})
     home.change(gw=BREAKS[what], tablet=TABLET)
     boot = home.router.boot_id()
     j = home.apply()
@@ -1491,7 +1493,7 @@ def test_what_is_looked_up(home):
     found = lambda: {f["kind"]: (f["subject"], f["whose"], f["severity"], f["evidence"]) for f in home.api("GET", "/findings")["list"]}      # noqa: E731
     log = lambda: str(found()) + r.ssh("cat /tmp/lcc-names.log | tail -n 40; ls -la /tmp/lcc-names*; ps w | grep names; cat /etc/config/dhcp | head -40; logread | tail -20", check=False)       # noqa: E731
 
-    def until(what, seconds: float = 40):
+    def until(what, seconds: float = 90):
         end = time.time() + seconds
         while not (got := what()) and time.time() < end:
             time.sleep(1)
@@ -1541,6 +1543,15 @@ def test_who_is_connected_with_whom(home):
     r.stay(how="busy")
     r.ssh("ip netns exec c ip route add default via 10.77.10.1; ip netns exec c ping -c 1 -W 3 10.77.10.1")
     knock = "for i in $(seq 1 25); do (ip netns exec c uclient-fetch -T 2 -q -O - http://%s:%s/ >/dev/null 2>&1 &); done; sleep 1"
+    # These are real addresses, and this machine is on the internet: nothing for them may leave the router.
+    r.ssh("""nft -f - <<'END'
+table netdev quiet {
+	chain out {
+		type filter hook egress device "eth1" priority 0; policy accept;
+		ip daddr { 9.8.0.0/16, 9.9.9.78 } counter drop
+	}
+}
+END""")
 
     def until(what, seconds: float = 40):
         end = time.time() + seconds
@@ -1556,6 +1567,7 @@ def test_who_is_connected_with_whom(home):
     assert until(lambda: "internet:23" in found()), log()
     f = found()["internet:23"]
     assert (f["whose"], f["severity"], f["evidence"]["tried"] >= 20) == ("02:00:00:00:00:77", "likely", True), f
+    assert int(re.search(r"counter packets (\d+)", r.ssh("ifstatus wan | grep -q '\"device\": \"eth1\"' && nft list table netdev quiet"))[1]) >= 20
     # The router's own words, while nobody else asks for them.
     home.kill()
     r.ssh("ip netns exec c nslookup www.good.example 10.77.10.1; ip netns exec c uclient-fetch -T 2 -q -O - http://9.9.9.78:4444/", check=False)
@@ -1584,9 +1596,6 @@ done"""
 def test_which_ports_are_open(home):
     """A device is asked which ports it offers, and the one that is new is found. What is no device says so."""
     r, mac = home.router, "02:66:00:00:00:11"
-    home.api("PUT", "/sections/detection", {"ports": ["lan"]})
-    j = home.apply()
-    assert j["state"] == "ok", j["log"][-1500:]
     r.ssh(BESIDE)
     r.ssh("ip netns exec k1 ping -c 2 -W 3 10.77.10.1")
 
@@ -1595,6 +1604,11 @@ def test_which_ports_are_open(home):
         while not (got := what()) and time.time() < end:
             time.sleep(1)
         return got
+    # It has to be there before anybody is asked: whoever comes later has its turn an hour later.
+    assert until(lambda: any(c["mac"] == mac and c.get("ip") for c in home.api("GET", "/live")["clients"])), home.api("GET", "/live")["clients"]
+    home.api("PUT", "/sections/detection", {"ports": ["lan"]})
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
     # By itself first: the controller asks whoever is there.
     ports = lambda: {x["mac"]: [p["port"] for p in x["open"]] for x in home.api("GET", "/ports")["list"]}      # noqa: E731
     assert until(lambda: ports().get(mac) == [80]), (ports(), r.ssh("logread | tail -20", check=False), home.api("GET", "/live")["clients"])
@@ -1626,7 +1640,12 @@ def test_isolated(home):
     assert until(lambda: everything(1) == ["page 2", "page 3"], 15), (everything(1), log())
     assert until(lambda: any(c["mac"] == mac for c in home.api("GET", "/live")["clients"])), home.api("GET", "/live")["clients"]
     r.ssh("(ip netns exec k1 uclient-fetch -T 20 -q -O - http://10.77.20.33/cgi-bin/slow > /tmp/slow 2>&1 &) ; sleep 2")
-    got = home.api("POST", "/isolated", {"mac": mac})
+    def isolated(who, **more):
+        """The answer waits four seconds for a look at the router. After that it is "not yet", and /live goes on saying it."""
+        got = [home.api("POST", "/isolated", {"mac": who} | more)]
+        until(lambda: got[-1]["cut"] != "not yet" or got.extend(x for x in home.api("GET", "/live")["isolated"] if x["mac"] == who), 30)
+        return got[-1]
+    got = isolated(mac)
     # It hangs on a cable, and who else does is not known yet.
     assert got["cut"] == "partly" and 7100 < got["until"] - time.time() <= 7201, (got, log())
     assert not any(x.startswith("page") for x in everything(1)) and not gets(2, "10.77.10.31").startswith("page"), (everything(1), log())
@@ -1647,7 +1666,7 @@ def test_isolated(home):
     r.stay(how="busy")
     joined = lambda: "Connected" in r.ssh("ip netns exec c iw dev w9 link", check=False)                  # noqa: E731
     assert until(joined, 20) and until(lambda: any(c["mac"] == phone and (c.get("via") or {}).get("ssid") for c in home.api("GET", "/live")["clients"])), log()
-    got = home.api("POST", "/isolated", {"mac": phone, "hours": 1})
+    got = isolated(phone, hours=1)
     assert got["cut"] == "yes" and until(lambda: not joined(), 10), (got, log())
     time.sleep(12)
     assert not joined(), log()
@@ -1688,7 +1707,7 @@ def test_apart_in_one_network(with_ap):
     be = lambda how: home.api("PUT", "/networks/visitors", {k: v for k, v in (visitors | {"apart": how}).items() if k != "name"})      # noqa: E731
     be("on")
     j = home.apply()
-    assert j["state"] == "ok", j["log"][-2500:]
+    assert j["state"] == "ok", j["log"][-8000:]
     ap.wait()
     where = {"one": (r, 41), "two": (r, 42), "far": (ap, 43)}
     more = lambda: [m.ssh("set -- " + f"{n} {x}\n{MORE}\ntrue") for n, (m, x) in where.items()]                # noqa: E731

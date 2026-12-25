@@ -63,6 +63,43 @@ def test_what_it_did_and_nothing_else(world):
     assert [r.id for r in load_site(world.folder).firewall.rules] == [r.id for r in site.firewall.rules]
 
 
+def test_only_its_own_rules_go(world):
+    """`cam` must not take those of `cam-2`, and the first rule there may be one that goes."""
+    world.poll(asked=["api.example.com"], flows=["tcp 9.9.9.77 443", "udp 9.9.9.78 9999"], named=["9.9.9.77"])
+    ident = world.rules()["ops"][0]["key"].removesuffix("_names_tcp")
+    other = next(c for c in world.site.clients if c.name != world.c.name)
+    edit_site(world.folder, lambda d: sitedoc.apply(d, world.rules()["ops"]))
+    beside = {"name": "of another one", "src": other.network, "src_mac": f"@{other.name}", "dest": "*", "proto": "all", "target": "REJECT"}
+    edit_site(world.folder, lambda d: sitedoc.apply(d, [{"op": "put", "collection": "rules", "key": f"{ident}_2_rest", "value": beside}]))
+    x = learn.noted(world.store)[world.mac] | {"names": [], "doors": []}                 # this time without a name
+    ops = learn.proposal(load_site(world.folder), world.mac, x)["ops"]
+    assert [o["key"] for o in ops if o["op"] == "remove"] == [f"{ident}_1", f"{ident}_names_tcp", f"{ident}_rest"]
+    edit_site(world.folder, lambda d: sitedoc.apply(d, ops))
+    ids = [r.id for r in load_site(world.folder).firewall.rules]
+    assert ids[:2] == [f"{ident}_1", f"{ident}_rest"] and f"{ident}_2_rest" in ids and f"{ident}_names_tcp" not in ids
+
+
+def test_the_notes_go_once_the_rules_are_on_the_router(world):
+    gw = next(d.name for d in world.site.devices if d.is_gateway)
+    world.poll(asked=["api.example.com"], flows=["tcp 9.9.9.77 443", "udp 9.9.9.78 9999"], named=["9.9.9.77"])
+    ops = world.rules()["ops"]
+    edit_site(world.folder, lambda d: sitedoc.apply(d, ops))
+    site, there = load_site(world.folder), lambda: list(learn.noted(world.store))
+    learn.settled(site, world.store, [gw])
+    assert there() == [world.mac]                             # it is still watched
+    world.poll(14 * DAY)
+    learn.settled(world.site, world.store, [gw])              # an apply without its rules
+    learn.settled(site, world.store, ["another"])             # or not to the router
+    assert there() == [world.mac] and not world.rules()["taken"]
+    assert learn.proposal(site, world.mac, learn.noted(world.store)[world.mac])["taken"]
+    # Somebody has changed one of them: what was seen may still be wanted.
+    edit_site(world.folder, lambda d: sitedoc.apply(d, [{**ops[0], "value": ops[0]["value"] | {"dest_port": ["8443"]}}]))
+    learn.settled(load_site(world.folder), world.store, [gw])
+    assert there() == [world.mac]
+    learn.settled(site, world.store, [gw])
+    assert there() == []
+
+
 def test_a_name_that_was_known_only_later(world):
     world.poll(flows=["tcp 9.9.9.77 8883"])
     assert learn.noted(world.store)[world.mac]["to"] == ["tcp 9.9.9.77 8883"]
