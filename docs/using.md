@@ -175,7 +175,7 @@ advertisement. Again and again it is a program on the device: treat it like malw
 
 Whoever fails to log in to the router three times is on the threat blocking's own list for
 24 hours. It only counts on the internet side: a device of yours still gets to the router.
-You get a message about it instead ("Failed logins"), and can ban the device.
+You get a message about it instead ("Logins"), and can ban the device.
 
 ### The controller itself is off
 

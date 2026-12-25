@@ -916,6 +916,15 @@ def test_a_cable_too_many_and_a_foreign_dhcp_server(home):
             time.sleep(2)
             stopped = [e["text"] for e in home.api("GET", "/events?limit=50") if "was stopped at gw, oth" in e["text"]]
         assert stopped and "02:66:00:00:00:01" in stopped[0], (stopped, sh("logread | grep foreign | tail -3; nft list table bridge lcc", check=False))
+        # The same one says that the router's address is its own: the router hears it, tells, and everybody still finds the real one.
+        sh("ip netns exec other ip addr add %s.1/32 dev othc; ip netns exec other ping -c 3 -W 1 -I %s.1 %s.99" % ((vm.LAN,) * 3), check=False)
+        end, told = time.time() + 30, []
+        while time.time() < end and not told:
+            time.sleep(2)
+            told = [e["text"] for e in home.api("GET", "/events?limit=50") if "pretends to be the router" in e["text"]]
+        assert told == ["Somebody pretends to be the router in lan and was stopped at gw: 02:66:00:00:00:01"], (told, sh("logread | grep 'foreign router' | tail -3; nft list table bridge lcc", check=False))
+        assert home.probe() == FINE, home.router.why
+        sh("ip netns exec other ip addr del %s.1/32 dev othc" % vm.LAN)
         # The other one goes first: while it answers, whoever comes in gets a wrong address, and the apply goes back.
         home.api("PUT", "/sections/firewall", {k: v for k, v in home.api("GET", "")["firewall"].items() if k != "only_our_dhcp"})
         sh("kill $(cat /tmp/other.pid)")

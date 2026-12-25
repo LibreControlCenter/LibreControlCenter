@@ -92,7 +92,7 @@ class Told:
         self._last: dict[tuple[str, str, int | str], float] = {}
         self._lock = threading.Lock()
 
-    def _new(self, site: Site, ip: str, what: int | str, now: float) -> bool:
+    def new(self, site: Site, ip: str, what: int | str, now: float) -> bool:
         key = (site.id, ip, what)
         with self._lock:
             self._last = {k: t for k, t in self._last.items() if t > now - AGAIN}
@@ -102,15 +102,28 @@ class Told:
         return True
 
     def listed(self, site: Site, store: Store, p: dict, name: str, now: float) -> dict | None:
-        if not self._new(site, p["src"], name, now):
+        if not self.new(site, p["src"], name, now):
             return None
         return store.event("attack", f"{p['who'] or p['src']} wanted to reach {p['dst']}, which is on the blocklist {name}, and was stopped",
                            "bad", p["mac"] or None, now, ip=p["src"], other=p["dst"], list=name)
 
     def tell(self, site: Site, store: Store, f: dict, now: float) -> dict | None:
-        if not self._new(site, f["ip"], f["sid"], now):
+        if not self.new(site, f["ip"], f["sid"], now):
             return None
         return store.event("attack", words(f), "bad", f["mac"], now, sid=f["sid"], ip=f["ip"], other=f["other"])
+
+    def scans(self, site: Site, store: Store, p: dict, h: dict, now: float) -> dict | None:
+        if not self.new(site, p["src"], "scan", now):
+            return None
+        who = p["who"] or p["src"]
+        said = f"{who} tries many addresses in the other networks and is refused" if h["subject"] == "addresses" else f"{who} tries many ports at {p['whom'] or p['dst']} and is refused"
+        return store.event("attack", said, "bad", p["mac"] or None, now, ip=p["src"], other=p["dst"])
+
+    def router(self, site: Site, store: Store, device: str, p: dict, now: float) -> dict | None:
+        """Somebody says that the router's address is their own, and gets what is for the router."""
+        if not self.new(site, p["mac"], "router", now):
+            return None
+        return store.event("attack", f"Somebody pretends to be the router in {p['from']} and was stopped at {device}: {p['who'] or p['mac']}", "bad", p["mac"], now, ip=p["src"])
 
     def agreed(self, site: Site, store: Store, f: dict, now: float) -> dict:
         """What two detectors say is told in any case, whoever else makes noise."""

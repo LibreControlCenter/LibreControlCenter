@@ -42,7 +42,7 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import Field, field_validator
 from ruamel.yaml import YAML
 
-from .access import ROLES, Person, address, private
+from .access import ROLES, Person, address, hello, private
 from .model import Strict
 
 COOKIE, WAIT, MANY = "lcc-login", 600, 1000
@@ -387,6 +387,7 @@ def add(app: FastAPI, ctl: Any) -> None:
             raise HTTPException(401, "That login is over. Sign in again.")
         who = request.state.user = Person(got["in"], {})   # for the record
         out = acc.company_session(who, c.s.hours)
+        hello(ctl, str(who), request)
         r = JSONResponse({k: out[k] for k in ("token", "until")})
         r.delete_cookie(COOKIE, path="/")
         return r

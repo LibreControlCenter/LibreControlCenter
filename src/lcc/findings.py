@@ -1,7 +1,7 @@
 """What the detectors found, in one place: at which device, what, how sure that
 is, since when and how often.
 
-A detector hands over a hit (`snort`, `address`, `login`, `dhcp`, `air`) and
+A detector hands over a hit (`snort`, `address`, `login`, `scan` and so on) and
 `book` makes one finding of all that are the same. Every hit is counted, also
 those nobody gets a message about any more.
 
@@ -26,7 +26,8 @@ APART = {"snort", "addresses", "names", "connections", "probing"}
 AGREE = 3600
 OTHERS = 5                                 # addresses at the other end that are kept
 # MITRE ATT&CK, for whoever sorts by it.
-TECHNIQUE = {"malware": "T1071", "address": "T1071", "attack": "T1190", "login": "T1110", "dhcp": "T1557.003", "air": "T1557.004"}
+TECHNIQUE = {"malware": "T1071", "address": "T1071", "attack": "T1190", "login": "T1110", "dhcp": "T1557.003", "air": "T1557.004",
+             "scan": "T1046", "access": "T1078", "upload": "T1048", "router": "T1557.002"}
 
 
 def _hit(kind: str, family: str, subject: Any, severity: str, at: float, role: str, mac: str | None, ip: str, who: str, other: str = "", **more: Any) -> dict:
@@ -59,6 +60,25 @@ def dhcp(network: str, ip: str, mac: str | None, who: str, at: float) -> dict:
 
 def air(ssid: str, bssid: str, device: str, at: float) -> dict:
     return _hit("air", "others", ssid, "likely", at, "stranger", bssid, "", ssid, heard_by=device)
+
+
+def scan(p: dict, what: str, n: int, at: float) -> dict:
+    """`what`: "addresses" or "ports"."""
+    return _hit("scan", "probing", what, "likely", at, "suspect", p["mac"], p["src"], p["who"] or p["src"], p["dst"], tried=n)
+
+
+def access(device: str, ip: str, client: dict | None, key: str | None, sure_of_it: bool, at: float) -> dict:
+    """A login that worked, from where there was none before. `key`: its name, None for a password."""
+    c = client or {}
+    return _hit("access", "logins", device, "look" if sure_of_it else "likely", at, "suspect", c.get("mac"), ip, c.get("name") or c.get("hostname") or ip, key=key)
+
+
+def upload(mac: str, who: str, sent: int, most: int, at: float) -> dict:
+    return _hit("upload", "others", "upload", "look", at, "suspect", mac, "", who, sent=sent, most=most)
+
+
+def router(network: str, p: dict, at: float) -> dict:
+    return _hit("router", "others", network, "likely", at, "suspect", p["mac"], p["src"], p["who"] or p["mac"])
 
 
 def fine(site: Site, f: dict) -> bool:
@@ -108,6 +128,9 @@ def _agree(site: Site, store: Store, f: dict) -> dict | None:
     if f["test"] or f["role"] != "suspect" or f["family"] not in APART or f["severity"] == "look" or fine(site, f):
         return None
     for o in store.findings("whose = ? and role = 'suspect' and state = 'open' and test = 0 and last between ? and ?", (f["whose"], f["last"] - AGREE, f["last"] + AGREE)):
+        # A program that shows what is in the network tries many doors, and Snort finds some of what it sends: only malware counts beside that.
+        if "probing" in (o["family"], f["family"]) and "malware" not in (o["kind"], f["kind"]):
+            continue
         if o["family"] in APART and o["family"] != f["family"] and o["severity"] != "look" and not fine(site, o):
             fresh = "sure" not in (f["severity"], o["severity"])
             for x in (f, o):

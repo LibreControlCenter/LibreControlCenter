@@ -14,11 +14,11 @@ import time
 from collections import Counter
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterable, Iterator
 
 from fastapi import FastAPI
 
-from . import attacks, findings, said
+from . import attacks, detect, findings, said
 from .load import load_site
 from .model import Site
 from .store import Store
@@ -28,9 +28,11 @@ PACKET = re.compile(r"^(?:kernel: )?(?:\[\s*\d+\.\d+\] )?(?P<why>.*?)\s*IN=(?P<i
                     r"SRC=(?P<src>\S+) DST=(?P<dst>\S+) .*?PROTO=(?P<proto>\S+)(?: SPT=(?P<sport>\d+) DPT=(?P<dport>\d+))?")
 ZONE = re.compile(r"^(reject|drop) (\S+) (in|out|forward):$")
 BANIP = re.compile(r"^banIP/([\w.-]+)/(\w+)(?:/([\w.-]+))?:$")
+# The kernel says it another way when it is about ARP.
+ARP = re.compile(r"^(?:kernel: )?(?:\[\s*\d+\.\d+\] )?(?P<why>lcc foreign router:)\s*IN=(?P<in>\S*) .*?\bMACSRC=(?P<mac>\S+) IPSRC=(?P<src>\S+) MACDST=\S+ IPDST=(?P<dst>\S+)")
 OWN = {"lcc banned:": ("Banned device", "drop"), "lcc waiting:": ("Waiting to be let in", "drop"),
        "lcc paused:": ("Paused", "reject"), "lcc time used up:": ("Time used up", "reject"),
-       "lcc ha blocked:": ("Blocked by Home Assistant", "reject"), "lcc foreign DHCP:": ("Foreign DHCP server", "drop")}
+       "lcc ha blocked:": ("Blocked by Home Assistant", "reject"), "lcc foreign DHCP:": ("Foreign DHCP server", "drop"), "lcc foreign router:": ("Pretends to be the router", "drop")}
 PROTO = {"1": "icmp", "2": "igmp", "58": "icmpv6"}
 # Somebody at the door of a device who did not get in: dropbear and LuCI. Who says
 # no name only looked whether there is a door.
@@ -41,12 +43,16 @@ TOGETHER = 3600                           # seconds between two of the same that
 
 def packet(site: Site, text: str) -> dict | None:
     """A line of the firewall as its parts, or None for any other line."""
+    if a := ARP.match(text):
+        net = next((n.name for n in site.networks if n.router_ip == a["src"]), a["in"])
+        return {"why": a["why"], "known": True, "rule": "Pretends to be the router", "act": "drop", "from": net, "to": net, "src": a["src"], "sport": 0, "dst": a["dst"], "dport": 0,
+                "proto": "arp", "mac": a["mac"].lower()}
     m = PACKET.match(text)
     if not m:
         return None
     why, raw = m["why"], (m["mac"] or "").split(":")
     rules = {_prefix(r): r for r in [*site.firewall.redirects, *site.firewall.rules]}
-    rule, act = "", "drop"
+    rule, act, known = "", "drop", True
     if z := ZONE.match(why):
         act = z[1]
     elif b := BANIP.match(why):
@@ -58,8 +64,8 @@ def packet(site: Site, text: str) -> dict | None:
     elif why.startswith("dns_tls_"):
         rule, act = "DNS over TLS", "reject"
     else:
-        rule = why.rstrip(": ")
-    return {"why": why, "rule": rule, "act": act, "from": _net(site, m["in"]), "to": _net(site, m["out"]) or "router",
+        rule, known = why.rstrip(": "), False         # a rule that is gone, or somebody else's: what became of the packet it does not say
+    return {"why": why, "known": known, "rule": rule, "act": act, "from": _net(site, m["in"]), "to": _net(site, m["out"]) or "router",
             "src": m["src"], "sport": int(m["sport"] or 0), "dst": m["dst"], "dport": int(m["dport"] or 0),
             "proto": PROTO.get(m["proto"], m["proto"].lower()), "mac": ":".join(raw[6:12]).lower() if len(raw) >= 12 else ""}
 
@@ -88,7 +94,8 @@ class Logs:
     def __init__(self) -> None:
         self._wrong: dict[tuple[str, str, str], list[float]] = {}
         self._told: dict[tuple[str, str, str], float] = {}
-        self._attacks = attacks.Told()
+        self._attacks, self._scans = attacks.Told(), detect.Scans()
+        self.own = ""                                  # the fingerprint of the controller's key (own_key)
         self._trials: dict[str, tuple[float, dict[str, float]]] = {}     # site → until when, address of a test client → when it was found (trial.py)
         self._lock = threading.Lock()
 
@@ -105,12 +112,13 @@ class Logs:
     def seen(self, site: str, ip: str) -> float | None:
         return self._trials[site][1].get(ip) if site in self._trials else None
 
-    def take(self, site: Site, store: Store, device: str, got: dict, clients: list[dict], uptime: float | None, now: float) -> list[dict]:
-        """What one poll brought from one device. Returns events: who tried to get in."""
+    def take(self, site: Site, store: Store, device: str, got: dict, clients: list[dict], uptime: float | None, now: float, macs: Iterable[str] = ()) -> list[dict]:
+        """What one poll brought from one device. Returns events: who tried to
+        get in. `macs`: those of our own devices."""
         by_ip = {c["ip"]: c for c in clients if c.get("ip")}
         by_mac = {c["mac"]: c for c in clients}
         name = lambda c: (c or {}).get("name") or (c or {}).get("hostname") or ""      # noqa: E731
-        lines, packets, events, hits, last = [], [], [], [], None
+        lines, packets, events, hits, last, wrong = [], [], [], [], None, set()
         # A device whose clock is wrong would write into another time, and nothing would be told any more.
         off = now - got["clock"] if got.get("clock") else 0
         off = off if abs(off) > 30 else 0
@@ -133,6 +141,15 @@ class Logs:
                     hits.append(h := findings.dhcp(p["from"], p["src"], p["mac"], p["who"], at))
                     if at > now - WITHIN and not findings.fine(site, h) and (e := self._stopped(site, store, device, p, now)):
                         events.append(e)
+                # One of ours that takes over for the router, or gives back, is nobody foreign.
+                if p["proto"] == "arp" and p["mac"] not in macs:
+                    hits.append(h := findings.router(p["from"], p, at))
+                    if at > now - WITHIN and not findings.fine(site, h) and (e := self._attacks.router(site, store, device, p, now)):
+                        events.append(e)
+                if h := self._scans.add(site, p, at):
+                    hits.append(h)
+                    if at > now - WITHIN and not findings.fine(site, h) and (e := self._attacks.scans(site, store, p, h, now)):
+                        events.append(e)
                 if name_of := attacks.on_a_list(p):
                     hits.append(h := findings.address(p, name_of, at))
                     if at > now - WITHIN and not findings.fine(site, h) and (e := self._attacks.listed(site, store, p, name_of, now)):
@@ -140,10 +157,18 @@ class Logs:
                 continue
             what, _, rest = text.partition(": ")
             lines.append((int(at), device, priority & 7, *((re.sub(r"\[\d+\]$", "", what), rest) if rest and " " not in what else ("", text))))
-            if (w := WRONG.match(text)) and at > now - WITHIN and self._many(site, device, w[1], now):
-                hits.append(h := findings.login(device, w[1], by_ip.get(w[1]), w[1] in by_ip or attacks._ours(site, w[1]), at))
-                if not findings.fine(site, h) and (e := self._door(site, store, device, w[1], now)):
-                    events.append(e)
+            if (w := WRONG.match(text)) and at > now - WITHIN:
+                wrong.add(w[1])
+                if self._many(site, device, w[1], now):
+                    wrong.discard(w[1])
+                    hits.append(h := self._wrongs(site, device, w[1], by_ip, at))
+                    if not findings.fine(site, h) and (e := self._door(site, store, device, w[1], now)):
+                        events.append(e)
+            if (c := detect.came_in(text)) and detect.new_login(site, store, *c, by_ip, now):
+                e, h = self._first(site, store, device, *c, by_ip, at, now)
+                hits.append(h)
+                if at > now - WITHIN and not findings.fine(site, h):
+                    events.append(e())
             if a := attacks.finding(text):
                 a = attacks.sides(site, a, by_ip)
                 hits.append(h := findings.snort(a, at))
@@ -155,8 +180,28 @@ class Logs:
                 if at > now - WITHIN and not findings.fine(site, h) and (e := self._attacks.tell(site, store, a, now)):
                     events.append(e)
         store.log(lines, packets)
+        # Who waits long enough between two tries is not many within ten minutes, but within a day.
+        for ip, n in detect.slow(store, device, WRONG, now).items() if wrong else ():
+            if ip in wrong and n >= detect.SLOW:
+                hits.append(h := self._wrongs(site, device, ip, by_ip, now))
+                if not findings.fine(site, h) and self._attacks.new(site, ip, f"slow {device}", now):
+                    events.append(store.event("login", f"Failed logins at {device} from {ip}, {n} within a day", "bad", device, now, ip=ip))
         events += [self._attacks.agreed(site, store, f, now) for f in findings.book(site, store, hits) if f["last"] > now - WITHIN]
         return events
+
+    @staticmethod
+    def _wrongs(site: Site, device: str, ip: str, by_ip: dict[str, dict], at: float) -> dict:
+        return findings.login(device, ip, by_ip.get(ip), ip in by_ip or attacks._ours(site, ip), at)
+
+    def _first(self, site: Site, store: Store, device: str, how: str, ip: str, by_ip: dict[str, dict], at: float, now: float) -> tuple[Callable[[], dict], dict]:
+        """A login that worked, from somewhere new. A key that the site knows is worth a look, anything else more."""
+        keys = said.fingerprints(site.access.ssh_keys) | ({self.own: "LibreControlCenter"} if self.own else {})
+        key = None if how == "password" else keys.get(how) or how[:17]
+        h = findings.access(device, ip, by_ip.get(ip), key, how in keys, at)
+        words = (f"First login at {device} from {h['who']}, with a password" if key is None else
+                 f"First login at {device} from {h['who']}, with the key {key}" if how in keys else
+                 f"Login at {device} from {h['who']} with a key that this site does not know")
+        return lambda: store.event("login", words, "info" if how in keys else "bad", device, now, ip=ip), h
 
     def _stopped(self, site: Site, store: Store, device: str, p: dict, now: float) -> dict | None:
         """Somebody else's DHCP server, which the guard keeps away from everybody (render.guard_nft)."""
@@ -185,10 +230,10 @@ class Logs:
         return store.event("login", f"Failed logins at {device} from {ip}", "bad", device, now, ip=ip)
 
 
-def own_key(ctl: Any) -> str:
+def own_key(key: str | Path) -> str:
     """The controller's own login, as the devices write it down every minute."""
     try:
-        return next(iter(said.fingerprints([Path(str(ctl.cfg.ssh.key) + ".pub").read_text()])), "")
+        return next(iter(said.fingerprints([Path(f"{key}.pub").read_text()])), "")
     except (OSError, UnicodeDecodeError):
         return ""
 
@@ -291,5 +336,5 @@ def add(app: FastAPI, ctl: Any) -> None:
         s = site_of(site)
         until = until or int(time.time()) + 1
         since = since or until - max(60, min(seconds, 1100 * 86400))
-        out = story(s, ctl.store(site), ctl.monitor.live(site, s), ctl.monitor.snaps(site), since, until, q, device, source, show, max(1, min(limit, 1000)), own_key(ctl))
+        out = story(s, ctl.store(site), ctl.monitor.live(site, s), ctl.monitor.snaps(site), since, until, q, device, source, show, max(1, min(limit, 1000)), own_key(ctl.cfg.ssh.key))
         return out | {"days": s.history.log_days, "since": since, "until": until}

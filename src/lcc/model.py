@@ -563,7 +563,7 @@ class Intrusion(Strict):
 class Fine(Strict):
     """Something that was found and is meant to be like that here: it is still
     noted, but nobody is told and nothing is done about it."""
-    kind: Literal["malware", "attack", "address", "login", "dhcp", "air"]
+    kind: Literal["malware", "attack", "address", "login", "dhcp", "air", "scan", "access", "upload", "router"]
     who: str | None = None                 # the MAC or the address of a device; without it, everybody
     what: str | None = Field(None, max_length=200)         # the number of a rule, the name of a list, a device: what the finding is about
     note: str | None = Field(None, max_length=200)

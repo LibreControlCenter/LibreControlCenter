@@ -33,11 +33,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import air, health, limit
+from . import air, detect, findings, health, limit
 from .alerts import Watch
 from .checks import PROBE
 from .credentials import login_wlans, name_them, needs
-from .logs import Logs
+from .logs import Logs, own_key
 from .model import BUNDLE, Site
 from .render import MESH
 from .store import Store
@@ -115,6 +115,7 @@ class Monitor:
         self._poll = poll or (lambda site, name: ssh_poll(site, name, ssh, self._control, log=self._read.get((site.id, name), -1)))
         self._read: dict[tuple[str, str], int] = {}    # (site, device) → the last line of its log that is here
         self.logs = Logs()
+        self.logs.own = own_key(ssh.key)
         stores: dict[str, Store] = {}
         self.store = store or (lambda name: stores.setdefault(name, Store()))
         self.watch = watch or Watch()
@@ -189,8 +190,10 @@ class Monitor:
 
     def _log(self, name: str, site: Site, seen: dict, said: dict[str, dict], now: float) -> None:
         store = self.store(name)
+        with self._lock:
+            macs = {m for st in self.state.get(name, {}).values() if st.snap for m in _macs(st.snap)}
         for n, got in said.items():
-            events = self.logs.take(site, store, n, got, seen["clients"], (seen["devices"].get(n) or {}).get("uptime"), now)
+            events = self.logs.take(site, store, n, got, seen["clients"], (seen["devices"].get(n) or {}).get("uptime"), now, macs)
             store.note(f"log:{n}", str(got["last"]))
             self._read[site.id, n] = got["last"]
             if events:
@@ -210,6 +213,11 @@ class Monitor:
             store.forget_presence()
         if site.history.usage and snap.get("usage"):
             store.usage(now, {m: tuple(v) for m, v in snap["usage"].items() if m not in _macs(snap)})
+            # Once for each hour that is over.
+            hour = int(now // 3600 - 1) * 3600
+            if store.note("uploads") != str(hour):
+                store.note("uploads", str(hour))
+                findings.book(site, store, detect.uploads(store, hour))
         if site.history.names and snap.get("names"):
             by_ip = {c["ip"]: c for c in seen["clients"] if c.get("ip")}
             by_ip |= {n["ip"]: {"mac": n["mac"], "network": by_ip.get(n["ip"], {}).get("network")}

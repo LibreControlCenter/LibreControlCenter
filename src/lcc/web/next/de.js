@@ -731,7 +731,7 @@ export default {
   "expired": "abgelaufen",
   "External servers": "Externe Server",
   "failed": "fehlgeschlagen",
-  "Failed logins": "Fehlgeschlagene Anmeldungen",
+  Logins: "Anmeldungen",
   "Fast roaming": "Schnelles Roaming",
   "feed": "Liste",
   "feeds": "Listen",
@@ -1745,8 +1745,8 @@ export default {
   "Settled": "Entschieden",
   "Several sites gone on with": "Mehrere Standorte fortgesetzt",
   "Several sites stopped": "Mehrere Standorte angehalten",
-  "Several within 10 minutes, at a device or at this page":
-    "Mehrere binnen 10 Minuten, an einem Gerät oder dieser Seite",
+  "Several that failed, or the first one from somewhere new":
+    "Mehrere fehlgeschlagene, oder die erste von einem neuen Ort",
   "Shape the second line": "Zweite Leitung formen",
   "Shared secret": "Gemeinsames Geheimnis",
   "Show": "Zeigen",
@@ -2405,8 +2405,8 @@ export default {
   "Rule {0}": "Regel {0}",
   "Number of a rule": "Nummer einer Regel",
   "A number, like 24017.": "Eine Zahl, zum Beispiel 24017.",
-  "Found by the router, or on the way to a blocked address":
-    "Vom Router gefunden, oder auf dem Weg zu einer gesperrten Adresse",
+  "Found by the router, on the way to a blocked address, or trying one door after the other":
+    "Vom Router gefunden, auf dem Weg zu einer gesperrten Adresse oder beim Probieren einer Tür nach der anderen",
   "Keep ours": "Unseres behalten",
   "Stay as they are here": "Bleiben hier, wie sie sind",
   "Sign in with a passkey": "Mit Passkey anmelden",

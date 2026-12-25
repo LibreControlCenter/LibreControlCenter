@@ -293,9 +293,8 @@ def test_finding_by_what_the_sentence_says_and_by_what_the_device_wrote(site):
 def test_its_own_logins_are_routine(site, tmp_path):
     key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f lcc"
     (tmp_path / "k.pub").write_text(key)
-    of = lambda path: own_key(SimpleNamespace(cfg=SimpleNamespace(ssh=SimpleNamespace(key=path))))        # noqa: E731
-    own, store = of(tmp_path / "k"), Store()
-    assert own.startswith("SHA256:") and of(None) == of(tmp_path / "gone") == ""
+    own, store = own_key(tmp_path / "k"), Store()
+    assert own.startswith("SHA256:") and own_key(None) == own_key(tmp_path / "gone") == ""
     take(site, store, f"dropbear[1]: Pubkey auth succeeded for 'root' with ssh-ed25519 key {own} from 192.168.20.77:4000")
     assert told(site, store, own=own)["routine"] == 1 and told(site, store)["total"] == 1
 

@@ -28,10 +28,10 @@ from .store import Store
 from .words import german
 
 TITLES = {"new": "New device", "away": "Came or went", "line": "Internet", "box": "Network box", "load": "Router load",
-          "attack": "Attack", "firmware": "New firmware", "time": "Time used up", "applied": "Changes applied", "login": "Failed logins", "air": "Foreign access point",
+          "attack": "Attack", "firmware": "New firmware", "time": "Time used up", "applied": "Changes applied", "login": "Logins", "air": "Foreign access point",
           "outside": "Changed past the controller", "backup": "Backup", "dhcp": "Foreign DHCP server", "agree": "Second person", "blind": "Detection does not work"}
 GERMAN = {"new": "Neues Gerät", "away": "Gekommen oder gegangen", "line": "Internet", "box": "Netzgerät", "load": "Last des Routers",
-          "attack": "Angriff", "firmware": "Neue Firmware", "time": "Zeit verbraucht", "applied": "Änderungen übertragen", "login": "Fehlgeschlagene Anmeldungen", "air": "Fremder Access Point",
+          "attack": "Angriff", "firmware": "Neue Firmware", "time": "Zeit verbraucht", "applied": "Änderungen übertragen", "login": "Anmeldungen", "air": "Fremder Access Point",
           "outside": "Am Controller vorbei geändert", "backup": "Sicherung", "dhcp": "Fremder DHCP-Server", "agree": "Zweite Person", "blind": "Erkennung funktioniert nicht"}
 COOLER, FREER = 8, 0.03                # below the limit by this much before it is good again
 

@@ -665,6 +665,13 @@ class Accounts:
         except sqlite3.Error as e:                       # a full disk stops nobody from repairing something
             print(f"the record: {e}", file=sys.stderr)
 
+    def from_new(self, name: str, address: str) -> bool:
+        """Whether this person signed in before, but never from there. The record
+        knows; behind a proxy it has the proxy's address, and this says nothing."""
+        had = {whence(a) for a, in self._all("select distinct address from record where user = ? and status < 300 and "
+                                             "what in ('POST /api/login', 'POST /api/login/passkey', 'POST /api/oidc/in')", name)}
+        return bool(had) and whence(address) not in had
+
     def room(self) -> bool:
         """Whether one more line fits about somebody who did not get in. Anybody
         who reaches the page can cause them, and must not fill the disk."""
@@ -774,6 +781,12 @@ def allow(request: Request) -> None:
         raise PermissionError(f"On this site you may {who.role(site)}, and this needs {need}.")
 
 
+def hello(ctl: Any, name: str, request: Request) -> None:
+    """Tells that somebody came in from where they never did before."""
+    if ctl.accounts.from_new(name, address(request)):
+        ctl.tell_all("login", f"{name} signed in to LibreControlCenter from {address(request)} for the first time", "info")
+
+
 def add(app: FastAPI, ctl: Any) -> None:
     acc: Accounts = ctl.accounts
 
@@ -787,6 +800,8 @@ def add(app: FastAPI, ctl: Any) -> None:
             if acc.guessing(address(request)):
                 ctl.tell_all("login", f"Failed logins at LibreControlCenter from {address(request)}", "bad")
             raise
+        # Without a code as well: whoever gets that far has the password.
+        hello(ctl, name, request)
         return {k: out[k] for k in ("token", "until")} if out else {"code": True}
 
     @app.post("/api/login/passkey/new")
@@ -804,6 +819,7 @@ def add(app: FastAPI, ctl: Any) -> None:
             acc.guessing(address(request))
             raise HTTPException(401, f"That did not work: {e}.") from None
         request.state.user = Person(name, {})                                       # for the record
+        hello(ctl, name, request)
         return {k: out[k] for k in ("token", "until")}
 
     @app.get("/api/me/passkeys")

@@ -25,6 +25,7 @@ replaced.
 | Known attacks: which device, which address outside, which attack | no | 30 days | "Blocked", "Known attacks" |
 | Findings: which device, what was found, the last addresses at the other end, how often | yes | 90 days after the last time | "Data retention" |
 | The devices' own logs, with addresses of clients | yes | 30 days | "Time and log" |
+| From which device somebody logged in to the router or an access point, and with which key | yes | 90 days after the last time | "Data retention" |
 | Which device used a voucher of the welcome page | with vouchers | a week after the voucher is over | the network, "Welcome page" |
 | Who changed what in the controller, from which address | with accounts | 2 years | "Data retention" |
 

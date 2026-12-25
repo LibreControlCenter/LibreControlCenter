@@ -18,6 +18,20 @@ sites; the way back is in `docs/operating.md`, "A new version".
   over: Snort does not run or misses packets, its rules or a blocklist are older than three
   days, a blocklist is missing, or messages do not get through to the web address or by
   mail. Whoever chose the kinds of messages has to add this one.
+- More that is found, by what the log and the counters say already:
+  - a device that is refused at eight addresses in the other networks, or at twelve ports of
+    one, within ten minutes;
+  - wrong passwords that somebody tries slowly: twelve within a day, besides five within ten
+    minutes;
+  - the first login at the router or an access point from somewhere new, and any with a key
+    that the site does not know. It learns for a day first. At this page as well, for whoever
+    signs in with an account;
+  - an hour in which a device sends three times as much to the internet as ever before, and
+    at least 500 MB. That is only noted, and needs "Traffic per client";
+  - somebody who says that the router's address is their own. "Stop foreign DHCP servers"
+    stops them, and the router's address stays the router's.
+- The kind of message "Failed logins" is called "Logins".
+- `tools/replay.py` runs a log from the past through all of it.
 - "Test the detection", for programs at `/detection/test`: a made-up client on the router asks
   a server on the internet for a harmless page that one of Snort's rules looks for. It says at
   which step it ends: the request, Snort, the controller, the message. Which server is asked is

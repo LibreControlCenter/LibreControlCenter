@@ -217,6 +217,9 @@ def test_only_our_dhcp():
         assert "option position 'ruleset-append'" in got["/etc/config/firewall"] and "file /etc/lcc/guard.nft" in got["/etc/lcc/own"]
         # The router's own calls pass an access point, but nobody's from the air.
         assert ('iifname "phy*" icmpv6' in rules) == (name != "gw")
+        # The router's address belongs to nobody else. An access point only knows that of what comes from the air.
+        assert (f'iifname "phy*" arp saddr ip {{ ' in rules) == (name != "gw") and rules.count("arp saddr ip") == (4 if name == "gw" else 2)
+        assert ("hook input" in rules) == (name == "gw") and all(n.router_ip in rules.split("arp saddr ip")[1] for n in site.networks)
         assert "kmod-nft-bridge" in packages(site, site.device(name).role)[0]
     assert "guard" not in "".join(f.dest for f in render(Site.model_validate(raw()), "gw", load_facts(DEMO)["gw"]))
 

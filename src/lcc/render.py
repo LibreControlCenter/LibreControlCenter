@@ -844,21 +844,25 @@ WAN_RULES = [
 ]
 
 
-GUARD = "lcc foreign DHCP:"
+GUARD, ROUTER = "lcc foreign DHCP:", "lcc foreign router:"
 
 
 def guard_nft(c: Ctx) -> str:
     """What passes from port to port and claims to be a DHCP server or a router
-    without being ours. By its address: which port leads to the router, no
+    without being ours, or says that the router's address is its own (ARP). By its address: which port leads to the router, no
     device knows for sure. A network where we give out nothing has a server of
     its own, and Thread's border routers call out too, but lead nowhere (0 s)."""
     ours = sorted({n.router_ip if n.dhcp else str(n.address.network) for n in c.site.networks})
-    log = f'limit rate {LIMIT} log prefix "{GUARD} "' if c.site.firewall.log else ""
+    log = lambda why: f'limit rate {LIMIT} log prefix "{why} "' if c.site.firewall.log else ""          # noqa: E731
     # Router calls have only a changing address: on the gateway none of them may pass, on the others none that come over the air.
     air = "" if c.dev.is_gateway else 'iifname "phy*" '
     what = [f"ip saddr != {{ {', '.join(ours)} }} udp sport 67", f"{air}icmpv6 type nd-router-advert @th,48,16 != 0", f"{air}ether type ip6 udp sport 547"]
-    rules = "".join(f"\t\t{w} {x}\n" for w in what for x in (log, "drop") if x)
-    return (f"# {MANAGED}\ntable bridge lcc\ndelete table bridge lcc\ntable bridge lcc {{\n\tchain guard {{\n\t\ttype filter hook forward priority 0;\n{rules}\t}}\n}}\n")
+    us = f"{air}arp saddr ip {{ {', '.join(sorted({n.router_ip for n in c.site.networks}))} }}"
+    lines = lambda w, why: "".join(f"\t\t{w} {x}\n" for x in (log(why), "drop") if x)                    # noqa: E731
+    rules = "".join(lines(w, GUARD) for w in what) + lines(us, ROUTER)
+    # What is for everybody comes in at the router itself too, also where the switch chip passes it on.
+    here = f"\tchain here {{\n\t\ttype filter hook input priority 0;\n{lines(us, ROUTER)}\t}}\n" if c.dev.is_gateway else ""
+    return (f"# {MANAGED}\ntable bridge lcc\ndelete table bridge lcc\ntable bridge lcc {{\n\tchain guard {{\n\t\ttype filter hook forward priority 0;\n{rules}\t}}\n{here}}}\n")
 
 
 def firewall(c: Ctx) -> list[dict]:
