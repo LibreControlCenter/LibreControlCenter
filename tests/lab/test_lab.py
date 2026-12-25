@@ -526,7 +526,11 @@ def test_the_cable_of_the_first_line(home):
     home.api("PUT", "/devices/gw", {k: v for k, v in now.items() if k not in ("name", "wan2")})
     t.apply()
     t.until("through 1", 10)
-    assert r.ssh("ls /etc/lcc/lines* /etc/init.d/lcc-lines /var/run/lcc-lines 2>/dev/null; pgrep -f '[l]cc/lines.sh'; ip route show default metric 1", check=False).strip() == ""
+    left = lambda: r.ssh("ls /etc/lcc/lines* /etc/init.d/lcc-lines /var/run/lcc-lines 2>/dev/null; pgrep -f '[l]cc/lines.sh'; ip route show default metric 1", check=False).strip()      # noqa: E731
+    end = time.time() + 20             # it finishes its look first, and has 15 s to stop
+    while left() and time.time() < end:
+        time.sleep(1)
+    assert left() == ""
 
 
 # Somebody with a cable, who signs in or does not.

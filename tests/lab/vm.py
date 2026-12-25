@@ -362,8 +362,8 @@ class Router:
             raise RuntimeError("the one who stays does not get in: " + said[-400:])
 
     def fetch(self, *packages: str) -> None:
-        """OpenWrt's server does not always answer at once."""
-        self.ssh(f"for i in 1 2 3 4; do apk update >/dev/null && apk add {' '.join(packages)} >/dev/null && exit; sleep 10; done; exit 1", 400)
+        """OpenWrt's server does not always answer at once, and not every list it has is needed."""
+        self.ssh(f"for i in 1 2 3 4 5 6 7 8; do apk update >/dev/null; apk add {' '.join(packages)} >/dev/null && exit; sleep 10; done; exit 1", 600)
 
     def boot_id(self) -> str:
         return self.ssh("cat /proc/sys/kernel/random/boot_id").strip()
