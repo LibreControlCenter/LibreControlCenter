@@ -33,7 +33,7 @@ ARP = re.compile(r"^(?:kernel: )?(?:\[\s*\d+\.\d+\] )?(?P<why>lcc foreign router
 OWN = {"lcc banned:": ("Banned device", "drop"), "lcc waiting:": ("Waiting to be let in", "drop"),
        "lcc paused:": ("Paused", "reject"), "lcc time used up:": ("Time used up", "reject"),
        "lcc ha blocked:": ("Blocked by Home Assistant", "reject"), "lcc foreign DHCP:": ("Foreign DHCP server", "drop"), "lcc foreign router:": ("Pretends to be the router", "drop"),
-       "lcc decoy:": ("Decoy", "reject")}
+       "lcc decoy:": ("Decoy", "reject"), "lcc isolated:": ("Isolated", "drop")}
 PROTO = {"1": "icmp", "2": "igmp", "58": "icmpv6"}
 # Somebody at the door of a device who did not get in: dropbear and LuCI. Who says
 # no name only looked whether there is a door.
@@ -142,24 +142,24 @@ class Logs:
                 if p["why"] == "lcc foreign DHCP:":
                     hits.append(h := findings.dhcp(p["from"], p["src"], p["mac"], p["who"], at))
                     if at > now - WITHIN and not findings.fine(site, h) and (e := self._stopped(site, store, device, p, now)):
-                        events.append(e)
+                        events.append(e | {"hit": h})
                 # One of ours that takes over for the router, or gives back, is nobody foreign.
                 if p["proto"] == "arp" and p["mac"] not in macs:
                     hits.append(h := findings.router(p["from"], p, at))
                     if at > now - WITHIN and not findings.fine(site, h) and (e := self._attacks.router(site, store, device, p, now)):
-                        events.append(e)
+                        events.append(e | {"hit": h})
                 if h := self._scans.add(site, p, at):
                     hits.append(h)
                     if at > now - WITHIN and not findings.fine(site, h) and (e := self._attacks.scans(site, store, p, h, now)):
-                        events.append(e)
+                        events.append(e | {"hit": h})
                 if p["why"] == "lcc decoy:":
                     hits.append(h := self._scans.decoy(site, p, at))
                     if h["severity"] != "look" and at > now - WITHIN and not findings.fine(site, h) and (e := self._attacks.decoy(site, store, p, now)):
-                        events.append(e)
+                        events.append(e | {"hit": h})
                 if name_of := attacks.on_a_list(p):
                     hits.append(h := findings.address(p, name_of, at))
                     if at > now - WITHIN and not findings.fine(site, h) and (e := self._attacks.listed(site, store, p, name_of, now)):
-                        events.append(e)
+                        events.append(e | {"hit": h})
                 continue
             what, _, rest = text.partition(": ")
             lines.append((int(at), device, priority & 7, *((re.sub(r"\[\d+\]$", "", what), rest) if rest and " " not in what else ("", text))))
@@ -169,12 +169,12 @@ class Logs:
                     wrong.discard(w[1])
                     hits.append(h := self._wrongs(site, device, w[1], by_ip, at))
                     if not findings.fine(site, h) and (e := self._door(site, store, device, w[1], now)):
-                        events.append(e)
+                        events.append(e | {"hit": h})
             if (c := detect.came_in(text)) and detect.new_login(site, store, *c, by_ip, now):
                 e, h = self._first(site, store, device, *c, by_ip, at, now)
                 hits.append(h)
                 if at > now - WITHIN and not findings.fine(site, h):
-                    events.append(e())
+                    events.append(e() | {"hit": h})
             if a := attacks.finding(text):
                 a = attacks.sides(site, a, by_ip)
                 hits.append(h := findings.snort(a, at))
@@ -184,21 +184,30 @@ class Logs:
                     h |= {"test": 1, "whose": "test", "who": "test"}
                     continue
                 if at > now - WITHIN and not findings.fine(site, h) and (e := self._attacks.tell(site, store, a, now)):
-                    events.append(e)
+                    events.append(e | {"hit": h})
         store.log(lines, packets)
         # Who waits long enough between two tries is not many within ten minutes, but within a day.
         for ip, n in detect.slow(store, device, WRONG, now).items() if wrong else ():
             if ip in wrong and n >= detect.SLOW:
                 hits.append(h := self._wrongs(site, device, ip, by_ip, now))
                 if not findings.fine(site, h) and self._attacks.new(site, ip, f"slow {device}", now):
-                    events.append(store.event("login", f"Failed logins at {device} from {ip}, {n} within a day", "bad", device, now, ip=ip))
-        events += [self._attacks.agreed(site, store, f, now) for f in findings.book(site, store, hits) if f["last"] > now - WITHIN]
-        return events
+                    events.append(store.event("login", f"Failed logins at {device} from {ip}, {n} within a day", "bad", device, now, ip=ip) | {"hit": h})
+        agreed = findings.book(site, store, hits)
+        return findings.numbered(store, events) + [self._attacks.agreed(site, store, f, now) for f in agreed if f["last"] > now - WITHIN]
 
     def looked_up(self, site: Site, store: Store, hits: list[dict], now: float) -> list[dict]:
         """What names.py found in one poll, as `take` does it with a log."""
-        events = [e for h in findings.together(hits) if h["severity"] != "look" and not findings.fine(site, h) and (e := self._attacks.looked_up(site, store, h, now))]
-        return events + [self._attacks.agreed(site, store, f, now) for f in findings.book(site, store, hits)]
+        events = [e | {"hit": h} for h in findings.together(hits) if h["severity"] != "look" and not findings.fine(site, h) and (e := self._attacks.looked_up(site, store, h, now))]
+        agreed = findings.book(site, store, hits)
+        return findings.numbered(store, events) + [self._attacks.agreed(site, store, f, now) for f in agreed]
+
+    def reported(self, site: Site, store: Store, h: dict, now: float) -> list[dict]:
+        """What another program says about one of ours."""
+        events = []
+        if not findings.fine(site, h) and self._attacks.new(site, h["whose"], h["subject"], now):
+            events.append(store.event("attack", f"{h['more']['by']} reports {h['who']}: {h['more']['what']}", "bad", h["whose"], now, ip=h["ip"]) | {"hit": h})
+        findings.book(site, store, [h])
+        return findings.numbered(store, events)
 
     @staticmethod
     def _wrongs(site: Site, device: str, ip: str, by_ip: dict[str, dict], at: float) -> dict:

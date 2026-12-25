@@ -13,13 +13,13 @@ unless LibreControlCenter does it already. If something here is wrong, please op
 |---|---|---|---|
 | Known attacks | all of them; Omada names over 4,000 rules, UniFi sells 30 to 50 new ones a week | Snort with the free rules that fit, some 700, or some 20,000 with a key of one's own (free at snort.org) | |
 | Attacks between one's own networks | Meraki yes, inside one network no | yes, it tells | |
-| Bad addresses | all of them | yes | also tells when a list is empty |
+| Bad addresses | all of them | yes, and it tells when a list is empty | |
 | Bad names, made-up names, data hidden in names | Palo Alto, Sophos, Fortinet, for a fee | yes, by lists and simple rules | |
 | Decoy | UniFi | yes | |
-| Isolate a device | Fortinet at the switch and the access point, Sophos through its program on the PC | pause and ban | for a time, by a tap, also inside its network |
+| Isolate a device | Fortinet at the switch and the access point, Sophos through its program on the PC | yes, for a time, also inside its network. Behind a switch of somebody else it still reaches its neighbours there | a button for it on the page |
 | Learn how a device behaves | Palo Alto for things, Firewalla from 30 or 180 days | no | only uploads and regular calls home |
 | Foreign access points | Meraki, Aruba, Mist | yes | |
-| Say when the detection itself does not work | not found, not looked for specially | no | yes |
+| Say when the detection itself does not work | not found, not looked for specially | yes | |
 
 ## The firewall
 

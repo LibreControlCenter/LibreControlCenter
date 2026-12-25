@@ -15,9 +15,10 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from fastapi import Body, FastAPI
+from fastapi import Body, FastAPI, Request
 
-from .model import Site
+from . import doc as sitedoc
+from .model import MAC, Site
 from .store import Store
 
 RANK = {"look": 0, "likely": 1, "sure": 2}
@@ -105,6 +106,11 @@ def own_dns(c: dict, ip: str, listed: str, asked: str, at: float) -> dict:
     return _hit("own-dns", "names", listed, "look", at, "suspect", c.get("mac"), ip, _called(c, ip), asked)
 
 
+def report(c: dict, by: str, what: str, at: float) -> dict:
+    """Somebody else's word."""
+    return _hit("report", "others", f"{by}: {what}", "likely", at, "suspect", c["mac"], c.get("ip") or "", _called(c, c["mac"]), by=by, what=what)
+
+
 def _called(c: dict, ip: str) -> str:
     return c.get("name") or c.get("hostname") or ip
 
@@ -148,6 +154,14 @@ def book(site: Site, store: Store, hits: list[dict]) -> list[dict]:
             if (two := _agree(site, store, new)):
                 agreed.append(two)
     return agreed
+
+
+def numbered(store: Store, events: list[dict]) -> list[dict]:
+    """Whoever gets the message can answer it: with the number of the finding that it is about."""
+    for e in events:
+        if (h := e.pop("hit", None)) and (f := next(iter(store.findings("whose = ? and role = ? and kind = ? and subject = ? and test = ?", _same(h))), None)):
+            e["data"] = e["data"] | {"finding": f["id"]}
+    return events
 
 
 def _agree(site: Site, store: Store, f: dict) -> dict | None:
@@ -203,3 +217,32 @@ def add(app: FastAPI, ctl: Any) -> None:
             f |= {"state": "done" if done else "open", "ended": int(time.time()) if done else 0}
             store.put_finding(f)
         return {"id": number, "state": f["state"]}
+
+    @app.post("/api/sites/{site}/findings/{number}/fine")
+    def meant(site: str, number: int, request: Request) -> dict:
+        """It is meant to be like that here, at this device: an entry in `detection.fine`, like any other change."""
+        s = ctl.running(site)
+        f = next(iter(ctl.store(site).findings("id = ?", (number,))), None)
+        if not f:
+            raise KeyError(f"no finding {number}")
+        if not fine(s, f):
+            who = f["whose"] if MAC.match(f["whose"]) else f["ip"] or None
+
+            def change(doc: Any) -> None:
+                have = sitedoc.to_json(doc.get("detection") or {})
+                new = {"kind": f["kind"], **({"who": who} if who and f["role"] != "stranger" else {}), "what": f["subject"], "note": f["who"][:200]}
+                sitedoc.set_section(doc, "detection", have | {"fine": [*have.get("fine", []), new]})
+            ctl.edit(site, change, f"Fine here: {f['who']}, {f['kind']}", request.state.user)
+        return {"id": number, "state": "fine"}
+
+    @app.post("/api/sites/{site}/findings")
+    def reported(site: str, mac: str = Body(...), what: str = Body(..., min_length=1, max_length=120), by: str = Body(..., min_length=1, max_length=60)) -> dict:
+        """Another program found something at a device: a virus scanner, a log watcher.
+        Nobody knows here how good it is, so that is never sure."""
+        s, mac, now = ctl.running(site), mac.lower(), time.time()
+        if not MAC.match(mac):
+            raise ValueError(f"{mac!r} is not a MAC address")
+        c = next((c for c in ctl.monitor.live(site, s)["clients"] if c["mac"] == mac), None) or {"mac": mac, "name": next((x.title or x.name for x in s.clients if mac in x.all_macs), None)}
+        store = ctl.store(site)
+        ctl.monitor.watch.tell(s, ctl.monitor.logs.reported(s, store, report(c, " ".join(by.split()), " ".join(what.split()), now), now), now)
+        return {"reported": True}

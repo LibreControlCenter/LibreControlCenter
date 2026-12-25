@@ -67,6 +67,9 @@ NEW = {
         "intrusion.between": "known attacks from one network to another",
         "detection.names": "looking at the names that are looked up",
         "detection.lists": "lists of dangerous names",
+        "detection.isolate": "isolating a device by itself",
+        "detection.hours": "how long a device is isolated",
+        "detection.never": "devices that are never isolated",
         "detection.decoys": "addresses that are only there as a decoy",
     },
 }

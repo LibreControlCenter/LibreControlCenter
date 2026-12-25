@@ -1522,7 +1522,7 @@ def packages(site: Site, role: str) -> tuple[list[str], list[str]]:
              "switch": [("ucode-mod-rtnl", True)]}
     wlans = site.wifi.wlans if site.wifi and role != "switch" else []
     full = any(w.enterprise or w.assign_network for w in wlans) or role != "switch" and bool(site.wifi and site.wifi.mesh)
-    both = [("kmod-nft-bridge", site.firewall.only_our_dhcp), ("hostapd-utils", any(w.enterprise or w.ppsk for w in wlans))]
+    both = [("kmod-nft-bridge", site.firewall.only_our_dhcp or site.detection != type(site.detection)()), ("hostapd-utils", any(w.enterprise or w.ppsk for w in wlans))]
     for name, wanted in [*needs.get(role, []), *both]:
         if wanted and name not in install:
             install.append(name)

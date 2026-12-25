@@ -189,6 +189,7 @@ def _whos(doc: Any) -> list:
     out = [_Who((doc.get(a) or {}).get(b) or []) for a, b in (("dns", "special"), ("alerts", "watch"))]
     out.append(_Who(doc.get("limits") or []))
     out += [doc["priority"][k] for k in ("first", "last") if (doc.get("priority") or {}).get(k)]
+    out += [doc["detection"]["never"]] if (doc.get("detection") or {}).get("never") else []
     out += [e[k] for e in doc.get("exits") or [] for k in ("who", "without") if e.get(k)]
     return out + [w.get(k) for w in _list(doc, "wlans") for k in ("only", "never") if w.get(k)]
 

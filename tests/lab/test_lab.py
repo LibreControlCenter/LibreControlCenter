@@ -21,6 +21,7 @@ import sys
 import tarfile
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -1383,7 +1384,7 @@ ip netns exec c ip route add default via 10.77.10.1; sleep 2"""
 def test_rules_of_an_own_key_and_between_the_networks(home):
     """They come from the controller, a router that lost them gets them again, and what goes from one network to the other is seen in both directions."""
     r, key = home.router, "0123456789abcdef0123456789abcdef01234567"
-    kept = home.tmp / "data" / f"snort-{hashlib.sha256(key.encode()).hexdigest()[:16]}.rules.gz"
+    kept = home.tmp / "data" / f"snort-{hashlib.sha256(key.encode()).hexdigest()[:16]}.gz"
 
     def ours(rules: str, version: str = "3.0.0.0") -> None:
         kept.parent.mkdir(exist_ok=True)
@@ -1515,6 +1516,78 @@ def test_what_is_looked_up(home):
     home.api("PUT", "/sections/detection", {})
     j = home.apply()
     assert j["state"] == "ok" and "names.sh" not in r.ssh("ls /etc/lcc /etc/rc.d; ps w; grep -c logqueries /etc/config/dhcp || true"), j["log"][-1500:]
+
+
+# Two in the same network and one in another, with a page each. The first one's comes after a while.
+BESIDE = r"""set -e
+i=0; for n in "lan 10 10.77.10" "lan 10 10.77.10" "things 20 10.77.20"; do set -- $n; i=$((i + 1))
+	ip netns add k$i; ip link add kid$i type veth peer name k$i; ip link set k$i netns k$i; ip link set kid$i up
+	ip netns exec k$i ip link set k$i address 02:66:00:00:00:1$i; ip netns exec k$i ip link set lo up; ip netns exec k$i ip link set k$i up
+	ip netns exec k$i ip addr add $3.3$i/24 dev k$i; ip netns exec k$i ip route add default via $3.1
+	ubus call network.interface.$1 add_device '{"name":"kid'$i'","vlan":["'$2':u*"]}'
+	mkdir -p /tmp/k$i/cgi-bin; echo "page $i" > /tmp/k$i/index.html
+	printf '#!/bin/sh\\nprintf "Content-Type: text/plain\\r\\n\\r\\n"; echo begins; sleep 8; echo ends\\n' > /tmp/k$i/cgi-bin/slow; chmod +x /tmp/k$i/cgi-bin/slow
+	ip netns exec k$i uhttpd -p $3.3$i:80 -h /tmp/k$i -x /cgi-bin </dev/null >/dev/null 2>&1
+done"""
+
+
+def test_isolated(home):
+    """Nobody hears from it any more, an open connection included; the others notice nothing; and it is over when somebody says so, or by itself."""
+    r, mac, phone = home.router, "02:66:00:00:00:11", "02:00:00:00:00:77"
+    home.api("PUT", "/sections/detection", {"hours": 2})
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
+    r.ssh(BESIDE)
+    gets = lambda k, ip, what="": r.ssh(f"ip netns exec k{k} uclient-fetch -T 3 -q -O - http://{ip}/{what} 2>&1", check=False).strip()       # noqa: E731
+    log = lambda: r.ssh("nft list table inet lcc_apart; nft list table bridge lcc_apart; ls /var/run/lcc-apart; logread | tail -15", check=False) + json.dumps(home.api("GET", "/live")["isolated"])      # noqa: E731
+
+    def until(what, seconds: float = 40):
+        end = time.time() + seconds
+        while not (got := what()) and time.time() < end:
+            time.sleep(1)
+        return got
+    everything = lambda k: [gets(k, ip) for ip in ("10.77.10.32", "10.77.20.33")]                        # noqa: E731
+    assert until(lambda: everything(1) == ["page 2", "page 3"], 15), (everything(1), log())
+    assert until(lambda: any(c["mac"] == mac for c in home.api("GET", "/live")["clients"])), home.api("GET", "/live")["clients"]
+    r.ssh("(ip netns exec k1 uclient-fetch -T 20 -q -O - http://10.77.20.33/cgi-bin/slow > /tmp/slow 2>&1 &) ; sleep 2")
+    got = home.api("POST", "/isolated", {"mac": mac})
+    # It hangs on a cable, and who else does is not known yet.
+    assert got["cut"] == "partly" and 7100 < got["until"] - time.time() <= 7201, (got, log())
+    assert not any(x.startswith("page") for x in everything(1)) and not gets(2, "10.77.10.31").startswith("page"), (everything(1), log())
+    assert gets(2, "10.77.20.33") == "page 3" and home.probe() == FINE, r.why
+    time.sleep(9)
+    assert "ends" not in r.ssh("cat /tmp/slow"), r.ssh("cat /tmp/slow")
+    assert "lcc isolated: " in r.ssh("logread | grep SRC=10.77.10.31 | tail -3"), log()
+    # A firewall that starts again changes nothing, and a router that forgot it is told again.
+    r.ssh("fw4 -q restart")
+    assert not any(x.startswith("page") for x in everything(1)), log()
+    r.ssh("nft delete table inet lcc_apart; nft delete table bridge lcc_apart")
+    assert until(lambda: mac in r.ssh("nft list set bridge lcc_apart who; nft list set inet lcc_apart who", check=False)), log()
+    assert not any(x.startswith("page") for x in everything(1)), log()
+    home.api("DELETE", f"/isolated/{mac}")
+    assert everything(1) == ["page 2", "page 3"] and "lcc_apart" not in r.ssh("nft list tables") and home.api("GET", "/live")["isolated"] == [], log()
+
+    # Somebody in the Wi-Fi is thrown out and does not come in again.
+    r.stay(how="busy")
+    joined = lambda: "Connected" in r.ssh("ip netns exec c iw dev w9 link", check=False)                  # noqa: E731
+    assert until(joined, 20) and until(lambda: any(c["mac"] == phone and (c.get("via") or {}).get("ssid") for c in home.api("GET", "/live")["clients"])), log()
+    got = home.api("POST", "/isolated", {"mac": phone, "hours": 1})
+    assert got["cut"] == "yes" and until(lambda: not joined(), 10), (got, log())
+    time.sleep(12)
+    assert not joined(), log()
+    home.api("DELETE", f"/isolated/{phone}")
+    assert until(joined, 60), r.ssh("logread | tail -30; ps w | grep wpa_s", check=False)
+    said = [e["text"] for e in home.api("GET", "/events?limit=50") if "isolated" in e["text"]]
+    assert len(said) == 4 and said[-1].endswith("is isolated for 2 hours") and said[0].endswith("is not isolated any more"), said
+
+    # A port that is off comes on again by itself, also when nobody is there any more to say so.
+    home.kill()
+    script = (Path(vm.__file__).parents[2] / "src/lcc/apart.sh").read_text()
+    up = lambda: "state DOWN" not in r.ssh("ip link show kid2")                                          # noqa: E731
+    r.ssh(f"cat > /tmp/apart.sh <<'EOS'\n{script}\nEOS\nsh /tmp/apart.sh 02:66:00:00:00:12/25 port:kid2/25")
+    assert not up() and gets(1, "10.77.20.33") == "page 3" and not gets(1, "10.77.10.32").startswith("page")
+    assert until(up, 60) and until(lambda: gets(1, "10.77.10.32") == "page 2", 15), log()
+    home.serve()
 
 
 # A provider for names that notes what it is told.

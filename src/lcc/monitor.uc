@@ -412,6 +412,24 @@ if (fs.access('/var/run/nlbwmon.sock')) {
 		out.usage[lc(r[0])] = [r[2], r[4]];
 }
 
+// Who is isolated here (apart.sh), with the seconds that are left, and which ports are off for it.
+if (fs.access('/var/run/lcc-apart')) {
+	let p = fs.popen('nft -j list table inet lcc_apart 2>/dev/null', 'r');
+	let doc = json(p?.read('all') || '{}');
+	p?.close();
+	out.apart = { macs: {}, ports: {} };
+	for (let item in doc.nftables ?? [])
+		for (let e in item.set?.elem ?? [])
+			out.apart.macs[e?.elem?.val ?? e] = e?.elem?.expires ?? 0;
+	for (let f in fs.lsdir('/var/run/lcc-apart', 'port-*') ?? []) {
+		let port = substr(f, 5);
+		out.apart.ports[port] = !(int(trim(fs.readfile(`/sys/class/net/${port}/flags`) ?? '0x1'), 16) & 1);
+	}
+}
+
+// The address that asks: whoever runs the controller is never isolated.
+out.asker = split(getenv('SSH_CONNECTION') ?? '', ' ')[0] || null;
+
 // Names looked up since the last poll: address → name → [asked, blocked, how often
 // there was no such name, asked for something else than an address]. Read once, then
 // gone from the device. Whoever asks for more than anybody can read is cut short.

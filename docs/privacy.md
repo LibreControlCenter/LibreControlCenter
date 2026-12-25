@@ -20,6 +20,7 @@ replaced.
 | First and last time an address was seen | yes | 90 days after the last time | "Data retention" |
 | How much a client used, by the hour | no | 90 days | "Data retention" |
 | Dangerous names a device looked up, and nothing else of what it looked up | no | 90 days | `detection.names` |
+| That a device was isolated, and by whom | when it happens | 90 days | "Data retention" |
 | Which names it looked up | no, per network | 90 days | "Data retention" |
 | What happened: new, came, went, blocked | yes | 90 days | "Data retention", "What to report" |
 | Connections the firewall refused, with source and destination | yes | 30 days | "Time and log" |

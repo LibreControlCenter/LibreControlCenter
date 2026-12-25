@@ -573,7 +573,7 @@ class Intrusion(Strict):
 class Fine(Strict):
     """Something that was found and is meant to be like that here: it is still
     noted, but nobody is told and nothing is done about it."""
-    kind: Literal["malware", "attack", "address", "login", "dhcp", "air", "scan", "access", "upload", "router", "decoy", "name", "made-up", "hidden", "own-dns"]
+    kind: Literal["malware", "attack", "address", "login", "dhcp", "air", "scan", "access", "upload", "router", "decoy", "name", "made-up", "hidden", "own-dns", "report"]
     who: str | None = None                 # the MAC or the address of a device; without it, everybody
     what: str | None = Field(None, max_length=200)         # the number of a rule, the name of a list, a device: what the finding is about
     note: str | None = Field(None, max_length=200)
@@ -606,12 +606,23 @@ class Detection(Strict):
     names: bool = False
     # Lists of dangerous names, one in each line. The controller fetches them once a day.
     lists: list[str] = Field(["https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/tif.mini-onlydomains.txt"], max_length=10)
+    # A device with a finding that is sure is isolated by itself, for so many hours. It may be
+    # the wrong one, so first say here who never is, best also the device you look at this with.
+    isolate: Literal["off", "sure"] = "off"
+    hours: int = Field(24, ge=1, le=720)
+    never: list[str] = Field([], max_length=200)           # "@client" or "@group"
     fine: list[Fine] = Field([], max_length=500)
     # "Test the detection" asks this server for a harmless page. Any that answers without
     # encryption will do, also one of your own on the internet.
     test: str = Field("http://example.com", pattern=r"^http://[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 
     _check_lists = field_validator("lists")(lambda v: [_web_address(x) for x in v])
+
+    @model_validator(mode="after")
+    def _somebody_stays(self) -> Detection:
+        if self.isolate != "off" and not self.never:
+            raise ValueError("detection: before devices are isolated by themselves, `never` has to name one that never is")
+        return self
 
 
 class AdBlocking(Strict):
@@ -1300,6 +1311,8 @@ class Site(Strict):
                 raise ValueError(f"dynamic DNS {x.name}: the second line has IPv6 only while it is used")
         for who in (*self.priority.first, *self.priority.last):
             known(who, "priority")
+        for who in self.detection.never:
+            known(who, "detection.never", False)
         slowed: dict[str, str] = {}
         for x in self.limits:
             known(x.who, "limits", False)

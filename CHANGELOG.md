@@ -29,6 +29,19 @@ sites; the way back is in `docs/operating.md`, "A new version".
   encrypted, is noted: what else it looks up cannot be seen. Compared in memory and forgotten,
   only what was found is kept. To block the names of the list as well, add it to the lists of
   the ad blocking.
+- A device can be isolated, for programs at `/isolated`: for a day, or as long as somebody says,
+  it reaches neither the internet nor another network nor whoever is beside it. Open
+  connections end, and it does not get into the Wi-Fi again. It ends by itself or by a tap, and
+  a router that was restarted is told again. A device on a cable is cut off from its own network
+  only if it is alone at a port of one of your devices: that port is switched off for the time.
+  Otherwise the answer says that it still reaches what is plugged in beside it.
+- `detection.isolate: sure` does that by itself for what is sure. It is off, and needs
+  `detection.never` first: devices that are never isolated, by nobody. Home Assistant, your
+  routers and access points and the computer that LibreControlCenter runs on never are.
+- A message about a finding has its number with it (`finding`), so that whoever gets it can
+  answer: isolate, or fine here (`/findings/<number>/fine`).
+- Other programs can report a device, a virus scanner for example (`POST /findings`). Such a
+  report alone is never sure.
 - The list of names that were looked up cannot fill the router's memory any more while the
   controller is away. That concerned "DNS queries" under "Data retention".
 - None of these settings is on the page yet.

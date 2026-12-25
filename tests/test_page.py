@@ -39,6 +39,9 @@ ELSEWHERE = {
     "Intrusion.between": "not on the page yet, the same",
     "Detection.names": "not on the page yet, the same",
     "Detection.lists": "not on the page yet, the same",
+    "Detection.isolate": "not on the page yet, the same",
+    "Detection.hours": "not on the page yet, the same",
+    "Detection.never": "not on the page yet, the same",
     "Detection.decoys": "not on the page yet, the same",
     "Detection.fine": "not on the page yet: comes with the one for findings (ROADMAP.md, Threat detection, 7)",
 }

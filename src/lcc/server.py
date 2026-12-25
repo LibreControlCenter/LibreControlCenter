@@ -48,7 +48,7 @@ from . import adopt as adoption
 from . import actions
 from . import doc as sitedoc
 from . import state
-from . import across, advice, agree, air, allowance, attacks, backup, config, credentials, ddns, drift, exits, figures, findings, firmware, inside, join, links, logs, mesh, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, start, stolen, syslog, trial, vouchers
+from . import across, advice, agree, air, allowance, apart, attacks, backup, config, credentials, ddns, drift, exits, figures, findings, firmware, inside, join, links, logs, mesh, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, start, stolen, syslog, trial, vouchers
 from .model import Connect
 from .monitor import Monitor
 from .store import Store
@@ -142,6 +142,8 @@ class Controller:
         self.signatures = signatures.Signatures(None if cfg.demo else self.data)
         self.monitor.refused = self.signatures.said
         self.names = self.monitor.names = names.Names(None if cfg.demo else self.data)
+        self.apart = apart.Neighbours()
+        self.apart_lock, self.apart_busy = threading.Lock(), set[str]()
         self.rollouts = rollouts.Rollouts(self)
         self.second: second.First | None = None      # there is another controller, and this is the first
         self.closed: str | None = None                # why nothing may be changed here any more
@@ -174,6 +176,7 @@ class Controller:
             vouchers.settle(self, name, site, snaps, now)
         signatures.settle(self, name, site, snaps, now)
         names.settle(self, site, now)
+        apart.settle(self, name, site, seen, snaps, now)
 
     # --- sites ---------------------------------------------------------------
 
@@ -882,6 +885,7 @@ def create_app(cfg: Config) -> FastAPI:
     figures.add(app, ctl)
     oidc.add(app, ctl)
     people.add(app, ctl)
+    apart.add(app, ctl)
     allowance.add(app, ctl)
     credentials.add(app, ctl)
     vouchers.add(app, ctl)
@@ -990,7 +994,7 @@ def create_app(cfg: Config) -> FastAPI:
         if now:
             ctl.monitor.look_again(site)
         s = load_site(ctl.site_dir(site), cfg.vault_password_file)
-        return {"enabled": True, "credentials": credentials.listed(ctl, site, s), "copy": ctl.copy(site), "allowance": allowance.today(ctl.store(site), s)} | ctl.monitor.live(site, s)
+        return {"enabled": True, "credentials": credentials.listed(ctl, site, s), "copy": ctl.copy(site), "allowance": allowance.today(ctl.store(site), s), "isolated": apart.listed(ctl, site, s)} | ctl.monitor.live(site, s)
 
     @app.get("/api/sites/{site}/history")
     def history(site: str, limit: int = 50) -> list[dict]:

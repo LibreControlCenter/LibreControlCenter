@@ -767,6 +767,13 @@ export const WRONG = [
     "intrusion: zwischen den eigenen Netzen gibt es nur `watch`, nicht `block`",
   ],
   ["decoy {0} is in none of the networks", "Köder {0} liegt in keinem der Netze"],
+  ["this device is never isolated: {0}", "dieses Gerät wird nie isoliert: {0}"],
+  ["too many are isolated already", "es sind schon zu viele isoliert"],
+  ["{0} is not isolated", "{0} ist nicht isoliert"],
+  [
+    "detection: before devices are isolated by themselves, `never` has to name one that never is",
+    "detection: Bevor Geräte von selbst isoliert werden, muss in `never` eines stehen, das nie isoliert wird",
+  ],
   ["the server answers {0}", "der Server antwortet {0}"],
   ["it could not be fetched ({0})", "sie konnte nicht geholt werden ({0})"],
   ["it is bigger than it can be", "sie ist größer, als sie sein kann"],
@@ -784,4 +791,10 @@ export const WRONG = [
     "Everybody here has a second factor, and this account has no app for codes. Say `lcc take-over` on this machine instead.",
     "Hier hat jeder einen zweiten Faktor, und dieses Konto hat keine App für Codes. Gib stattdessen auf diesem Rechner `lcc take-over` ein.",
   ],
+  // Why a device is never isolated.
+  ["it is on the list of those that never are", "es steht auf der Liste derer, die nie isoliert werden"],
+  ["you are using it right now", "du benutzt es gerade"],
+  ["LibreControlCenter runs on it", "darauf läuft LibreControlCenter"],
+  ["Home Assistant runs on it", "darauf läuft Home Assistant"],
+  ["it is one of your own devices", "es ist eines deiner eigenen Geräte"],
 ];

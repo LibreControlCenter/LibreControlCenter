@@ -277,4 +277,5 @@ def quiet(site: Site, now: float) -> bool:
 def message(site: Site, e: dict) -> dict:
     de = site.alerts.language == "de"
     return {"site": site.name, "title": (GERMAN if de else TITLES)[e["kind"]], "message": german(e["text"]) if de else e["text"], "kind": e["kind"],
-            "level": e["level"], "who": e.get("who"), "at": e["at"]}
+            "level": e["level"], "who": e.get("who"), "at": e["at"],
+            **({"finding": n} if (n := (e.get("data") or {}).get("finding")) else {})}
