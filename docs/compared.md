@@ -5,7 +5,8 @@ a router with OpenWrt. As of December 2026.
 
 What others offer comes from their own pages and from search results, and was not tried. "Possible"
 comes from reading the programs' source and OpenWrt's package list, and was not tried either,
-unless LibreControlCenter does it already. If something here is wrong, please open an issue.
+unless LibreControlCenter does it already. "Today" is 0.7.0, tried on virtual routers and mostly not
+yet on a real one. If something here is wrong, please open an issue.
 
 ## Threats
 
@@ -16,8 +17,8 @@ unless LibreControlCenter does it already. If something here is wrong, please op
 | Bad addresses | all of them | yes, and it tells when a list is empty | |
 | Bad names, made-up names, data hidden in names | Palo Alto, Sophos, Fortinet, for a fee | yes, by lists and simple rules | |
 | Decoy | UniFi | yes | |
-| Isolate a device | Fortinet at the switch and the access point, Sophos through its program on the PC | yes, for a time, also inside its network. Behind a switch of somebody else it still reaches its neighbours there | a button for it on the page |
-| Learn how a device behaves | Palo Alto for things, Firewalla from 30 or 180 days | only uploads and regular calls to an address without a name | |
+| Isolate a device | Fortinet at the switch and the access point, Sophos through its program on the PC | yes, for a time, also inside its network. On a cable beside others it still reaches those | a button for it on the page |
+| Learn how a device behaves | Palo Alto for things, Firewalla from 30 or 180 days | one device at a time, for 14 days, and then rules to look at. Of all others only uploads and regular calls to an address without a name | a page for it |
 | Foreign access points | Meraki, Aruba, Mist | yes | |
 | Say when the detection itself does not work | not found, not looked for specially | yes | |
 
@@ -25,15 +26,15 @@ unless LibreControlCenter does it already. If something here is wrong, please op
 
 | What | Today | Possible on OpenWrt, and the limit | Planned |
 |---|---|---|---|
-| Block apps | no | by name, with lists that others keep up to date. Snort's own detectors are packaged, but from 2023, and names in QUIC are not read | by name |
-| Block kinds of websites | ads | by name. Large lists need memory for every group that has other rules | yes |
-| Rules by name of a website | no | dnsmasq can fill a set of the firewall. Websites that share an address get mixed up | for what is allowed |
-| Rules by user | a network per user | the user of each Wi-Fi client is known | for what is allowed |
-| Rules by VPN device | the VPN as a whole | each has an address of its own | yes |
-| Countries and lists from outside | for the whole line | the firewall can load them | per rule |
-| Rules nobody needs | hits are counted | | said on the page |
-| Clients of one network kept apart | in Wi-Fi | also at the sockets, where the switch chip's driver can do it | a setting |
-| Priority | by client, network, and for calls | by name as well | yes |
+| Block apps | by name: 148 apps, for a client, a group or a network | Snort's own detectors are packaged, but from 2023, and names in QUIC are not read | a page for it |
+| Block kinds of websites | ads, social networks, gambling and more, by name | large lists need memory for every group that has other rules | a page for it |
+| Rules by name of a website | for what is allowed | websites that share an address get mixed up | a page for it |
+| Rules by user | a network per user, and rules for what is allowed | up to half a minute after the login | a page for it |
+| Rules by VPN device | yes | | a page for it |
+| Countries and lists from outside | for the whole line and per rule | 20 MB of memory for a list of 100,000 networks | a page for it |
+| Rules nobody needs | said after 90 days | | |
+| Clients of one network kept apart | in Wi-Fi and at the sockets, or only through the router and its rules | where the switch chip's driver can do it. Not behind a switch of somebody else | a page for it |
+| Priority | by client, network, app, and for calls | apps that share an address get mixed up | |
 | Several internet lines, a second router | yes | | |
 | Apps by the shape of their traffic | no | the library nDPI is packaged, a program that uses the current one is not | no |
 | Files, viruses, data that leaves | no | only what is not encrypted, and only the beginning of a connection | no |
