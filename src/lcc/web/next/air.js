@@ -140,7 +140,10 @@ function Radio({ r, d, many }) {
       <p class="strong">
         Channel ${r.channel} is ${crowdWords(r.crowd)}
         ${r.busy !== null && r.busy !== undefined ? tr`, in use ${Math.round(r.busy * 100)} % of the time` : ""}.${" "}
-        ${weak ? tr`It may only send with ${Math.round(r.power)} dBm there, on ${best.channel} with ${Math.round(best.power)}.` + " " : ""}
+        ${weak
+          ? tr`It may only send with ${Math.round(r.power)} dBm there, on ${best.channel} with ${Math.round(best.power)}.` +
+            " "
+          : ""}
         ${wants === r.suggest
           ? tr`${r.suggest} is chosen and counts once you apply.`
           : best
