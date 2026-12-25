@@ -13,6 +13,11 @@ concurrency:
   cancel-in-progress: true
 jobs:
   quick:
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1/3, 2/3, 3/3]
+    name: quick ${{ matrix.share }}
     # The variable CHECKS_RUNNER names a runner of one's own.
     runs-on: ${{ vars.CHECKS_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 40
@@ -37,6 +42,7 @@ jobs:
           PYTHONPATH: src
           PYTHONDONTWRITEBYTECODE: "1"
           LCC_SLOW: "3"
+          LCC_PART: ${{ matrix.share }}
           WORKERS: ${{ vars.CHECKS_WORKERS || '2' }}
         run: |
           PATH="$RUNNER_TEMP/venv/bin:$PATH" python -m pytest -q -rs -p no:cacheprovider -n "$WORKERS" \

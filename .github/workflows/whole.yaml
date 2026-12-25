@@ -1,6 +1,7 @@
 # The parts of tools/gate.sh that the quick checks leave out: every control on
 # every page, the images for both kinds of processor, and the failures on a
-# virtual router. A release still has to pass tools/gate.sh as a whole.
+# virtual router, shared among eight machines (tests/conftest.py). A release still
+# has to pass tools/gate.sh as a whole.
 name: whole
 on:
   pull_request:
@@ -17,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [crawl, image, lab]
+        part: [crawl, image, lab 1/8, lab 2/8, lab 3/8, lab 4/8, lab 5/8, lab 6/8, lab 7/8, lab 8/8]
     name: ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 150
@@ -27,6 +28,20 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      # The virtual routers as they are before the tests: two minutes on each machine.
+      # Not the one that is stopped while it runs (ready-*), which wants the same processor.
+      - if: startsWith(matrix.part, 'lab')
+        id: images
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &images |
+            ~/.cache/lcc-lab/id_lab*
+            ~/.cache/lcc-lab/openwrt-*.img
+            ~/.cache/lcc-lab/base-*.qcow2
+            ~/.cache/lcc-lab/ap-*.qcow2
+            ~/.cache/lcc-lab/switch-*.qcow2
+          key: ${{ matrix.part }} ${{ hashFiles('tests/lab/vm.py', 'src/lcc/__init__.py', 'src/lcc/ansible/bootstrap.yml', '.github/workflows/whole.yaml') }} none
+          restore-keys: ${{ matrix.part }} ${{ hashFiles('tests/lab/vm.py', 'src/lcc/__init__.py', 'src/lcc/ansible/bootstrap.yml', '.github/workflows/whole.yaml') }}
       - name: What it needs
         run: |
           uv venv --quiet --python 3.13 ../venv
@@ -35,7 +50,7 @@ jobs:
           case "${{ matrix.part }}" in
             crawl) ../venv/bin/playwright install --with-deps chromium ;;
             image) sudo apt-get -qq install -y qemu-user-static >/dev/null ;;
-            lab)
+            lab*)
               sudo apt-get -qq install -y qemu-system-x86 qemu-utils bubblewrap mosquitto-clients >/dev/null
               ../venv/bin/ansible-galaxy collection install -r requirements.yml
               sudo chmod 666 /dev/kvm ;;
@@ -43,7 +58,21 @@ jobs:
           sudo -n sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 || true
           git config --global init.defaultBranch main
       - name: Check
-        run: PATH="$(dirname "$PYTHON"):$PATH" tools/gate.sh "${{ matrix.part }}"
+        id: check
+        run: |
+          read -r part share <<<"${{ matrix.part }}"
+          rc=0; LCC_PART=$share PATH="$(dirname "$PYTHON"):$PATH" tools/gate.sh "$part" || rc=$?
+          echo "images=$(find ~/.cache/lcc-lab -name '*-*.qcow2' ! -name 'ready-*' 2>/dev/null | wc -l)" >> "$GITHUB_OUTPUT"
+          exit $rc
+      # Also when a test has failed. By their number: a download that failed leaves one out,
+      # and then the next run adds it.
+      - if: always() && startsWith(matrix.part, 'lab') && !endsWith(steps.images.outputs.cache-matched-key, format(' {0}', steps.check.outputs.images))
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *images
+          key: ${{ matrix.part }} ${{ hashFiles('tests/lab/vm.py', 'src/lcc/__init__.py', 'src/lcc/ansible/bootstrap.yml', '.github/workflows/whole.yaml') }} ${{ steps.check.outputs.images }}
       - name: What it said
         if: always()
-        run: tail -n 150 ~/.local/state/lcc-gate/*.log
+        run: |
+          tail -n 150 ~/.local/state/lcc-gate/*.log
+          free -m; df -h / | tail -n 1; sudo dmesg | grep -iE 'out of memory|oom|killed' | tail -n 5 || true

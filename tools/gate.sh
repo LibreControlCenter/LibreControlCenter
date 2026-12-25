@@ -12,6 +12,7 @@
 #   tools/gate.sh [part ...]      parts: tests crawl image lab
 #   tools/gate.sh --passed        only says whether all of them have passed
 #
+# LCC_PART=3/8 runs the third of eight parts of the tests; that is not remembered as passed.
 # PYTHON names the Python with the test packages, WORKERS how many routers run at once.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -75,7 +76,7 @@ run() {
   local passed=${at[$1]:?no such part: $1}
   rm -f "$passed"
   if part "$1" >"$passed.log" 2>&1; then
-    touch "$passed"
+    [ -n "${LCC_PART:-}" ] || touch "$passed"
     echo "$1: passed in $((SECONDS - start)) s$(sed -n 's/^\([0-9]* passed before\)$/, \1 for the same code/p' "$passed.log" | head -1)"
   else
     grep -E "^(FAILED|ERROR|SKIPPED)" "$passed.log" | cut -c1-300 | head -30 || true

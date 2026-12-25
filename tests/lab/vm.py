@@ -326,7 +326,7 @@ class Router:
         end = time.time() + seconds
         while time.time() < end:
             if self.proc and self.proc.poll() is not None:
-                raise RuntimeError("the machine ended: " + (self.folder / "qemu.err").read_text()[-600:])
+                raise RuntimeError(f"the machine ended ({self.proc.returncode}): " + (self.folder / "qemu.err").read_text()[-600:])
             try:
                 self.ssh("true", 12)
                 return
@@ -360,6 +360,10 @@ class Router:
         said = self.ssh(f"cat > /tmp/stay.sh; sh /tmp/stay.sh {ssid} {key} {how}", 60, check=False, given=(HERE / "stay.sh").read_text())
         if said.strip() != "in":
             raise RuntimeError("the one who stays does not get in: " + said[-400:])
+
+    def fetch(self, *packages: str) -> None:
+        """OpenWrt's server does not always answer at once, and not every list it has is needed."""
+        self.ssh(f"for i in 1 2 3 4 5 6 7 8; do apk update >/dev/null; apk add {' '.join(packages)} >/dev/null && exit; sleep 10; done; exit 1", 600)
 
     def boot_id(self) -> str:
         return self.ssh("cat /proc/sys/kernel/random/boot_id").strip()
@@ -430,7 +434,7 @@ def _raw(say) -> Path:
     raw = CACHE / IMAGE
     if not raw.exists():
         say("fetching OpenWrt")
-        sh("curl", "-fsSL", "-o", f"{raw}.gz", URL)
+        sh("curl", "-fsSL", "--retry", "4", "--retry-all-errors", "-o", f"{raw}.gz", URL)
         if hashlib.sha256(Path(f"{raw}.gz").read_bytes()).hexdigest() != SHA256:
             raise RuntimeError("the image is not the one expected")
         sh("gunzip", "-f", f"{raw}.gz")
@@ -462,7 +466,8 @@ def _base(say) -> Path:
         r.proc.wait(120)
         say("packages")
         r.start()
-        r.ssh(f"apk update >/dev/null && apk add {' '.join(PACKAGES)} && echo 'mac80211_hwsim radios=3' > /etc/modules.d/mac80211-hwsim && cat > /etc/rc.local && sync", 400, given=RC_LOCAL)
+        r.fetch(*PACKAGES)
+        r.ssh("echo 'mac80211_hwsim radios=3' > /etc/modules.d/mac80211-hwsim && cat > /etc/rc.local && sync", 400, given=RC_LOCAL)
         r.reboot()
         say("the first apply")
         net = Internet()
@@ -507,7 +512,9 @@ def access_point(say=print) -> Path:
             r.cables = ["-netdev", f"user,id=lan,net={LAN}.0/24,host={LAN}.1,dns={LAN}.3,dhcpstart={LAN}.200,hostfwd=tcp:127.0.0.1:{r.port}-{AP}:22",
                         "-device", "virtio-net-pci,netdev=lan,mac=52:54:00:12:35:01"]
             r.start()
-            r.ssh(f"echo nameserver {LAN}.3 > /tmp/resolv.conf; apk update >/dev/null && apk add {' '.join(PACKAGES)} ip-tiny kmod-veth wireguard-tools && echo 'mac80211_hwsim radios=3' > /etc/modules.d/mac80211-hwsim && sync", 400)
+            r.ssh(f"echo nameserver {LAN}.3 > /tmp/resolv.conf")
+            r.fetch(*PACKAGES, "ip-tiny", "kmod-veth", "wireguard-tools")
+            r.ssh("echo 'mac80211_hwsim radios=3' > /etc/modules.d/mac80211-hwsim && sync", 400)
             r.ssh("sync; poweroff", check=False)
             r.proc.wait(120)
             shutil.move(r.disk, out)
