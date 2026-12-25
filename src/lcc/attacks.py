@@ -124,12 +124,15 @@ def add(app: FastAPI, ctl: Any) -> None:
         s, store, now = ctl.running(site), ctl.store(site), time.time()
         clients = ctl.monitor.live(site, s)["clients"]
         by_ip, by_mac = {c["ip"]: c for c in clients if c.get("ip")}, {c["mac"]: c for c in clients}
+        tests = [(f["ip"], f["first"], f["last"]) for f in store.findings("test = 1")]
         out: dict[tuple[str, int], dict] = {}
         for r in store.lines(int(now - max(1, min(days, 400)) * 86400), source="snort", limit=5000):
             f = finding(f"snort[1]: {r['text']}")
             if not f:
                 continue
             f = sides(s, f, by_ip)
+            if f["sid"] == TRIAL and any(f["ip"] == ip and a <= r["at"] <= b for ip, a, b in tests):
+                continue                               # nobody's fault (trial.py)
             had = out.setdefault((f["ip"], f["sid"]), f | {"last": r["at"], "count": 0, "others": []})
             had["count"] += 1
             had["first"] = r["at"]

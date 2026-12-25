@@ -88,10 +88,11 @@ def book(site: Site, store: Store, hits: list[dict]) -> list[dict]:
             old = next(iter(store.findings("whose = ? and role = ? and kind = ? and subject = ? and test = ?", _same(h))), None)
             new = {"whose": h["whose"], "ip": h["ip"], "who": h["who"], "role": h["role"], "family": h["family"], "kind": h["kind"], "subject": h["subject"], "test": h["test"]}
             if old:
-                more = old["evidence"]
                 again = old["state"] == "done" and not h["test"] and h["at"] > old["ended"]
+                # Dealt with and here again: how sure it is starts anew.
+                more = {k: v for k, v in old["evidence"].items() if not (again and k == "with")}
                 new |= {"id": old["id"], "first": min(old["first"], h["first"]), "last": max(old["last"], h["at"]), "n": old["n"] + h["n"],
-                        "severity": max(old["severity"], h["severity"], key=RANK.__getitem__), "state": "open" if again else old["state"], "ended": old["ended"],
+                        "severity": h["severity"] if again else max(old["severity"], h["severity"], key=RANK.__getitem__), "state": "open" if again else old["state"], "ended": old["ended"],
                         "evidence": more | h["more"] | {"others": list(dict.fromkeys([*h["others"], *more.get("others", [])]))[:OTHERS]}}
             else:
                 new |= {"first": h["first"], "last": h["at"], "n": h["n"], "severity": h["severity"], "state": "done" if h["test"] else "open", "ended": 0, "evidence": h["more"] | {"others": h["others"]}}

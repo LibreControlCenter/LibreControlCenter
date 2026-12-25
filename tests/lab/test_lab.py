@@ -1219,6 +1219,26 @@ def test_known_attacks(home):
     assert until(lambda: 24017 in found()), log()
     assert not found()[24017]["cut"] and found()[24017]["mac"] == "02:00:00:00:00:77", found()
     assert r.ssh("for p in $(pidof snort); do grep ^Uid /proc/$p/status; done").split()[1] != "0"
+    # What it had to look at came to it, and the test of the detection goes from one end to the other and accuses nobody.
+    i = home.api("GET", "/live")["intrusion"]
+    assert i["offered"] > 0 and i["taken"] >= i["offered"] * .8, i
+    real = lambda: [(f["whose"], f["subject"], f["severity"], f["state"]) for f in home.api("GET", "/findings")["list"] if not f["test"]]        # noqa: E731
+    assert real() == [("02:00:00:00:00:77", "24017", "sure", "open")]
+    home.api("PUT", "/sections/detection", {"test": home.net.url.rstrip("/")})
+
+    def trial() -> dict:
+        j = home.ended(home.api("POST", "/detection/test", {})["job"], 200)
+        print(j["error"], j["log"], log(), sep="\n")
+        return {x["id"]: x["why"] or x["ok"] for x in (j["result"] or {}).get("steps", [])}
+    for _ in range(2):                                             # twice: it is not kept quiet the second time
+        assert trial() == {"request": True, "snort": True, "controller": True, "message": "there is no address to send messages to"}
+    # A Snort that hangs finds nothing, and the lines from before do not speak for it.
+    r.ssh("kill -STOP $(pidof snort)")
+    assert trial() == {"request": True, "snort": "Snort did not find it"}
+    r.ssh("kill -CONT $(pidof snort)")
+    assert [f["state"] for f in home.api("GET", "/findings")["list"] if f["test"]] == ["done"] and len(real()) == 1
+    assert [f["mac"] for f in home.api("GET", "/attacks")["list"]] == ["02:00:00:00:00:77"]
+    assert not r.ssh("ip netns | grep lcc-trial; ip link | grep lcc1999; ls /tmp | grep lcc-trial/", check=False).strip()
     look("block", ignore=[9000003])
     assert until(lambda: runs() and not fetch("rebots.php"), 20), log()
     assert fetch() and fetch("maybe.php") and fetch("wrong.php"), log()
@@ -2104,6 +2124,19 @@ pidof avahi-daemon >/dev/null && echo mdns; ip link show vpn >/dev/null 2>&1 && 
 nslookup ads.example 127.0.0.1 2>&1 | grep -qE 'Address.*0\\.0\\.0\\.0|NXDOMAIN' && nslookup -type=a ads.example 127.0.0.1 2>&1 | grep -q 'can.t find\\|NXDOMAIN\\|0.0.0.0' && [ -s "$(uci -q get dhcp.@dnsmasq[0].serversfile)" ] && echo ads"""
 
 
+# The lists are two days old: fetched again, and left alone once they are new.
+AGED = """/etc/init.d/lcc-lists running && echo runs
+aged() { find /tmp/banIP-backup /var/run/adblock-fast -type f -exec touch -d "@$(($(date +%s) - 172800))" {} +; }
+new() { find "$1" -type f -mmin -60 | head -n 1 | grep -q .; }
+/etc/init.d/lcc-lists stop; aged; new /tmp/banIP-backup || echo aged
+EVERY=2 /etc/lcc/lists.sh & p=$!
+for i in $(seq 40); do new /tmp/banIP-backup && new /var/run/adblock-fast/dnsmasq.servers && break; sleep 1; done
+new /tmp/banIP-backup && echo banip; new /var/run/adblock-fast/dnsmasq.servers && echo ads
+sleep 12; kill $p; logread | grep -c "lcc-lists: fetches"
+for i in $(seq 30); do grep -q '"active"' /var/run/banIP/banIP.runtime.json && break; sleep 1; done
+/etc/init.d/lcc-lists start"""
+
+
 # Three who stand at the door: one only looks, one tries twice, one three times.
 KNOCK = r"""
 say() { logger -p authpriv.info -t "dropbear[$1]" "$2"; }
@@ -2137,6 +2170,7 @@ def everything_on(home):
         while time.time() < end and len(seen := set(home.router.ssh(SEEN, check=False).split())) < 5:
             time.sleep(3)
         out["seen on"], out["probe on"] = seen, home.probe()
+        out["fetched"] = home.router.ssh(AGED, 120, check=False)
         out["knocked"] = home.router.ssh(KNOCK, 60, check=False)
         out["dialled"] = dict(x.split() for x in phone.ssh(dial, 90, given=conf).splitlines() if x.endswith((" ok", " no")))
         out["wg"] = home.router.ssh("wg show; logread | tail -n 40 | cut -c1-200; tc qdisc show; cat /etc/config/adblock-fast; uci show dhcp | head -20; ls /var/run/adblock-fast; /etc/init.d/banip status", check=False)
@@ -2174,6 +2208,11 @@ def test_what_is_switched_on_works(everything_on):
     assert everything_on["probe on"] == FINE
     j = everything_on["again"]
     assert j["state"] == "ok" and not j["result"]["gw"]["write"], j["log"][-1500:]
+
+
+@pytest.mark.xdist_group("features")
+def test_lists_are_fetched_again_when_they_are_old(everything_on):
+    assert everything_on["fetched"].split() == ["runs", "aged", "banip", "ads", "2"], (everything_on["fetched"], everything_on["wg"])
 
 
 @pytest.mark.xdist_group("features")

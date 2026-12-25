@@ -1,5 +1,6 @@
 """The test of the detection: what it says at each step, and that it accuses nobody."""
 import time
+from pathlib import Path
 
 import pytest
 
@@ -87,6 +88,11 @@ def test_only_the_test_is_a_test(site):
     assert sorted((f["test"], f["n"]) for f in store.findings()) == [(0, 1), (0, 1), (1, 2)]
     with logs.trial(site.id):
         assert logs.seen(site.id, "192.168.10.152") is None             # the next one starts anew
+
+
+def test_a_second_test_is_not_kept_quiet():
+    """Snort writes the same about the same device once in five minutes, but not this."""
+    assert f"sid = {attacks.TRIAL}, type = 'limit', track = 'by_src', count = 1, seconds = 1 " in (Path(trial.__file__).parent / "files/lcc-intrusion.lua").read_text()
 
 
 def test_before_it_starts(site):

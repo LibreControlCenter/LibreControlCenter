@@ -63,6 +63,18 @@ def test_two_that_agree(poll):
     assert "Two different signs of malware at camera" not in poll(LISTED, BAD(""), at=1260)
 
 
+def test_dealt_with_and_here_again(poll):
+    """How sure it was the last time says nothing about this time."""
+    poll(BAD(""), LISTED)
+    for f in poll.store.findings():
+        assert f["severity"] == "sure"
+        poll.store.put_finding(f | {"state": "done", "ended": poll.now + 10})
+    poll(LISTED, at=9000)
+    f = next(f for f in poll.store.findings() if f["kind"] == "address")
+    assert (f["state"], f["severity"], f["n"]) == ("open", "likely", 2) and "with" not in f["evidence"]
+    assert "Two different signs of malware at camera" in poll(BAD(""), at=9060)         # and two of them are told anew
+
+
 def test_two_that_do_not(poll):
     poll(BAD(""))
     assert not any("Two" in x for x in poll(LISTED, at=2 * 3600))                       # not within an hour

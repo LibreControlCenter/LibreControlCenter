@@ -37,13 +37,16 @@ in_it udhcpc -i "${a}c" -f -n -q -t 15 -T 1 -s "$d/said" > /dev/null 2>&1
 read -r mine mask way < "$d/lease"
 in_it ip addr add "$mine/$mask" dev "${a}c"; in_it ip route add default via "${way%% *}"
 echo "client $mine"
+# The client gets the same address every time, so the line of the last test may still be there.
+line() { logread | grep "snort\[" | grep -F "} $mine:" | tail -n 1; }
+old=$(line)
 # Any answer will do, and one that is cut off as well.
 in_it uclient-fetch -q -T 5 -O /dev/null "http://$ip:$port$path" > /dev/null 2>&1
 echo "asked"
 n=0
 while [ $n -lt 10 ]; do
-	got=$(logread | grep "snort\[" | grep -F "} $mine:" | tail -n 1)
-	[ -z "$got" ] || { echo "found ${got#*: }"; break; }
+	got=$(line)
+	[ -z "$got" ] || [ "$got" = "$old" ] || { echo "found ${got#*: }"; break; }
 	sleep 1; n=$((n + 1))
 done
 echo "done"
