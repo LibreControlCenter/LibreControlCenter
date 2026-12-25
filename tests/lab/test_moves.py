@@ -1,8 +1,10 @@
 """A phone that joins with a password of its own under a new address, on a
 real router: hostapd, dnsmasq and the firewall have to agree at once."""
+import json
 import re
 import time
 
+from . import vm
 from .test_lab import home  # noqa: F401
 
 PHONE = {"mac": "02:11:11:11:11:01", "network": "visitors", "host": 50}
@@ -21,7 +23,8 @@ rm -f /tmp/$who.pid /tmp/$who.got /tmp/$who.log
 [ "$mac" ] || exit 0
 n ip addr flush dev "$who"; n ip link set "$who" down; n ip link set "$who" address "$mac"; n ip link set "$who" up
 printf 'network={\n\tssid="Demo-Visitors"\n\tscan_ssid=1\n\tscan_freq=5180\n\tkey_mgmt=WPA-PSK\n\tpsk="%s"\n}\n' "$key" > /tmp/$who.conf
-n wpa_supplicant -P /tmp/$who.pid -i "$who" -c /tmp/$who.conf > /tmp/$who.log 2>&1 < /dev/null &
+ip netns exec w wpa_supplicant -i "$who" -c /tmp/$who.conf > /tmp/$who.log 2>&1 < /dev/null &
+echo $! > /tmp/$who.pid
 for i in $(seq 150); do [ "$(n cat /sys/class/net/$who/operstate)" = up ] && break; sleep 0.1; done
 printf '#!/bin/sh\n[ "$1" = bound ] && ip addr add "$ip/24" dev "$interface" && ip link set "$interface" up && echo "$ip" > /tmp/%s.got\nexit 0\n' "$who" > /tmp/$who.sh; chmod +x /tmp/$who.sh
 n udhcpc -i "$who" -n -q -t 5 -T 1 ${4:+-x hostname:$4} -s /tmp/$who.sh > /dev/null 2>&1
@@ -110,3 +113,35 @@ ucode /etc/lcc/moves.uc""")
     r.ssh(RADIO)
     assert join(r, "w", new[3], c["password"]) == "10.77.30.50", why()
     assert until(lambda: not everywhere(new[3]), 5), (everywhere(new[3]), stands(r), why())
+
+
+def test_home_assistant_hears_of_one_phone(home):
+    """Under each address it is the client with the one from the settings, and
+    somebody who changes the address does not leave."""
+    r, broker, new = home.router, vm.Broker(), [f"02:22:22:22:22:1{i}" for i in range(2)]
+    own = "demo/gw/client/" + PHONE["mac"].replace(":", "")
+    state = lambda: json.loads(broker.got.get(own) or "{}").get("state")      # noqa: E731
+    why = lambda: (broker.order[-25:], r.ssh("logread -e lcc-bridge | tail; cat /var/run/lcc-moves", check=False))      # noqa: E731
+    try:
+        ha = home.api("GET", "")["integrations"]
+        home.api("PUT", "/sections/integrations", ha | {"homeassistant": ha["homeassistant"] | {"mqtt_port": broker.port}})
+        home.api("POST", "/changes", {"message": "lab", "ops": [{"op": "put", "collection": "clients", "key": "phone", "value": PHONE}]})
+        home.change(gw={"mqtt_broker": f"{vm.WAN}.2"})
+        j = home.apply()
+        assert j["state"] == "ok", j["log"][-1500:]
+        c = home.api("POST", "/credentials", {"kind": "password", "name": "Anna", "wlan": "visitors"})
+        assert home.api("PATCH", f"/credentials/{c['id']}", {"client": "phone"})["failed"] == {}
+        r.ssh(RADIO)
+        assert until(lambda: "demo/gw/status" in broker.got), why()
+        home.kill()
+        for mac in new:
+            assert join(r, "w", mac, c["password"]) == "10.77.30.50", why()
+            assert until(lambda: state() == "home", 15), why()
+        # The second one is it now; what is still said about the first changes nothing.
+        time.sleep(5)
+        assert state() == "home" and not [t for t in broker.got if any(t.endswith(m.replace(":", "")) for m in new)], why()
+        assert json.loads(broker.got["demo/gw/event/connect"])["name"] == "phone", broker.got
+        join(r, "w", "")
+        assert until(lambda: state() == "not_home", 30), why()
+    finally:
+        broker.close()
