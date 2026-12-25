@@ -19,7 +19,7 @@ import {
   useState,
 } from "./base.js";
 import { asIs } from "./map.js";
-import { list, newRuleId, off, reach, ruleParts } from "./net.js";
+import { list, narrow, newRuleId, off, reach, ruleParts } from "./net.js";
 import { Here, Sheet, useSpot } from "./parts.js";
 import { DAYS, RulePart } from "./rulepart.js";
 import { tr } from "./lang.js";
@@ -395,6 +395,7 @@ export const beforeGeneral = (doc, r) => {
       (q.src === r.src || q.src === "*" || r.src === "*") &&
       q.dest === r.dest &&
       !off(q) &&
+      !narrow(q) &&
       !list(q.src_mac).length &&
       !list(q.src_ip).length &&
       !list(q.dest_ip).length &&

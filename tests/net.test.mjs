@@ -210,3 +210,10 @@ for (const by of [{ dest_name: ["example.org"] }, { src_user: ["ben"] }, { dest_
   d.firewall.rules.push({ id: "in", src: "visitors", dest: "visitors", proto: "tcp", dest_port: 80, target: "ACCEPT" }); assert.deepEqual([to(80).ok, to(22).ok], [true, false]);
   at.zone.forward = "ACCEPT"; assert.equal(to(22).ok, true);
 }
+
+// A service of the router for one user or country is not open for the network, and its switch leaves that rule alone.
+for (const by of [{ src_user: ["ben"] }, { src_list: "far" }]) {
+  const d = structuredClone(doc); d.firewall.rules.unshift({ id: "one", src: "visitors", proto: "tcp", dest_port: 22, target: "ACCEPT", ...by });
+  assert.equal(N.serviceOpen(d, "visitors", "ssh"), N.serviceOpen(doc, "visitors", "ssh")); assert.equal(N.serviceOpen(d, "visitors", "ssh"), false);
+  assert.equal(N.serviceRule(d, "visitors", "ssh"), undefined);
+}

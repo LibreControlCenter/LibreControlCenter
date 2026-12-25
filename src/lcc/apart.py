@@ -92,7 +92,7 @@ def isolate(ctl: Any, name: str, site: Site, mac: str, seconds: int, by: Any = N
         if mac not in have and len(have) >= MOST:
             raise ValueError("too many are isolated already")
         had = have.get(mac)
-        x = {"until": round(now + seconds), "since": had["since"] if had else round(now), "name": who, "by": bool(by), "finding": (finding or {}).get("id"), "via": c.get("via")}
+        x = {"until": round(now + seconds), "since": had["since"] if had else round(now), "name": who, "by": by is not None, "finding": (finding or {}).get("id"), "via": c.get("via")}
         store.note(NOTE, json.dumps(have | {mac: x}))
     long = people.lasts(max(1, round(seconds / 60)))
     if by is not None:

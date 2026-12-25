@@ -317,7 +317,13 @@ function served(id) {
 export function serviceRule(doc, net, service) {
   const s = served(service);
   return inputRules(doc, net).find(
-    (r) => r.src === net && r.target === "ACCEPT" && !list(r.src_mac).length && !list(r.src_ip).length && serves(r, s),
+    (r) =>
+      r.src === net &&
+      r.target === "ACCEPT" &&
+      !list(r.src_mac).length &&
+      !list(r.src_ip).length &&
+      !narrow(r) &&
+      serves(r, s),
   );
 }
 // Whether the router answers there: the first rule that fits, else the zone.
@@ -329,6 +335,7 @@ export function serviceOpen(doc, net, service) {
     (q) =>
       !off(q) &&
       !timed(q) &&
+      !narrow(q) &&
       !list(q.src_mac).length &&
       !list(q.src_ip).length &&
       !list(q.src_port).length &&
