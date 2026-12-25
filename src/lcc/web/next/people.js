@@ -218,7 +218,9 @@ function Maybe({ l, mac, s }) {
       onClick=${() =>
         s.run(async () => {
           const c = item("clients", l.maybe);
-          await edit("clients", l.maybe, { macs: [...(c.macs || []), mac] });
+          // What the router goes by for this one is in the settings.
+          if ((l.rights || []).length) await edit("clients", l.maybe, { macs: [...(c.macs || []), mac] });
+          else await api("POST", `sites/${store.site}/moves`, { mac, client: l.maybe });
           if (l.waiting) await who("allow", [mac], l.maybe);
           toast(tr`Noted as ${nick(l.maybe)}`);
           closeSheet();
@@ -227,7 +229,11 @@ function Maybe({ l, mac, s }) {
     >
       <span>
         <b>It is ${nick(l.maybe)}</b>
-        <small>Same name, new address. Keep both as one device</small>
+        <small>
+          ${(l.rights || []).length
+            ? tr("Same name, new address. It has rules or limits, so check that it is really yours. Takes an apply")
+            : tr("Same name, new address. Keep both as one device")}
+        </small>
       </span>
     </button>`
   );

@@ -1,7 +1,9 @@
 // Who gets into a Wi-Fi with something of their own: an individual password
 // (PPSK), a user name with a password, or a certificate (802.1X).
+import { movable } from "./moves.js";
 import {
   Choice,
+  Pick,
   Err,
   Field,
   Icon,
@@ -13,6 +15,7 @@ import {
   items,
   netOpts,
   netName,
+  nick,
   store,
   toast,
   useApi,
@@ -228,6 +231,20 @@ function One({ g, fresh, onMade, onNews, vlans }) {
           options=${[["", tr("The Wi-Fi's own")], ...netOpts()]}
           onSave=${(v) => change({ network: v })}
           hint=${g.lost ? tr("Its network does not exist any more, so it lets nobody in. Pick another one.") : ""}
+        />`
+      )}
+      ${g.kind === "password" && items("clients").some(movable) && (
+        html`<${Pick}
+          label="Belongs to"
+          value=${g.client || ""}
+          options=${[
+            ["", tr("nobody in particular")],
+            ...items("clients")
+              .filter(movable)
+              .map((c) => [c.name, nick(c.name)]),
+          ]}
+          onSave=${(v) => change({ client: v })}
+          hint="Whoever joins with it is this client, whatever its MAC address: with its IP address, rules and limits."
         />`
       )}
       ${!cert && (

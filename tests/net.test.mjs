@@ -217,3 +217,10 @@ for (const by of [{ src_user: ["ben"] }, { src_list: "far" }]) {
   assert.equal(N.serviceOpen(d, "visitors", "ssh"), N.serviceOpen(doc, "visitors", "ssh")); assert.equal(N.serviceOpen(d, "visitors", "ssh"), false);
   assert.equal(N.serviceRule(d, "visitors", "ssh"), undefined);
 }
+
+// A client that was recognised under another address is found under that one,
+// as long as it is not there with its own.
+const tab = { name: "tab", mac: "02:AA:00:00:00:01" }, other = { mac: "a6:00:00:00:00:02", name: "tab", moved: true };
+assert.equal(N.seenAs({ clients: [other] }, tab), other);
+assert.equal(N.seenAs({ clients: [other, { mac: "02:aa:00:00:00:01", name: "tab" }] }, tab).mac, "02:aa:00:00:00:01");
+assert.equal(N.seenAs({ clients: [{ ...other, moved: false }] }, tab), null);
