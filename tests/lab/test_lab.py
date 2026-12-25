@@ -1552,7 +1552,7 @@ def test_who_is_connected_with_whom(home):
     assert until(lambda: [d["ok"] for d in seen()] == [True]), seen()
     r.ssh(knock % ("10.77.20.$((i + 100))", 8080))
     log = lambda: str(home.api("GET", "/findings")) + r.ssh("grep -c . /proc/net/nf_conntrack; grep -c dport=23 /proc/net/nf_conntrack; grep dport=23 /proc/net/nf_conntrack | head -3; sysctl net.netfilter | grep tcp_timeout; ip -6 neigh show; logread | tail -15", check=False)       # noqa: E731
-    r.ssh(knock % ("9.9.$i.78", 23))
+    r.ssh(knock % ("9.8.$i.78", 23))
     assert until(lambda: "internet:23" in found()), log()
     f = found()["internet:23"]
     assert (f["whose"], f["severity"], f["evidence"]["tried"] >= 20) == ("02:00:00:00:00:77", "likely", True), f
@@ -1564,7 +1564,8 @@ def test_who_is_connected_with_whom(home):
     assert "9.9.9.78" in said["answers"] and "tcp 9.9.9.78 4444" in mine and not any(k.endswith(" 53") for k in mine), (said["answers"], mine)
     assert mine["tcp 9.9.9.78 4444"][0] == 1 and len(mine["tcp 9.9.9.78 4444"]) == 2 and set(said["flows"]) <= {n["ip"] for n in said["neighbours"]} | set(said["six"]), said["flows"].keys()
     home.serve()
-    assert "9.9.9.78" not in json.dumps([home.api("GET", x) for x in ("/live", "/findings", "/events")])
+    shown = json.dumps([home.api("GET", x) for x in ("/live", "/findings", "/events")])
+    assert "9.9.9.78" not in shown, shown[max(0, shown.find("9.9.9.78") - 600):][:900]
 
 
 # Two in the same network and one in another, with a page each. The first one's comes after a while.
