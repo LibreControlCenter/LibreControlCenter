@@ -1331,7 +1331,9 @@ def test_known_attacks(home):
     # A Snort that hangs finds nothing, and the lines from before do not speak for it.
     r.ssh("kill -STOP $(pidof snort)")
     assert trial() == {"request": True, "snort": "Snort did not find it"}
-    r.ssh("kill -CONT $(pidof snort)")
+    # The one who watches over it may have started another one by now.
+    r.ssh("kill -CONT $(pidof snort)", check=False)
+    assert until(runs), log()
     assert [f["state"] for f in home.api("GET", "/findings")["list"] if f["test"]] == ["done"] and len(real()) == 1
     assert [f["mac"] for f in home.api("GET", "/attacks")["list"]] == ["02:00:00:00:00:77"]
     assert not r.ssh("ip netns | grep lcc-trial; ip link | grep lcc1999; ls /tmp | grep lcc-trial/", check=False).strip()

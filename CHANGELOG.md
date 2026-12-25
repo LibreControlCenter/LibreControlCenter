@@ -40,9 +40,6 @@ sites; the way back is in `docs/operating.md`, "A new version".
   Until now that only happened when something was applied or the router started.
 - Known attacks that the rule itself is sure of are marked on the router in "Only tell" as
   well. For that the changes have to be applied once.
-
-## 0.5.7
-
 - Threat blocking tells when a device of yours wanted to reach an address on one of its
   lists: a message of the kind "Known attacks". That is how a device with malware on it
   gives itself away. Not every list works in that direction.
