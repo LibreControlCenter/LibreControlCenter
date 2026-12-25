@@ -27,7 +27,7 @@ AGREE = 3600
 OTHERS = 5                                 # addresses at the other end that are kept
 # MITRE ATT&CK, for whoever sorts by it.
 TECHNIQUE = {"malware": "T1071", "address": "T1071", "attack": "T1190", "login": "T1110", "dhcp": "T1557.003", "air": "T1557.004",
-             "scan": "T1046", "access": "T1078", "upload": "T1048", "router": "T1557.002"}
+             "scan": "T1046", "access": "T1078", "upload": "T1048", "router": "T1557.002", "decoy": "T1018"}
 
 
 def _hit(kind: str, family: str, subject: Any, severity: str, at: float, role: str, mac: str | None, ip: str, who: str, other: str = "", **more: Any) -> dict:
@@ -66,6 +66,11 @@ def air(ssid: str, bssid: str, device: str, at: float) -> dict:
 def scan(p: dict, what: str, n: int, at: float) -> dict:
     """`what`: "addresses" or "ports"."""
     return _hit("scan", "probing", what, "likely", at, "suspect", p["mac"], p["src"], p["who"] or p["src"], p["dst"], tried=n)
+
+
+def decoy(p: dict, many: bool, at: float) -> dict:
+    """Whoever looks what is there knocks once and goes on. `many`: that one stayed."""
+    return _hit("decoy", "probing", "decoy", "likely" if many else "look", at, "suspect", p["mac"], p["src"], p["who"] or p["src"], p["dst"])
 
 
 def access(device: str, ip: str, client: dict | None, key: str | None, sure_of_it: bool, at: float) -> dict:

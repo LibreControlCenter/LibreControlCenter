@@ -65,6 +65,7 @@ NEW = {
     "0.7.0": {
         "intrusion.key": "more rules for known attacks, with a key of one's own",
         "intrusion.between": "known attacks from one network to another",
+        "detection.decoys": "addresses that are only there as a decoy",
     },
 }
 # The steps of accounts.db and of a site's database that a version has.

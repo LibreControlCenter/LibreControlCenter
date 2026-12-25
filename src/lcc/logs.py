@@ -32,7 +32,8 @@ BANIP = re.compile(r"^banIP/([\w.-]+)/(\w+)(?:/([\w.-]+))?:$")
 ARP = re.compile(r"^(?:kernel: )?(?:\[\s*\d+\.\d+\] )?(?P<why>lcc foreign router:)\s*IN=(?P<in>\S*) .*?\bMACSRC=(?P<mac>\S+) IPSRC=(?P<src>\S+) MACDST=\S+ IPDST=(?P<dst>\S+)")
 OWN = {"lcc banned:": ("Banned device", "drop"), "lcc waiting:": ("Waiting to be let in", "drop"),
        "lcc paused:": ("Paused", "reject"), "lcc time used up:": ("Time used up", "reject"),
-       "lcc ha blocked:": ("Blocked by Home Assistant", "reject"), "lcc foreign DHCP:": ("Foreign DHCP server", "drop"), "lcc foreign router:": ("Pretends to be the router", "drop")}
+       "lcc ha blocked:": ("Blocked by Home Assistant", "reject"), "lcc foreign DHCP:": ("Foreign DHCP server", "drop"), "lcc foreign router:": ("Pretends to be the router", "drop"),
+       "lcc decoy:": ("Decoy", "reject")}
 PROTO = {"1": "icmp", "2": "igmp", "58": "icmpv6"}
 # Somebody at the door of a device who did not get in: dropbear and LuCI. Who says
 # no name only looked whether there is a door.
@@ -150,6 +151,10 @@ class Logs:
                 if h := self._scans.add(site, p, at):
                     hits.append(h)
                     if at > now - WITHIN and not findings.fine(site, h) and (e := self._attacks.scans(site, store, p, h, now)):
+                        events.append(e)
+                if p["why"] == "lcc decoy:":
+                    hits.append(h := self._scans.decoy(site, p, at))
+                    if h["severity"] != "look" and at > now - WITHIN and not findings.fine(site, h) and (e := self._attacks.decoy(site, store, p, now)):
                         events.append(e)
                 if name_of := attacks.on_a_list(p):
                     hits.append(h := findings.address(p, name_of, at))

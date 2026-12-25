@@ -1427,6 +1427,39 @@ def test_rules_of_an_own_key_and_between_the_networks(home):
     assert now()["rules"] == 2 and fetch("asks.php")
 
 
+def test_a_decoy_at_an_address_nobody_has(home):
+    """It is there like any other device, in every network, and has nothing open, not even for whom the router is."""
+    r = home.router
+    home.api("PUT", "/sections/detection", {"decoys": ["10.77.10.9", "10.77.20.9"]})
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
+    r.stay(how="busy")
+    r.ssh("ip netns exec c ip route add default via 10.77.10.1; ip netns exec c ping -c 1 -W 3 10.77.10.1")
+    door = lambda ip, port: r.ssh(f"ip netns exec c uclient-fetch -T 3 -O /dev/null http://{ip}:{port}/ 2>&1", check=False)       # noqa: E731
+    found = lambda: [(f["kind"], f["whose"], f["severity"], sorted(f["evidence"]["others"])) for f in home.api("GET", "/findings")["list"]]      # noqa: E731
+
+    def until(what, seconds: float = 30):
+        end = time.time() + seconds
+        while what() and time.time() < end:
+            time.sleep(1)
+    log = lambda: r.ssh("nft list chain inet fw4 input; ip -br addr; ip netns exec c ip neigh; logread | tail -20", check=False)       # noqa: E731
+    a, b = door("10.77.10.1", 80), door("10.77.10.9", 80)
+    assert "sent" not in a and "ermitted" in b, (a, b, log())
+    assert "10.77.10.9 dev w9 lladdr" in r.ssh("ip netns exec c ip neigh"), log()
+    until(lambda: not found())
+    assert found() == [("decoy", "02:00:00:00:00:77", "look", ["10.77.10.9"])], (found(), log())
+    assert "ermitted" in door("10.77.20.9", 22), log()
+    until(lambda: found()[0][2] == "look")
+    assert found() == [("decoy", "02:00:00:00:00:77", "likely", ["10.77.10.9", "10.77.20.9"])], (found(), log())
+    assert [e["text"] for e in home.api("GET", "/events") if e["kind"] == "attack"] == ["10.77.10.240 knocks at the doors of 10.77.20.9, which is only there as a decoy"]
+    r.reboot()
+    assert "10.77.20.9/32" in r.ssh("ip addr show dev br-lan.20") and "lcc decoy" in r.ssh("nft list chain inet fw4 input")
+    assert home.probe() == FINE, r.why
+    home.api("PUT", "/sections/detection", {})
+    j = home.apply()
+    assert j["state"] == "ok" and "10.77.10.9" not in r.ssh("ip addr; nft list ruleset; ls /etc/lcc; cat /etc/config/network"), j["log"][-1500:]
+
+
 # A provider for names that notes what it is told.
 NAMES = r"""set -e
 for n in 1 2; do ip netns exec isp1 ip addr add 198.51.10$n.1/24 dev isp1; done

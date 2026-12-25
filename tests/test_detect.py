@@ -11,7 +11,7 @@ from lcc.logs import WRONG, Logs
 from lcc.model import Detection, Fine
 from lcc.store import Store
 
-from test_features import root  # noqa: F401
+from test_features import files, root  # noqa: F401
 
 CAM = {"mac": "02:c1:00:00:00:05", "ip": "192.168.20.41", "hostname": "camera"}
 PC = {"mac": "02:c1:00:00:00:09", "ip": "192.168.10.50", "hostname": "desk"}
@@ -37,6 +37,53 @@ def poll(root):          # noqa: F811
     go.site, go.store, go.now, go.logs = load_site(root / "s"), Store(None), start, logs
     go.kinds = lambda: [(f["kind"], f["subject"], f["severity"]) for f in go.store.findings()]
     return go
+
+
+# --- an address that nobody has ------------------------------------------------
+
+def knock(dst="192.168.10.9", dport=80, src=CAM["ip"], proto="TCP"):
+    return packet(dst, dport, src, proto, why="lcc decoy: ", to="")
+
+
+def test_a_decoy(poll):
+    # Once: whoever looks what is there does that. It is written down.
+    assert poll(knock(), knock()) == [] and poll.kinds() == [("decoy", "decoy", "look")]
+    assert poll(knock(dport=443), at=60) == []
+    assert poll(knock(dport=22), at=90) == ["camera knocks at the doors of 192.168.10.9, which is only there as a decoy"]
+    assert poll.kinds() == [("decoy", "decoy", "likely")] and poll(knock(dport=23), at=120) == []
+
+
+def test_two_decoys(poll):
+    assert poll(knock(), knock("192.168.20.9", 0, proto="ICMP")) == ["camera knocks at the doors of 192.168.20.9, which is only there as a decoy"]
+
+
+def test_slow_enough_is_only_worth_a_look(poll):
+    for i, port in enumerate((80, 443, 22, 23)):
+        assert poll(knock(dport=port), at=i * 700) == []
+    assert poll.kinds() == [("decoy", "decoy", "look")]
+
+
+def test_a_program_that_shows_the_network_is_never_sure(poll):
+    """It sets off the decoys, is refused everywhere, and Snort knows some of what it sends."""
+    poll(*(knock(dport=p) for p in range(1, 30)), *(packet(f"192.168.10.{i}", 445) for i in range(20, 60)), *(packet(PC["ip"], p) for p in range(1, 60)),
+         f'snort[1]: [1:5:1] "INDICATOR-SCAN made up" [Priority: 2] {{TCP}} {CAM["ip"]}:5 -> {PC["ip"]}:80')
+    assert len(poll.kinds()) == 3 and "sure" not in {k[2] for k in poll.kinds()}
+
+
+def test_where_a_decoy_can_be(root):          # noqa: F811
+    def at(*ips, **more):
+        def change(d):
+            d["detection"] = {"decoys": list(ips)} | more
+        return files(root, change=change)
+    f = at("192.168.20.9", "192.168.10.9")
+    assert "list ipaddr '192.168.10.9/32'" in (net := f["/etc/config/network"].content) and net.index("192.168.10.1/24") < net.index("192.168.10.9/32") < net.index("192.168.20.1/24") < net.index("192.168.20.9/32")
+    assert "ip daddr { 192.168.10.9, 192.168.20.9 }" in f["/etc/lcc/decoy.nft"].content and "lcc_decoy" in f["/etc/config/firewall"].content
+    assert not [x for x in at() if "decoy" in x] and "decoy" not in at()["/etc/config/network"].content + at()["/etc/config/firewall"].content
+    for wrong, why in (("192.168.10.1", "already"), ("192.168.10.255", "not a host"), ("192.168.10.150", "DHCP pool"), ("198.51.100.4", "none of the networks")):
+        with pytest.raises(Exception, match=why):
+            at(wrong)
+    with pytest.raises(Exception, match="already"):
+        at("192.168.10.9", "192.168.10.9")
 
 
 # --- one door after the other --------------------------------------------------

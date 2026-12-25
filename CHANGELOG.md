@@ -19,7 +19,10 @@ sites; the way back is in `docs/operating.md`, "A new version".
   counts as sure.
 - Malware that comes as the answer of a server is a finding about the device that asked for
   it. If the server was one of yours, it was blamed on the server until now.
-- Neither setting is on the page yet.
+- `detection.decoys` are addresses that nobody has. The router answers for them and refuses
+  everything. Whoever knocks at three doors of one, or at two of them within ten minutes, is
+  told; once is only noted, because a program that shows what is in the network does that.
+- None of these settings is on the page yet.
 
 ## 0.6.0 (not released)
 

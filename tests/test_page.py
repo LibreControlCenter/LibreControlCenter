@@ -37,6 +37,7 @@ ELSEWHERE = {
     "Counter.topic": "named after its rule",
     "Intrusion.key": "not on the page yet: comes with the one for findings (ROADMAP.md, Threat detection, 7)",
     "Intrusion.between": "not on the page yet, the same",
+    "Detection.decoys": "not on the page yet, the same",
     "Detection.fine": "not on the page yet: comes with the one for findings (ROADMAP.md, Threat detection, 7)",
 }
 

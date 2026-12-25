@@ -23,6 +23,7 @@ DAY = 86400
 # Somebody who tries doors. A program that cannot reach its server asks the same
 # one over and over, and a phone looks for a handful of things.
 SCAN, ADDRESSES, PORTS = 600, 8, 12
+DOORS = 3                                  # at one decoy. Two decoys are as much
 SLOW = 12                                  # wrong logins within a day from one address
 LOGIN = re.compile(r"^(?:dropbear\[\d+\]: (?:Pubkey auth succeeded for '[^']*' with \S+ key (?P<key>SHA256:\S+)|Password auth succeeded for '[^']*') from (?P<ssh>\S+):\d+"
                    r"|luci: accepted login .* from (?P<page>\S+))$")
@@ -54,24 +55,32 @@ def refused(site: Site, p: dict) -> bool:
 
 
 class Scans:
-    """Who tried what in the last ten minutes."""
+    """Who tried what in the last ten minutes, and who knocked at a decoy."""
 
     def __init__(self) -> None:
-        self._seen: dict[tuple[str, str], dict[tuple[str, int], float]] = {}
+        self._seen: dict[tuple[str, ...], dict[tuple[str, int], float]] = {}
         self._lock = threading.Lock()
 
     def add(self, site: Site, p: dict, at: float) -> dict | None:
         if not refused(site, p):
             return None
-        with self._lock:
-            if len(self._seen) > 1000:
-                self._seen = {k: v for k, v in self._seen.items() if max(v.values()) > at - SCAN}
-            key = (site.id, p["mac"] or p["src"])
-            seen = self._seen[key] = {k: t for k, t in self._seen.get(key, {}).items() if t > at - SCAN} | {(p["dst"], p["dport"]): at}
+        seen = self._lately((site.id, p["mac"] or p["src"]), p, at)
         addresses, ports = {a for a, _ in seen}, sum(a == p["dst"] for a, _ in seen)
         if len(addresses) >= ADDRESSES:
             return findings.scan(p, "addresses", len(addresses), at)
         return findings.scan(p, "ports", ports, at) if ports >= PORTS else None
+
+    def decoy(self, site: Site, p: dict, at: float) -> dict:
+        seen = self._lately((site.id, p["mac"] or p["src"], "decoy"), p, at)
+        doors = {port for a, port in seen if a == p["dst"] and port}
+        return findings.decoy(p, len(doors) >= DOORS or len({a for a, _ in seen}) >= 2, at)
+
+    def _lately(self, key: tuple[str, ...], p: dict, at: float) -> dict[tuple[str, int], float]:
+        with self._lock:
+            if len(self._seen) > 1000:
+                self._seen = {k: v for k, v in self._seen.items() if max(v.values()) > at - SCAN}
+            self._seen[key] = {k: t for k, t in self._seen.get(key, {}).items() if t > at - SCAN} | {(p["dst"], p["dport"]): at}
+            return self._seen[key]
 
 
 def slow(store: Store, device: str, wrong: re.Pattern, now: float) -> Counter:

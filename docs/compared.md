@@ -15,7 +15,7 @@ unless LibreControlCenter does it already. If something here is wrong, please op
 | Attacks between one's own networks | Meraki yes, inside one network no | yes, it tells | |
 | Bad addresses | all of them | yes | also tells when a list is empty |
 | Bad names, made-up names, data hidden in names | Palo Alto, Sophos, Fortinet, for a fee | no | yes, by lists and simple rules |
-| Decoy | UniFi | no | yes |
+| Decoy | UniFi | yes | |
 | Isolate a device | Fortinet at the switch and the access point, Sophos through its program on the PC | pause and ban | for a time, by a tap, also inside its network |
 | Learn how a device behaves | Palo Alto for things, Firewalla from 30 or 180 days | no | only uploads and regular calls home |
 | Foreign access points | Meraki, Aruba, Mist | yes | |

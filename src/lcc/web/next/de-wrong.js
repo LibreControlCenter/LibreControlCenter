@@ -766,6 +766,7 @@ export const WRONG = [
     "intrusion: between the own networks there is only `watch`, not `block`",
     "intrusion: zwischen den eigenen Netzen gibt es nur `watch`, nicht `block`",
   ],
+  ["decoy {0} is in none of the networks", "Köder {0} liegt in keinem der Netze"],
   ["there are only {0} rules in it", "es sind nur {0} Regeln darin"],
   ["the pack is bigger than it can be", "das Paket ist größer, als es sein kann"],
   ["the rules could not be fetched ({0})", "die Regeln konnten nicht geholt werden ({0})"],

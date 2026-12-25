@@ -125,6 +125,11 @@ class Told:
         said = f"{who} tries many addresses in the other networks and is refused" if h["subject"] == "addresses" else f"{who} tries many ports at {p['whom'] or p['dst']} and is refused"
         return store.event("attack", said, "bad", p["mac"] or None, now, ip=p["src"], other=p["dst"])
 
+    def decoy(self, site: Site, store: Store, p: dict, now: float) -> dict | None:
+        if not self.new(site, p["src"], "decoy", now):
+            return None
+        return store.event("attack", f"{p['who'] or p['src']} knocks at the doors of {p['dst']}, which is only there as a decoy", "bad", p["mac"] or None, now, ip=p["src"], other=p["dst"])
+
     def router(self, site: Site, store: Store, device: str, p: dict, now: float) -> dict | None:
         """Somebody says that the router's address is their own, and gets what is for the router."""
         if not self.new(site, p["mac"], "router", now):

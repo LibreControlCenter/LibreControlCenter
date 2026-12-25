@@ -207,10 +207,11 @@ cuts off what is sure enough.
 
 ## Detection
 
-What becomes of the findings (findings.py).
+What is looked for besides, and what becomes of the findings (findings.py).
 
 | Setting | Takes | If not said | |
 |---|---|---|---|
+| `decoys` | list of text |  | Addresses that nobody has, best one in each network, outside of what is given out. The router answers for them and refuses everything. Whoever knocks there is looking around. |
 | `fine` | list of [Fine](#fine) |  |  |
 | `test` | text | `http://example.com` | "Test the detection" asks this server for a harmless page. Any that answers without encryption will do, also one of your own on the internet. |
 
@@ -539,7 +540,7 @@ noted, but nobody is told and nothing is done about it.
 
 | Setting | Takes | If not said | |
 |---|---|---|---|
-| `kind` | `malware`, `attack`, `address`, `login`, `dhcp`, `air`, `scan`, `access`, `upload`, `router` | must |  |
+| `kind` | `malware`, `attack`, `address`, `login`, `dhcp`, `air`, `scan`, `access`, `upload`, `router`, `decoy` | must |  |
 | `who` | text |  | the MAC or the address of a device; without it, everybody |
 | `what` | text |  | the number of a rule, the name of a list, a device: what the finding is about |
 | `note` | text |  |  |

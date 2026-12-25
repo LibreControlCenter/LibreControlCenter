@@ -85,6 +85,7 @@
   ["Login at {0} from {1} with a key that this site does not know", "Anmeldung an {0} von {1} mit einem Schlüssel, den dieser Standort nicht kennt"],
   ["{0} signed in to LibreControlCenter from {1} for the first time", "{0} hat sich zum ersten Mal von {1} bei LibreControlCenter angemeldet"],
   ["{0} tries many addresses in the other networks and is refused", "{0} probiert viele Adressen in den anderen Netzen und wird abgewiesen"],
+  ["{0} knocks at the doors of {1}, which is only there as a decoy", "{0} klopft bei {1} an, das nur als Köder da ist"],
   ["{0} tries many ports at {1} and is refused", "{0} probiert viele Ports an {1} und wird abgewiesen"],
   ["Somebody pretends to be the router in {0} and was stopped at {1}: {2}", "Jemand gibt sich in {0} als Router aus und wurde an {1} aufgehalten: {2}"],
   ["Somebody else hands out addresses in {0}: {1}", "Jemand anderes vergibt Adressen in {0}: {1}"],

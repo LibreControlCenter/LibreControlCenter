@@ -152,7 +152,8 @@ def network(c: Ctx) -> list[dict]:
                                 **({"local": 0} if dev.is_switch and n.name != site.management_network else {})}})
     if dev.is_gateway:
         for n in site.networks:
-            opts = {"device": f"br-lan.{n.vlan}", "proto": "static", "ipaddr": [str(n.address), *also(n)]}
+            decoys = [f"{ip}/32" for ip in sorted(site.detection.decoys) if ip in n.address.network]
+            opts = {"device": f"br-lan.{n.vlan}", "proto": "static", "ipaddr": [str(n.address), *also(n), *decoys]}
             if n.ip6assign > 0:
                 opts |= {"ip6assign": n.ip6assign, "ip6hint": str(n.vlan)}
             out.append({"type": "interface", "name": n.name, "options": opts})
@@ -886,6 +887,16 @@ def guard_nft(c: Ctx) -> str:
     return (f"# {MANAGED}\ntable bridge lcc\ndelete table bridge lcc\ntable bridge lcc {{\n\tchain guard {{\n\t\ttype filter hook forward priority 0;\n{rules}\t}}\n{here}}}\n")
 
 
+DECOY = "lcc decoy:"
+
+
+def decoy_nft(c: Ctx) -> str:
+    """Nobody has these addresses. It stands before everything else, or the
+    router's own doors would open there for whom they are open."""
+    at = f'iifname != "lo" ip daddr {{ {", ".join(map(str, sorted(c.site.detection.decoys)))} }}'
+    return f'# {MANAGED}\n{at} limit rate {LIMIT} log prefix "{DECOY} "\n{at} meta l4proto tcp counter reject with tcp reset\n{at} counter reject\n'
+
+
 def firewall(c: Ctx) -> list[dict]:
     site, dev = c.site, c.dev
     guard = [{"type": "include", "name": "lcc_guard", "options": {"type": "nftables", "path": f"/etc/{NS}/guard.nft", "position": "ruleset-append"}}] if site.firewall.only_our_dhcp else []
@@ -959,6 +970,8 @@ def firewall(c: Ctx) -> list[dict]:
             out.append({"type": "redirect", "name": r.id,
                         "options": _both(site, r) | _fw_options(site, r)})
     out += guard
+    if site.detection.decoys:
+        out.append({"type": "include", "name": "lcc_decoy", "options": {"type": "nftables", "path": f"/etc/{NS}/decoy.nft", "position": "chain-prepend", "chain": "input"}})
     out.append({"type": "include", "name": "lcc_cut", "options": {
         "type": "script", "path": f"/etc/{NS}/cut.sh", "fw4_compatible": 1}})
     if log:
@@ -1432,7 +1445,7 @@ def own_list(c: Ctx, files: list[File]) -> str:
                                             f"/etc/{NS}/welcome.json", f"/etc/{NS}/welcome.uc", f"/etc/init.d/{NS}-welcome",
                                             f"/usr/lib/sqm/{NS}.qos", *(f"/etc/{NS}/intrusion{x}" for x in ("", ".sh", ".lua", ".caps")), f"/etc/init.d/{NS}-intrusion",
                                             f"/etc/{NS}/lists.sh", f"/etc/init.d/{NS}-lists",
-                                            f"/etc/{NS}/guard.nft", COUNTS, f"/etc/{NS}/stand.sh", f"/etc/init.d/{NS}-stand", f"/etc/hotplug.d/iface/90-{NS}-here"}
+                                            f"/etc/{NS}/guard.nft", f"/etc/{NS}/decoy.nft", COUNTS, f"/etc/{NS}/stand.sh", f"/etc/init.d/{NS}-stand", f"/etc/hotplug.d/iface/90-{NS}-here"}
     out = [f"file {f.dest}" for f in files if f.dest in mine or f.dest.startswith((f"/etc/{NS}/uci.d/", f"/etc/{NS}/spare/"))]
     pk = c.site.packages.get(c.dev.role)
     theirs = tuple(p.partition("-")[0] for p in (pk.install if pk else []))      # what the site has for itself stays
@@ -1594,6 +1607,8 @@ def _files(site: Site, device: str, facts: dict | None = None, standing: bool = 
             files.append(File(f"/etc/{NS}/fw4-forward-pre.nft", forward_pre_nft(c), ["firewall"]))
         if site.firewall.log:
             files.append(File(f"/etc/{NS}/fw4-quiet.nft", quiet_nft(c), ["firewall"]))
+        if site.detection.decoys:
+            files.append(File(f"/etc/{NS}/decoy.nft", decoy_nft(c), ["firewall"]))
         files.append(File(f"/etc/{NS}/cut.sh", cut_sh(c), ["cut"], "0755"))
         files.append(uci("/etc/config/firewall", firewall(c), ["firewall"]))
         files.append(uci("/etc/config/banip", banip(c), ["banip"]))
