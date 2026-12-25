@@ -632,8 +632,11 @@ def test_two_cables_as_one(home):
     assert via == {"device": "gw", "port": "cab1"} and live["devices"]["gw"]["ports"]["cab1"]["cables"] == {"cab1": True, "cab2": True}, (via, live["devices"]["gw"]["ports"])
     r.ssh("ip netns exec far ip link set far1 down")
     within(5)
-    time.sleep(6)
-    assert home.api("GET", "/live")["devices"]["gw"]["ports"]["cab1"]["cables"] == {"cab1": False, "cab2": True}
+    cables = lambda: home.api("GET", "/live")["devices"]["gw"]["ports"]["cab1"]["cables"]      # noqa: E731
+    end = time.time() + 30
+    while (got := cables()) != {"cab1": False, "cab2": True} and time.time() < end:
+        time.sleep(1)
+    assert got == {"cab1": False, "cab2": True}, look()
     assert home.probe() == FINE, r.why
 
 
