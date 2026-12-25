@@ -75,6 +75,7 @@ NEW = {
         "detection.never": "devices that are never isolated",
         "detection.decoys": "addresses that are only there as a decoy",
         "firewall.lists": "lists of addresses for rules",
+        "networks[].apart": "keeping the devices of a network apart",
         "dns.special[].apps": "blocked apps",
         "dns.special[].categories": "blocked kinds of websites",
         "dns.special[].blocked": "blocked names for some",

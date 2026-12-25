@@ -9,7 +9,8 @@
 //
 // /etc/lcc/ports.json: { "ports": [ { port, vlan, others, server, server_port,
 // key, name, own } ] }. others: the VLAN for whoever does not sign in, 0 for
-// none; own: the logins are the ones in /etc/lcc/credentials.
+// none; own: the logins are the ones in /etc/lcc/credentials. And "split": the
+// VLANs whose devices are apart.
 
 import * as fs from 'fs';
 import * as ubus from 'ubus';
@@ -19,7 +20,9 @@ const EVERY = 2000, SAID = '/var/run/lcc-ports.json', RUN = '/var/run/hostapd';
 const PATIENCE = 15;        // seconds somebody has to sign in before the port is one for the others
 const LOOK = 5;             // every so many rounds: is it still the same one, and still welcome?
 
-const ports = (ARGV[0] == 'stop') ? [] : json(fs.readfile('/etc/lcc/ports.json') ?? '{}').ports ?? [];
+const conf = json(fs.readfile('/etc/lcc/ports.json') ?? '{}');
+const ports = (ARGV[0] == 'stop') ? [] : conf.ports ?? [];
+const SPLIT = conf.split ?? [];
 let was = {};
 try { was = json(fs.readfile(SAID) ?? '{}'); } catch (e) { }
 let conn = ubus.connect(null, 3), round = 0, said = null;
@@ -45,6 +48,10 @@ function put(port, vlan) {
 	conn.call('network.device', 'set_state', { name: port, auth_status: false });
 	if (vlan)
 		conn.call('network.device', 'set_state', { name: port, auth_status: true, auth_vlans: [`${vlan}:u*`] });
+	// Kept from the others in a network whose devices are apart, in the switch chip as well.
+	let f = `/sys/class/net/${port}/brport/isolated`, want = (vlan in SPLIT) ? '1' : '0';
+	if (fs.access(f) && trim(fs.readfile(f)) != want)
+		fs.writefile(f, want);
 }
 
 function users() {

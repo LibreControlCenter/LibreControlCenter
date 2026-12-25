@@ -327,6 +327,16 @@ if (fs.access('/usr/sbin/nft')) {
 	}
 }
 
+// Ports that are to be kept from each other, and a switch chip that cannot do it.
+if (fs.access('/etc/lcc/alone.nft')) {
+	out.not_apart = [];
+	require('uci').cursor().foreach('network', 'device', (s) => {
+		let is = s.isolate == '1' && trim(read(`/sys/class/net/${s.name}/brport/isolated`) || '');
+		if (is === '0')
+			push(out.not_apart, s.name);
+	});
+}
+
 // Which names of apps the DNS has (files/lcc-apps).
 if (fs.access('/etc/lcc/apps')) {
 	out.apps = {};

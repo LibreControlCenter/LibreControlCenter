@@ -134,13 +134,17 @@ function useWants() {
             ? tr("A rule nobody uses")
             : a.collection === "rules"
               ? tr("A rule does not count for everybody it names")
-              : tr("Weak setting"),
+              : a.collection === "networks"
+                ? tr`Devices in ${a.id} may still reach each other`
+                : tr("Weak setting"),
         "",
         a.collection === "wlans"
           ? line("wifi", a.id)
           : a.collection === "rules" || a.collection === "redirects"
             ? line(a.collection === "rules" ? "rules" : "ports", "rule", a.collection, a.id)
-            : href("wifi"),
+            : a.collection === "networks"
+              ? href("networks", a.id)
+              : href("wifi"),
       );
   const old = store.doc.devices.filter((d) => firmwareOf(d.name).new);
   if (old.length === 1)

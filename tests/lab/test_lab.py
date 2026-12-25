@@ -1665,6 +1665,86 @@ def test_isolated(home):
     home.serve()
 
 
+# Somebody more in a network, with a page. `phy` in its cable's name: as if it came by Wi-Fi.
+MORE = r"""ip netns add $1; ip link add phy9-$1 type veth peer name $1; ip link set $1 netns $1; ip link set phy9-$1 up
+ip netns exec $1 ip link set lo up; ip netns exec $1 ip link set $1 up; ip netns exec $1 ip addr add 10.77.30.$2/24 dev $1; ip netns exec $1 ip route add default via 10.77.30.1
+ubus call network.interface.visitors add_device '{"name":"phy9-'$1'","vlan":["30:u*"]}'
+mkdir -p /tmp/$1; echo "page $1" > /tmp/$1/index.html; ip netns exec $1 uhttpd -p 10.77.30.$2:80 -h /tmp/$1 </dev/null >/dev/null 2>&1"""
+
+
+@pytest.fixture
+def with_ap(tmp_path):
+    h = Home(tmp_path, ap=True)
+    yield h
+    h.close()
+
+
+def test_apart_in_one_network(with_ap):
+    """Two at the router and one at the access point: nobody reaches anybody, or only what a rule allows, through the router."""
+    home, r, ap = with_ap, with_ap.router, with_ap.ap
+    home.add_access_point()
+    visitors = next(n for n in home.api("GET", "")["networks"] if n["name"] == "visitors")
+    be = lambda how: home.api("PUT", "/networks/visitors", {k: v for k, v in (visitors | {"apart": how}).items() if k != "name"})      # noqa: E731
+    be("on")
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-2500:]
+    ap.wait()
+    where = {"one": (r, 41), "two": (r, 42), "far": (ap, 43)}
+    more = lambda: [m.ssh("set -- " + f"{n} {x}\n{MORE}\ntrue") for n, (m, x) in where.items()]                # noqa: E731
+    more()
+    gets = lambda a, b, port=80: where[a][0].ssh(f"ip netns exec {a} uclient-fetch -T 3 -q -O - http://10.77.30.{where[b][1]}:{port}/ 2>&1", check=False).strip()       # noqa: E731
+    out = lambda a: where[a][0].ssh(f"ip netns exec {a} uclient-fetch -T 5 -q -O - {home.net.url} >/dev/null 2>&1 && echo yes", check=False).strip()       # noqa: E731
+    pairs = [(a, b) for a in where for b in where if a != b]
+    log = lambda: "\n".join(m.ssh("nft list table bridge lcc_alone; nft list table inet lcc_alone; ip neigh; cat /proc/sys/net/ipv4/conf/br-lan.30/proxy_arp_pvlan; for n in one two far; do ip netns exec $n ip neigh; done; logread | tail -15", check=False) for m in (r, ap))      # noqa: E731
+    ends = time.time() + 15
+    while [out(a) for a in where] != ["yes"] * 3 and time.time() < ends:
+        time.sleep(1)
+    assert [out(a) for a in where] == ["yes"] * 3, log()
+    assert not any(gets(a, b).startswith("page") for a, b in pairs), log()
+    # Whoever knows the other's hardware address gets no further either, nor does whoever goes by the router.
+    mac = lambda n: where[n][0].ssh(f"ip netns exec {n} cat /sys/class/net/{n}/address").strip()          # noqa: E731
+    router = r.ssh("cat /sys/class/net/br-lan/address").strip()
+    for to in (mac, lambda n: router):
+        for a, b in pairs:
+            where[a][0].ssh(f"ip netns exec {a} ip neigh replace 10.77.30.{where[b][1]} lladdr {to(b)} dev {a}")
+        assert not any(gets(a, b).startswith("page") for a, b in pairs), log()
+    for a in where:
+        where[a][0].ssh(f"ip netns exec {a} ip neigh flush dev {a} nud permanent; ip netns exec {a} ip neigh flush dev {a}")
+        assert "PERMANENT" not in where[a][0].ssh(f"ip netns exec {a} ip neigh")
+    assert "reject visitors forward: " in r.ssh("logread")
+    assert not [d for d in home.api("GET", "/live")["detectors"] if d["id"].startswith("apart:") and d["ok"] is not True]
+
+    # Through the router: what a rule allows, and nothing else.
+    be("rules")
+    rule = {"collection": "rules", "key": "web"}
+    home.api("POST", "/changes", {"message": "lab", "ops": [rule | {"op": "put", "value": {"name": "Web inside", "src": "visitors", "dest": "visitors", "proto": "tcp", "dest_port": "80", "target": "ACCEPT"}}]})
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-2500:]
+    more()
+    ends = time.time() + 30
+    while not all(gets(a, b) == f"page {b}" for a, b in pairs) and time.time() < ends:
+        time.sleep(1)
+    assert {(a, b): gets(a, b) for a, b in pairs} == {(a, b): f"page {b}" for a, b in pairs}, log()
+    assert not where["one"][0].ssh("ip netns exec one ping -c 2 -W 1 10.77.30.43 >/dev/null && echo there", check=False), log()
+    assert router in ap.ssh("ip netns exec far ip neigh show 10.77.30.41"), log()
+    assert [out(a) for a in where] == ["yes"] * 3 and home.probe() == FINE, r.why
+    # A firewall that starts again forgets nothing.
+    for m in (r, ap):
+        m.ssh("fw4 -q restart")
+    assert gets("far", "one") == "page one" and gets("two", "far") == "page far", log()
+
+    be("off")
+    home.api("POST", "/changes", {"message": "lab", "ops": [rule | {"op": "remove"}]})
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-2500:]
+    more()
+    for a in where:
+        where[a][0].ssh(f"ip netns exec {a} ip neigh flush dev {a} nud permanent; ip netns exec {a} ip neigh flush dev {a}")
+    assert {(a, b): gets(a, b) for a, b in pairs} == {(a, b): f"page {b}" for a, b in pairs}, log()
+    for m in (r, ap):
+        assert "lcc_alone" not in m.ssh("nft list tables") and m.ssh("cat /proc/sys/net/ipv4/conf/br-lan.30/proxy_arp_pvlan").strip() == "0"
+
+
 # A provider for names that notes what it is told.
 NAMES = r"""set -e
 for n in 1 2; do ip netns exec isp1 ip addr add 198.51.10$n.1/24 dev isp1; done

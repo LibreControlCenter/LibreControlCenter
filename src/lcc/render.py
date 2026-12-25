@@ -153,6 +153,14 @@ HEART, LISTENS = "169.254.253.1/30", "169.254.253.2/30"
 OUTSIDE = "169.254.253.5/30"           # and at the modem, for when only the cable between the two is out
 
 
+def _lone(c: Ctx) -> list[str]:
+    """Ports with nothing but networks whose devices are apart: they are kept from each
+    other in the switch chip as well. Never one that leads to another device of ours,
+    that has the management network, too. One with a login is lcc-ports' matter."""
+    return [p for p, x in c.dev.ports.items() if not x.login and (on := {*x.tagged, *([x.untagged] if x.untagged else [])})
+            and all(c.site.network(n).split for n in on)]
+
+
 def network(c: Ctx) -> list[dict]:
     site, dev = c.site, c.dev
     also = lambda n: ([f"{dev.address}/{n.address.network.prefixlen}", LISTENS] if c.standing else [HEART] if site.spare else []) if n.name == site.management_network else []   # noqa: E731
@@ -162,12 +170,14 @@ def network(c: Ctx) -> list[dict]:
     loops = LOOPS | {"priority": 4096 if dev.is_gateway else 32768} if dev.loops or mesh else {}
     g = (c.uci.get("network") or {}).get("globals") or {}
     globals_ = {k: g[k] for k in ("dhcp_default_duid", "ula_prefix") if k in g}
+    lone = _lone(c)
     out = [
         {"type": "interface", "name": "loopback",
          "options": {"device": "lo", "proto": "static", "ipaddr": ["127.0.0.1/8"]}},
         {"type": "globals", "name": "globals", "options": {**globals_, "packet_steering": 1}},
         *({"type": "device", "name": "bundle_" + _slug(p), "options": {
-            "name": in_bridge(p, x), "type": "bonding", "ports": [p, *x.beside], "policy": "802.3ad", "xmit_hash_policy": "layer2+3"}} for p, x in dev.ports.items() if x.beside),
+            "name": in_bridge(p, x), "type": "bonding", "ports": [p, *x.beside], "policy": "802.3ad", "xmit_hash_policy": "layer2+3"} | ({"isolate": 1} if p in lone else {})} for p, x in dev.ports.items() if x.beside),
+        *({"type": "device", "name": "alone_" + _slug(p), "options": {"name": p, "isolate": 1}} for p in lone if not dev.ports[p].beside),
         *({"type": "device", "name": "door_" + _slug(p), "options": {"name": p, "auth": 1}} for p in dev.doors),
         {"type": "device", "name": "br_lan",
          "options": {"name": "br-lan", "type": "bridge", "ports": [*(in_bridge(p, x) for p, x in dev.ports.items()), *([MESH] if mesh else [])], **loops}},
@@ -608,6 +618,8 @@ def dhcp(c: Ctx) -> list[dict]:
             if n.ip6assign > 0:
                 opts |= {"dhcpv6": "server", "ra": "server", "ra_slaac": 1,
                          "ra_flags": ["managed-config", "other-config"]}
+                if n.split:
+                    opts["ra_offlink"] = 1        # nobody is beside them: everything goes to the router
             if n.dhcp.options:
                 opts["dhcp_option"] = n.dhcp.options
             if views or folders:
@@ -791,7 +803,7 @@ def wireless(c: Ctx) -> list[dict]:
                 opts["hidden"] = 1
             if w.ieee80211w is not None:
                 opts["ieee80211w"] = w.ieee80211w
-            if w.isolate:
+            if w.isolate or c.site.network(w.network).split:
                 opts |= {"isolate": 1, "bridge_isolate": 1}      # on its own radio, and from one radio to the other
             if w.fast_roaming and w.enterprise:
                 opts |= {"ieee80211k": 1, "bss_transition": 1}
@@ -828,7 +840,7 @@ def wireless(c: Ctx) -> list[dict]:
         ifaces = [f"wifi_{w.id}_{b}" for w in _wlans(c) if w.assign_network and w.isolate == bool(isolate) for b in w.bands]
         for n in c.site.networks if ifaces else []:
             out.append({"type": "wifi-vlan", "name": f"vlan_{n.name}{'_isolated' if isolate else ''}", "options": {
-                "iface": ifaces, "name": f"v{n.vlan}", "vid": n.vlan, "network": n.name, "isolate": isolate, "bridge_isolate": isolate}})
+                "iface": ifaces, "name": f"v{n.vlan}", "vid": n.vlan, "network": n.name, **dict.fromkeys(("isolate", "bridge_isolate"), 1 if isolate or n.split else 0)}})
     return out
 
 
@@ -863,7 +875,8 @@ def doors(c: Ctx) -> str:
         ask = _asks(c, p)
         out.append({"port": name, "vlan": vlan(p.untagged), "others": vlan(p.others), "server": ask["auth_server"], "server_port": ask["auth_port"],
                     "key": ask["auth_secret"], "name": ask["nasid"], "own": not p.radius})
-    return json.dumps({"ports": out}, indent=1) + "\n"
+    split = [n.vlan for n in c.site.networks if n.split]
+    return json.dumps({"ports": out} | ({"split": split} if split else {}), indent=1) + "\n"
 
 
 def radiusd(c: Ctx) -> str:
@@ -988,6 +1001,51 @@ def guard_nft(c: Ctx) -> str:
     return (f"# {MANAGED}\ntable bridge lcc\ndelete table bridge lcc\ntable bridge lcc {{\n\tchain guard {{\n\t\ttype filter hook forward priority 0;\n{rules}\t}}\n{here}}}\n")
 
 
+ALONE, ALONE_ARP = f"/etc/{NS}/alone.nft", f"/etc/sysctl.d/21-{NS}-alone.conf"
+
+
+def alone_nft(c: Ctx) -> str:
+    """Networks whose devices are apart. An isolated port or Wi-Fi keeps them from
+    each other on one device. From one device to the next they would still get
+    there, through the port between the two: so whoever is not the router hears
+    from the router only, and says something to nobody else. Which address the
+    router has is what it says itself in the management network, where only our
+    own cables lead. What two switch chips pass on by themselves never gets here."""
+    site, gw = c.site, c.dev.is_gateway
+    split, m = [n for n in site.networks if n.split], c.mgmt
+    vlans = lambda x: "{ " + ", ".join(map(str, x)) + " }"                      # noqa: E731
+    v = vlans(n.vlan for n in split)
+    into = [f"vlan id {v} meta mark set 1", f"ether type != 8021q meta ibrpvid {v} meta mark set 1"]
+    if gw:
+        across = ["meta mark 1 drop"]
+    else:
+        # With the management network on it, it leads to another device of ours.
+        theirs = [in_bridge(p, x) for p, x in c.dev.ports.items() if x.login or m.name not in (x.untagged, *x.tagged)] + (["phy*"] if _wlans(c) else [])
+        into += [f"vlan id {m.vlan} vlan type arp arp saddr ip {m.router_ip} add @router {{ ether saddr }}",
+                 f"meta ibrpvid {m.vlan} ether type arp arp saddr ip {m.router_ip} add @router {{ ether saddr }}",
+                 *(f'meta mark 1 iifname "{p}" ether daddr & 01:00:00:00:00:00 == 00:00:00:00:00:00 ether daddr != @router drop' for p in theirs)]
+        across = [f'meta mark 1 oifname "{p}" ether saddr != @router drop' for p in theirs]
+    chain = lambda name, hook, at, rules: f"\tchain {name} {{\n\t\ttype filter hook {hook} priority {at};\n" + "".join(f"\t\t{r}\n" for r in rules) + "\t}\n"     # noqa: E731
+    known = "" if gw else "\tset router {\n\t\ttype ether_addr\n\t\tsize 16\n\t\tflags dynamic\n\t}\n"
+    # Not deleted first, as the others are: it would forget who the router is.
+    out = (f"# {MANAGED}\ntable bridge lcc_alone\nflush table bridge lcc_alone\ntable bridge lcc_alone {{\n{known}"
+           + chain("into", "prerouting", -300, into) + chain("here", "input", 0, ["meta mark 1 meta mark set 0"]) + chain("across", "forward", 0, across) + "}\n")
+    if not gw:
+        return out
+    # Whoever names the router as the way gets no further than that. And the router does
+    # not tell anybody of a shorter way.
+    never = [r for n in split if n.apart == "on" for i in [f'iifname "br-lan.{n.vlan}" oifname "br-lan.{n.vlan}"']
+             for r in [*([f'{i} limit rate {LIMIT} log prefix "reject {n.name} forward: "'] if site.firewall.log else []), f"{i} reject"]]
+    at = "oifname { " + ", ".join(f'"br-lan.{n.vlan}"' for n in split) + " }"
+    return (out + "table inet lcc_alone\ndelete table inet lcc_alone\ntable inet lcc_alone {\n" + chain("forward", "forward", -5, never)
+            + chain("output", "output", 0, [f"{at} icmp type redirect drop", f"{at} icmpv6 type nd-redirect drop"]) + "}\n")
+
+
+def alone_arp(site: Site) -> str:
+    """The router answers for everybody in there, so that they send it to the router."""
+    return f"# {MANAGED}\n" + "".join(f"net.ipv4.conf.br-lan.{n.vlan}.proxy_arp_pvlan=1\nnet.ipv4.neigh.br-lan.{n.vlan}.proxy_delay=0\n" for n in site.networks if n.apart == "rules")
+
+
 DECOY = "lcc decoy:"
 
 
@@ -1001,6 +1059,8 @@ def decoy_nft(c: Ctx) -> str:
 def firewall(c: Ctx) -> list[dict]:
     site, dev = c.site, c.dev
     guard = [{"type": "include", "name": "lcc_guard", "options": {"type": "nftables", "path": f"/etc/{NS}/guard.nft", "position": "ruleset-append"}}] if site.firewall.only_our_dhcp else []
+    if any(n.split for n in site.networks):
+        guard.append({"type": "include", "name": "lcc_alone", "options": {"type": "nftables", "path": ALONE, "position": "ruleset-append"}})
     log = {"log": 1, "log_limit": LIMIT} if site.firewall.log else {}
     if not dev.is_gateway:
         # An access point forwards nothing and is reachable from the
@@ -1514,7 +1574,7 @@ SERVICES = {f"/etc/init.d/{NS}-bridge": f"/etc/rc.d/S99{NS}-bridge", f"/etc/init
             f"/etc/init.d/{NS}-dial": f"/etc/rc.d/S22{NS}-dial", f"/etc/init.d/{NS}-ports": f"/etc/rc.d/S97{NS}-ports",
             f"/etc/init.d/{NS}-welcome": f"/etc/rc.d/S95{NS}-welcome", f"/etc/init.d/{NS}-stand": f"/etc/rc.d/S98{NS}-stand",
             f"/etc/init.d/{NS}-intrusion": f"/etc/rc.d/S96{NS}-intrusion", f"/etc/init.d/{NS}-lists": f"/etc/rc.d/S97{NS}-lists",
-            f"/etc/init.d/{NS}-names": f"/etc/rc.d/S18{NS}-names"}
+            f"/etc/init.d/{NS}-names": f"/etc/rc.d/S18{NS}-names", f"/etc/init.d/{NS}-apps": f"/etc/rc.d/S18{NS}-apps"}
 
 
 def sysupgrade_conf(files: list[File]) -> str:
@@ -1583,7 +1643,7 @@ def own_list(c: Ctx, files: list[File]) -> str:
                                             f"/etc/{NS}/welcome.json", f"/etc/{NS}/welcome.uc", f"/etc/init.d/{NS}-welcome",
                                             f"/usr/lib/sqm/{NS}.qos", *(f"/etc/{NS}/intrusion{x}" for x in ("", ".sh", ".lua", ".caps")), f"/etc/init.d/{NS}-intrusion",
                                             f"/etc/{NS}/lists.sh", f"/etc/init.d/{NS}-lists", f"/etc/{NS}/names.sh", f"/etc/init.d/{NS}-names",
-                                            f"/etc/{NS}/guard.nft", f"/etc/{NS}/decoy.nft", f"/etc/{NS}/names.nft", f"/etc/{NS}/sets", f"/etc/{NS}/sets.sh", f"/etc/{NS}/apps", f"/etc/{NS}/apps.sh", f"/etc/init.d/{NS}-apps", COUNTS, f"/etc/{NS}/stand.sh", f"/etc/init.d/{NS}-stand", f"/etc/hotplug.d/iface/90-{NS}-here"}
+                                            f"/etc/{NS}/guard.nft", ALONE, ALONE_ARP, f"/etc/{NS}/decoy.nft", f"/etc/{NS}/names.nft", f"/etc/{NS}/sets", f"/etc/{NS}/sets.sh", f"/etc/{NS}/apps", f"/etc/{NS}/apps.sh", f"/etc/init.d/{NS}-apps", COUNTS, f"/etc/{NS}/stand.sh", f"/etc/init.d/{NS}-stand", f"/etc/hotplug.d/iface/90-{NS}-here"}
     out = [f"file {f.dest}" for f in files if f.dest in mine or f.dest.startswith((f"/etc/{NS}/uci.d/", f"/etc/{NS}/spare/"))]
     pk = c.site.packages.get(c.dev.role)
     theirs = tuple(p.partition("-")[0] for p in (pk.install if pk else []))      # what the site has for itself stays
@@ -1660,7 +1720,7 @@ def packages(site: Site, role: str) -> tuple[list[str], list[str]]:
              "switch": [("ucode-mod-rtnl", True)]}
     wlans = site.wifi.wlans if site.wifi and role != "switch" else []
     full = any(w.enterprise or w.assign_network for w in wlans) or role != "switch" and bool(site.wifi and site.wifi.mesh)
-    both = [("kmod-nft-bridge", site.firewall.only_our_dhcp or site.detection != type(site.detection)()), ("hostapd-utils", any(w.enterprise or w.ppsk for w in wlans))]
+    both = [("kmod-nft-bridge", any(n.split for n in site.networks) or site.firewall.only_our_dhcp or site.detection != type(site.detection)()), ("hostapd-utils", any(w.enterprise or w.ppsk for w in wlans))]
     for name, wanted in [*needs.get(role, []), *both]:
         if wanted and name not in install:
             install.append(name)
@@ -1720,6 +1780,10 @@ def _files(site: Site, device: str, facts: dict | None = None, standing: bool = 
 
     left = dict(c.dev.extra)
     guard = [File(f"/etc/{NS}/guard.nft", guard_nft(c), ["firewall"])] if site.firewall.only_our_dhcp else []
+    if any(n.split for n in site.networks):
+        guard.append(File(ALONE, alone_nft(c), ["firewall"]))
+    if gw and any(n.apart == "rules" for n in site.networks):
+        guard.append(File(ALONE_ARP, alone_arp(site), ["firewall"]))
 
     def uci(dest, sections, reload, secret=False):
         # What the site adds may be a secret nobody marked as one: the file

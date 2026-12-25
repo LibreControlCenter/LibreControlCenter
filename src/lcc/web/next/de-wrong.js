@@ -378,6 +378,14 @@ export const WRONG = [
     "{0} has the devices in it, they cannot pass a welcome page",
     "in {0} stehen die Netzgeräte, die kommen an keiner Begrüßungsseite vorbei",
   ],
+  [
+    "{0} has your routers and access points in it, so its devices cannot be kept apart",
+    "in {0} stehen die Netzgeräte, deshalb lassen sich die Geräte dort nicht trennen",
+  ],
+  [
+    "rule {0}: in {1} nobody reaches anybody. For rules inside it, its devices have to be apart with `rules`",
+    "Regel {0}: in {1} erreicht niemand den anderen. Für Regeln innerhalb müssen die Geräte mit `rules` getrennt sein",
+  ],
   ["a site has exactly one gateway", "ein Standort hat genau einen Router"],
   ["rule and redirect ids must be unique", "jede id von Regeln und Weiterleitungen darf nur einmal vorkommen"],
   ["vpn: {0} is already a network", "VPN: {0} ist schon ein Netzwerk"],

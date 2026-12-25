@@ -112,6 +112,13 @@ def detectors(site: Site, gateway: dict, now: float, was: dict | None = None) ->
     return out
 
 
+def apart(site: Site, snaps: dict[str, dict]) -> list[dict]:
+    """A switch chip that passes everything on by itself, whatever the kernel says."""
+    if not any(n.split for n in site.networks):
+        return []
+    return [_one(f"apart:{d.name}", not s["not_apart"], ", ".join(s["not_apart"])) for d in site.devices if (s := snaps.get(d.name)) and s.get("not_apart") is not None]
+
+
 WRONG = {"snort": "Nobody looks for known attacks: {why}", "packets": "Not every packet is looked at for known attacks: {why}",
          "rules": "Nobody looks for new attacks: {why}", "names": "Dangerous names are not looked for: {why}", "all names": "Not every name that is looked up is looked at: {why}",
          "connections": "Not every connection is looked at: {why}", "own rules": "Only the free rules for known attacks are in use: {why}"}
@@ -132,6 +139,8 @@ def watch(site: Site, store: Store, found: list[dict], turned: Callable[[str, bo
         if d["id"].startswith("apps:"):
             text = (f"What {name} is not to reach may be open: {d['why']}" if bad else f"What {name} is not to reach is blocked again") if name != "first" else \
                 f"The order of the apps on a full line does not hold: {d['why']}" if bad else "The order of the apps on a full line holds again"
+        elif d["id"].startswith("apart:"):
+            text = f"{name} cannot keep apart what is plugged in at {d['why']}" if bad else f"{name} keeps apart what is plugged in again"
         elif name:
             what = f"list {name} for rules of the firewall" if d["id"].startswith("addresses:") else f"blocklist {name}"
             text = f"The {what} does not work: {d['why']}" if bad else f"The {what} works again"

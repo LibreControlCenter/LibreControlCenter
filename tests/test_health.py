@@ -176,3 +176,11 @@ def test_fetched_again_when_a_day_old(tmp_path):
     import os
     os.utime(new, (old, old))
     assert did() == ["banip reload"]
+
+
+def test_a_switch_chip_that_cannot_keep_apart(site):
+    snaps = {"gw": {"not_apart": ["lan3", "lan4"]}, "ap-hall": {"not_apart": []}}
+    assert health.apart(site, snaps) == []                    # nobody is to be apart
+    on = site.model_copy(update={"networks": [site.networks[0], site.networks[1].model_copy(update={"apart": "on"}), *site.networks[2:]]})
+    assert {(x["id"], x["ok"], x["why"]) for x in health.apart(on, snaps)} <= {("apart:gw", False, "lan3, lan4"), ("apart:ap-hall", True, "")}
+    assert ("apart:gw", False) in {(x["id"], x["ok"]) for x in health.apart(on, snaps)}

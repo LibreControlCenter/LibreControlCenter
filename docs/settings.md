@@ -87,6 +87,7 @@ words; this is for writing the file by hand and for programs that use the API.
 | `dhcp` | [Dhcp](#dhcp) |  |  |
 | `zone` | [Zone](#zone) |  |  |
 | `new_devices` | `in`, `wait` | `in` | Whom nobody here knows yet: gets in, or waits until somebody says yes. |
+| `apart` | `off`, `on`, `rules` | `off` | Whether its devices reach each other: directly, not at all, or only through the router, where the zone's `forward` and the rules from the network to itself count. |
 | `welcome` | [Welcome](#welcome) |  |  |
 | `title` | text |  |  |
 | `color` | text |  |  |

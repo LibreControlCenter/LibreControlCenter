@@ -204,6 +204,56 @@ def test_both_lines_at_once(share, dealt):
     assert cut.index("lines meta mark & 0xff0000 != 0 return") < cut.index("jump split")
 
 
+def test_apart_in_one_network():
+    doc = switched()
+    doc["networks"][1]["apart"], doc["networks"][2]["apart"] = "rules", "on"
+    site = Site.model_validate(doc)
+    things, guests = site.networks[1], site.networks[2]
+    got = {d.name: {f.dest: f.content for f in render(site, d.name, load_facts(DEMO).get(d.name))} for d in site.devices}
+    for name in ("gw", "ap-hall", "sw"):
+        rules = got[name]["/etc/lcc/alone.nft"]
+        assert f"vlan id {{ {things.vlan}, {guests.vlan} }}" in rules and "delete table bridge" not in rules
+        # The router passes nothing on; the others only what is from it or to it.
+        assert ("meta mark 1 drop" in rules) == (name == "gw") == ("@router" not in rules) == ("table inet" in rules)
+        assert "kmod-nft-bridge" in packages(site, site.device(name).role)[0] and "file /etc/lcc/alone.nft" in got[name]["/etc/lcc/own"]
+        assert "/etc/lcc/alone.nft" in got[name]["/etc/config/firewall"]
+    # A cable of its own is kept apart by the switch chip too, one that leads on never is.
+    net = got["sw"]["/etc/config/network"]
+    assert "config device 'alone_lan2'\n\toption name 'lan2'\n\toption isolate '1'" in net and "alone_lan1" not in net
+    assert 'iifname "lan2"' in got["sw"]["/etc/lcc/alone.nft"] and "phy" not in got["sw"]["/etc/lcc/alone.nft"] and 'oifname "phy*"' in got["ap-hall"]["/etc/lcc/alone.nft"]
+    # Only with `rules` the router answers for the others, and only with `on` nobody gets through it.
+    assert got["gw"]["/etc/sysctl.d/21-lcc-alone.conf"].count("proxy_arp_pvlan=1") == 1 and f"br-lan.{things.vlan}." in got["gw"]["/etc/sysctl.d/21-lcc-alone.conf"]
+    assert f'iifname "br-lan.{guests.vlan}" oifname "br-lan.{guests.vlan}" reject' in got["gw"]["/etc/lcc/alone.nft"] and f'iifname "br-lan.{things.vlan}"' not in got["gw"]["/etc/lcc/alone.nft"]
+    assert "21-lcc-alone" not in "".join(got["sw"]) + "".join(got["ap-hall"])
+    off = {f.dest: f.content for f in render(Site.model_validate(switched()), "gw", load_facts(DEMO)["gw"])}
+    assert not [x for x in off if "alone" in x] and "isolate '1'" not in off["/etc/config/network"]
+    # The devices themselves have to be reached; and a rule inside `on` would never count.
+    doc["networks"][0]["apart"] = "on"
+    with pytest.raises(ValidationError, match="cannot be kept apart"):
+        Site.model_validate(doc)
+    doc["networks"][0].pop("apart")
+    rule = {"id": "inside", "name": "Inside", "src": things.name, "dest": things.name, "target": "ACCEPT"}
+    doc["firewall"]["rules"].append(rule)
+    Site.model_validate(doc)
+    doc["firewall"]["rules"][-1] = (rule | {"src": guests.name, "dest": guests.name})
+    with pytest.raises(ValidationError, match="nobody reaches anybody"):
+        Site.model_validate(doc)
+
+
+def test_where_they_may_still_reach_each_other():
+    from lcc.advice import _together
+    doc = switched(ports={"lan1": {"untagged": "lan", "tagged": ["things"]}, "lan2": "things"})
+    doc["networks"][1]["apart"] = "on"
+    said = lambda: [x["text"] for x in _together(Site.model_validate(doc))]        # noqa: E731
+    alone = said()
+    gw = next(d for d in doc["devices"] if d["role"] == "gateway")
+    gw["ports"]["spare1"] = "things"
+    gw["ports"]["spare2"] = {"untagged": "things", "tagged": [doc["networks"][2]["name"]]}
+    got = said()
+    assert len(got) == len(alone) + 2 or len(alone) == 1, (alone, got)
+    assert any("Port spare2 of gw has things and" in x for x in got) and any("on a cable at gw may still reach those on a cable at sw" in x for x in got)
+
+
 def test_only_our_dhcp():
     doc = switched()
     doc.setdefault("firewall", {})["only_our_dhcp"] = True

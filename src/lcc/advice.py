@@ -52,7 +52,7 @@ def advice(site: Site) -> list[dict]:
             say(w, "encryption", f"{w.ssid} has no encryption. Anybody nearby can read along; OWE would prevent that without a password.")
         if not w.enterprise and w.encryption not in OPEN and w.encryption != "sae" and (why := easy(w.key, w.ssid, site.name)):
             say(w, "key", f"The password of {w.ssid} {why}.")
-    return out + _elsewhere(site)
+    return out + _elsewhere(site) + _together(site)
 
 
 def _elsewhere(site: Site) -> list[dict]:
@@ -65,6 +65,27 @@ def _elsewhere(site: Site) -> list[dict]:
                 if str(who).startswith("@") and site.peers(who) and r.options.get(key) not in (site.vpn.name, "*"):
                     out.append({"collection": "rules", "id": r.id, "what": f"{key}_ip",
                                 "text": f"The rule {r.options.get('name', r.id)} does not count for the VPN's devices in {who[1:]}: those are in {site.vpn.name}, and it is about {r.options.get(key) or 'the router'}."})
+    return out
+
+
+def _together(site: Site) -> list[dict]:
+    """Where devices that are to be apart may still reach each other: a switch chip
+    keeps its own ports apart, and only as a whole."""
+    out = []
+    for n in site.networks:
+        if not n.split:
+            continue
+        # One with the management network leads to another device of ours.
+        cables = [(d, p, {*x.tagged, x.untagged} - {None}) for d in site.devices for p, x in d.ports.items()
+                  if not x.login and n.name in (x.untagged, *x.tagged) and site.management_network not in (x.untagged, *x.tagged)]
+        for d, p, has in cables:
+            if beside := sorted(x for x in has if not site.network(x).split):
+                out.append({"collection": "networks", "id": n.name, "what": "apart",
+                            "text": f"Port {p} of {d.name} has {n.name} and {beside[0]}: whoever is plugged in there may still reach the other devices in {n.name}."})
+        at = list(dict.fromkeys(d.name for d, _, _ in cables))
+        if len(at) > 1:
+            out.append({"collection": "networks", "id": n.name, "what": "apart",
+                        "text": f"Devices in {n.name} on a cable at {at[0]} may still reach those on a cable at {at[1]}: switches pass that on by themselves."})
     return out
 
 

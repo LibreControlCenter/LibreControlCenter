@@ -78,6 +78,15 @@ sites; the way back is in `docs/operating.md`, "A new version".
 - `priority` knows apps, `app:youtube`, as first or last when the line is full. An app is known by
   the addresses its names lead to, so another service at the same address goes along. This needs
   `dnsmasq-full`, which is installed with it.
+- The devices of a network can be kept apart (`apart` at the network). `on`: nobody reaches
+  anybody in it, only the internet and what else the network may. `rules`: they reach each other
+  through the router, so the zone's `forward`, the rules from the network to itself and the search
+  for attacks count, and it is as fast as the router's processor. Cables and Wi-Fi both count, at
+  the router and at every access point and switch. What stays open: another switch behind one
+  port, and two cables at two different devices of yours, which the switches pass on by
+  themselves; that is said on the overview. A switch chip that cannot do it is told. Finding
+  printers and televisions no longer works inside such a network. The one your routers and
+  access points are in cannot have it. Not yet tried on a real switch chip.
 - A rule or a port forward that nobody has used on 90 days is said, on the overview. Only what lets
   somebody through counts, and only days on which the router was asked.
 - Other programs can report a device, a virus scanner for example (`POST /findings`). Such a

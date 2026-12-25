@@ -2136,6 +2136,7 @@ export default {
   "weak password": "schwaches Passwort",
   "Weak setting": "Schwache Einstellung",
   "A rule nobody uses": "Eine Regel, die niemand benutzt",
+  "Devices in {0} may still reach each other": "Geräte in {0} erreichen sich vielleicht noch",
   "A rule does not count for everybody it names": "Eine Regel gilt nicht für alle, die sie nennt",
   "Weakest −{0} dBm, {1} at {2}:00.": "Am schwächsten −{0} dBm, {1} um {2}:00.",
   "Web address": "Webadresse",

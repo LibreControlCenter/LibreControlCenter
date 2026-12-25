@@ -87,6 +87,9 @@ class Network(Strict):
     zone: Zone = Zone()
     # Whom nobody here knows yet: gets in, or waits until somebody says yes.
     new_devices: Literal["in", "wait"] = "in"
+    # Whether its devices reach each other: directly, not at all, or only through the
+    # router, where the zone's `forward` and the rules from the network to itself count.
+    apart: Literal["off", "on", "rules"] = "off"
     welcome: Welcome | None = None
     title: Title | None = None
     color: str | None = Field(None, pattern=r"^#[0-9a-f]{6}$")
@@ -102,6 +105,10 @@ class Network(Strict):
     @property
     def router_ip(self) -> str:
         return str(self.address.ip)
+
+    @property
+    def split(self) -> bool:
+        return self.apart != "off"
 
     @property
     def pool(self) -> tuple[ipaddress.IPv4Address, ipaddress.IPv4Address] | None:
@@ -1383,6 +1390,8 @@ class Site(Strict):
             raise ValueError(f"management_network {self.management_network!r} is not a network")
         if next(n for n in self.networks if n.name == self.management_network).welcome:
             raise ValueError(f"{self.management_network} has the devices in it, they cannot pass a welcome page")
+        if self.network(self.management_network).apart != "off":
+            raise ValueError(f"{self.management_network} has your routers and access points in it, so its devices cannot be kept apart")
         for c in self.clients:
             if c.network not in nets:
                 raise ValueError(f"client {c.name}: unknown network {c.network!r}")
@@ -1499,6 +1508,9 @@ class Site(Strict):
                 z = r.options.get(key)
                 if z is not None and z not in zones:
                     raise ValueError(f"rule {r.id}: unknown zone {z!r} in {key}")
+            z = r.options.get("src")
+            if z in nets and z == r.options.get("dest") and self.network(z).apart == "on":
+                raise ValueError(f"rule {r.id}: in {z} nobody reaches anybody. For rules inside it, its devices have to be apart with `rules`")
             for key in ("src_ip", "dest_ip", "src_mac"):
                 v = r.options.get(key, [])
                 for item in v if isinstance(v, list) else [v]:
