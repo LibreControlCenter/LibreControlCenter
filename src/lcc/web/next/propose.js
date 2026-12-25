@@ -40,6 +40,7 @@ import {
   moveClient,
   newRuleId,
   reach,
+  sameAds,
   setFor,
   setNetReach,
   setReach,
@@ -329,7 +330,7 @@ export const KIND = {
         a.enabled = true;
         if (w.block) adsOnly(d, w.some);
         else {
-          delete (d.dns || {}).special;
+          sameAds(d);
           for (const x of w.some) setFor(d, x, { ads: false });
         }
       } else if (w.some.length) {

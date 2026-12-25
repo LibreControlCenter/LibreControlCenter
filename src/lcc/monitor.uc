@@ -327,6 +327,14 @@ if (fs.access('/usr/sbin/nft')) {
 	}
 }
 
+// Which names of apps the DNS has (files/lcc-apps).
+if (fs.access('/etc/lcc/apps')) {
+	out.apps = {};
+	for (let k in fs.lsdir('/tmp/lcc-apps') ?? [])
+		if (match(k, /^(no|go)_[0-9a-f]+$/))
+			out.apps[k] = trim(read(`/tmp/lcc-apps/${k}`) || '');
+}
+
 // Whether the internet answers, and how fast: a link can be up and lead nowhere.
 // Who is kept out: banned for good, paused with the seconds that are left.
 if (want.cut) {

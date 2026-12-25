@@ -19,7 +19,7 @@ from . import __version__
 from .access import BACK as ACCOUNTS_BACK
 from .access import STEPS as ACCOUNTS
 from .db import back
-from .model import DIALS
+from .model import APP, DIALS
 from .rollouts import OPEN
 from .store import BACK as SITE_BACK
 from .store import STEPS as SITE
@@ -75,6 +75,11 @@ NEW = {
         "detection.never": "devices that are never isolated",
         "detection.decoys": "addresses that are only there as a decoy",
         "firewall.lists": "lists of addresses for rules",
+        "dns.special[].apps": "blocked apps",
+        "dns.special[].categories": "blocked kinds of websites",
+        "dns.special[].blocked": "blocked names for some",
+        "dns.special[].allowed": "blocked names for some",
+        "dns.special[].open": "nothing blocked for some",
     },
 }
 # The steps of accounts.db and of a site's database that a version has.
@@ -113,6 +118,7 @@ def not_understood(raw: dict[str, Any], version: str) -> list[str]:
                  for r in [*(fw.get("rules") or []), *(fw.get("redirects") or [])]]
         out += [f"rule {r['id']}: the names of websites" for r in fw.get("rules") or [] if r.get("dest_name")]
         out += [f"rule {r['id']}: users" for r in fw.get("rules") or [] if r.get("src_user")]
+        out += [f"priority: the app {x.removeprefix(APP)}" for k in ("first", "last") for x in (raw.get("priority") or {}).get(k) or [] if str(x).startswith(APP)]
         out += [f"{where}: a device of the VPN" for where, names in said if any(n.startswith(DIALS) for n in names)]
     if number(version) < (0, 5, 0):
         for n in raw.get("networks") or []:

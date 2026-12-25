@@ -86,6 +86,11 @@ def detectors(site: Site, gateway: dict, now: float, was: dict | None = None) ->
         age = now - x["at"]
         why = "" if x["there"] and age < OLD else x["why"] or (f"it is {_days(age)} days old" if x["there"] else "it is not on the router yet")
         out.append(_one(f"addresses:{x['name']}", None if young and why else not why, why))
+    for x in gateway.get("app_lists") or []:
+        age = now - x["at"]
+        why = "" if x["there"] and age < OLD and not x["why"] else x["why"] or (f"it is {_days(age)} days old" if x["there"] else "it is not on the router yet")
+        for who in x["who"]:
+            out.append(_one(f"apps:{who}", None if young and why else not why, why))
     t, b = site.threat_blocking, gateway.get("blocklists")
     if t.enabled:
         feeds = t.feeds + (["country"] if t.countries else [])
@@ -124,7 +129,10 @@ def watch(site: Site, store: Store, found: list[dict], turned: Callable[[str, bo
         if not got:
             continue
         bad, name = got[0] == "bad", d["id"].partition(":")[2]
-        if name:
+        if d["id"].startswith("apps:"):
+            text = (f"What {name} is not to reach may be open: {d['why']}" if bad else f"What {name} is not to reach is blocked again") if name != "first" else \
+                f"The order of the apps on a full line does not hold: {d['why']}" if bad else "The order of the apps on a full line holds again"
+        elif name:
             what = f"list {name} for rules of the firewall" if d["id"].startswith("addresses:") else f"blocklist {name}"
             text = f"The {what} does not work: {d['why']}" if bad else f"The {what} works again"
         else:

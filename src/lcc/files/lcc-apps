@@ -1,0 +1,62 @@
+#!/bin/sh
+# Managed by LibreControlCenter. Names of apps and websites for the DNS: whoever is
+# not to get there gets no answer (no_...), or their addresses are noted for who goes
+# first (go_...). ./apps says which dnsmasq reads which of them, and where; the names
+# themselves come from the controller, packed, and lie in apps.d.
+#   fill                  before dnsmasq starts
+#   take <key> <digest>   gets one from the controller
+file() { for f in /etc/lcc/apps.d/"${1:?}".*.gz; do [ -e "$f" ] && echo "$f" && return; done; return 1; }
+
+unpack() { # <folder> <key> <file>
+	mkdir -p "${1:?}"
+	gunzip -c "${3:?}" > "$1/.new" && mv "$1/.new" "$1/${2:?}.conf"
+}
+
+mkdir -p /etc/lcc/apps.d /tmp/lcc-apps
+exec 9>/var/run/lcc-apps.lock; flock 9
+case "$1" in
+fill)
+	for f in /etc/lcc/apps.d/*.gz; do
+		[ -e "$f" ] || continue
+		x=${f##*/}
+		grep -qw "${x%%.*}" /etc/lcc/apps || rm -f "/etc/lcc/apps.d/$x"
+	done
+	# A folder is called after what is in it, so dnsmasq starts anew by itself when
+	# the site wants something else.
+	for d in /tmp/lcc-apps/*/; do
+		[ -e "$d" ] || continue
+		x=${d%/}; x=${x##*/}
+		grep -qF " /tmp/lcc-apps/$x " /etc/lcc/apps || rm -rf "/tmp/lcc-apps/${x:?}"
+	done
+	grep -v '^#' /etc/lcc/apps | while read -r _ dir keys; do
+		mkdir -p "$dir"
+		for k in $keys; do
+			f=$(file "$k") || continue
+			[ -e "$dir/$k.conf" ] || unpack "$dir" "$k" "$f"
+			x=${f##*/}; x=${x%.gz}; echo "${x#*.}" > "/tmp/lcc-apps/$k"
+		done
+	done ;;
+take)
+	key=${2:?} digest=${3:?} new=/etc/lcc/apps.d/new
+	cat > "$new" || { rm -f "$new"; echo "the router has no room for it" >&2; exit 1; }
+	case "$(sha256sum "$new")" in "$digest"*) ;; *) rm -f "$new"; echo "it did not arrive whole" >&2; exit 1 ;; esac
+	n=$(gunzip -c "$new" | wc -l)
+	who=$(grep -v '^#' /etc/lcc/apps | grep -w "$key")
+	free=$(sed -n 's/^MemAvailable: *\([0-9]*\).*/\1/p' /proc/meminfo)
+	# 75 bytes for each name in dnsmasq, 30 for the file, and a big list leaves 200 MB free.
+	spare=20480; [ "$n" -gt 30000 ] && spare=204800
+	[ "$free" -gt $((n / 9 * $(echo "$who" | wc -l) + spare)) ] || { rm -f "$new"; echo "the router has not enough memory for it" >&2; exit 1; }
+	old=$(file "$key")
+	mv "$new" "/etc/lcc/apps.d/$key.$digest.gz"
+	[ -z "$old" ] || [ "$old" = "/etc/lcc/apps.d/$key.$digest.gz" ] || rm -f "$old"
+	echo "$who" | while read -r dns dir _; do
+		[ -n "$dns" ] || continue
+		unpack "$dir" "$key" "/etc/lcc/apps.d/$key.$digest.gz"
+		# It reads them when it starts. The others go on answering.
+		if ubus call service list '{"name":"dnsmasq"}' | grep -q "\"$dns\": {"; then
+			ubus call service delete "{\"name\":\"dnsmasq\",\"instance\":\"$dns\"}"
+			/etc/init.d/dnsmasq start "$dns"
+		fi
+	done
+	echo "$digest" > "/tmp/lcc-apps/$key" ;;
+esac

@@ -16,7 +16,7 @@ import ipaddress
 import re
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from .ddns import SERVICES, needs_zone
 
@@ -584,11 +584,38 @@ class DnsName(Strict):
         return self
 
 
+Category = Literal["adult", "ai", "dating", "gambling", "gaming", "messenger", "piracy", "shopping", "social", "streaming"]
+APP = "app:"                               # in `priority`: an app, not a client or a network
+
+
 class DnsFor(Strict):
-    """Different answers for one client, group or network."""
+    """Different answers for one client, group or network. The closest one counts:
+    a client's own, else its group's, else its network's. What is blocked comes
+    from the closest one that says something about it."""
     who: str                               # "@client", "@group" or a network
     ads: bool = True                       # block ads for it, when they are blocked
     servers: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []   # asked for it instead of `Dns.servers`
+    # What it is not to reach, by the names of it: apps as in AdGuard's list
+    # (youtube, tiktok), kinds of websites, and names with everything below them.
+    # Known DNS servers and VPNs that lead around it are blocked as well. A VPN
+    # that nobody knows gets through, and what is open already stays open.
+    apps: list[Annotated[str, Field(pattern=r"^[a-z0-9_]{1,40}$")]] = Field([], max_length=200)
+    categories: list[Category] = []
+    blocked: list[Annotated[str, AfterValidator(_host)]] = Field([], max_length=500)
+    allowed: list[Annotated[str, AfterValidator(_host)]] = Field([], max_length=500)    # of those, these all the same
+    open: bool = False                     # nothing is blocked, though it is for the group or the network
+
+    @property
+    def filters(self) -> bool:
+        return bool(self.apps or self.categories or self.blocked)
+
+    @model_validator(mode="after")
+    def _but(self):
+        if self.allowed and not self.filters:
+            raise ValueError(f"dns: {self.who.lstrip('@')} has names that are allowed, and nothing is blocked")
+        if self.open and self.filters:
+            raise ValueError(f"dns: {self.who.lstrip('@')} is either open or has something blocked")
+        return self
 
 
 class Dns(Strict):
@@ -965,7 +992,9 @@ class Sqm(Strict):
 
 class Priority(Strict):
     """Who goes first when a line with traffic shaping is full, and who last:
-    clients and groups (`@name`), networks."""
+    clients and groups (`@name`), networks, and apps as in AdGuard's list
+    (`app:youtube`). An app is known by the addresses its names lead to; what
+    else is there goes along."""
     calls: bool = False                    # calls and meetings, known by their ports
     first: list[str] = []
     last: list[str] = []
@@ -974,6 +1003,9 @@ class Priority(Strict):
     def _one_place(self) -> Priority:
         if both := set(self.first) & set(self.last):
             raise ValueError(f"priority: {min(both).lstrip('@')} cannot be first and last")
+        for x in (*self.first, *self.last):
+            if x.startswith(APP) and not re.fullmatch(r"[a-z0-9_]{1,40}", x.removeprefix(APP)):
+                raise ValueError(f"priority: {x!r} is not an app")
         return self
 
 
@@ -1427,7 +1459,8 @@ class Site(Strict):
             if x.ipv6 and x.line == "wan2" and not x.outside:
                 raise ValueError(f"dynamic DNS {x.name}: the second line has IPv6 only while it is used")
         for who in (*self.priority.first, *self.priority.last):
-            known(who, "priority")
+            if not who.startswith(APP):
+                known(who, "priority")
         for who in self.detection.never:
             known(who, "detection.never", False)
         slowed: dict[str, str] = {}

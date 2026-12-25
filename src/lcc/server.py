@@ -48,7 +48,7 @@ from . import adopt as adoption
 from . import actions
 from . import doc as sitedoc
 from . import state
-from . import across, advice, agree, air, allowance, apart, attacks, backup, config, credentials, ddns, doors, drift, exits, figures, findings, firmware, inside, join, links, lists, logs, mesh, month, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, signed_in, start, stolen, syslog, trial, unused, vouchers
+from . import across, advice, agree, air, allowance, apart, apps, attacks, backup, config, credentials, ddns, doors, drift, exits, figures, findings, firmware, inside, join, links, lists, logs, mesh, month, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, signed_in, start, stolen, syslog, trial, unused, vouchers
 from .model import Connect
 from .monitor import Monitor
 from .store import Store
@@ -142,6 +142,7 @@ class Controller:
         self.signatures = signatures.Signatures(None if cfg.demo else self.data)
         self.monitor.refused = self.signatures.said
         self.lists = self.monitor.lists = lists.Lists(None if cfg.demo else self.data)
+        self.apps = self.monitor.apps = apps.Apps(None if cfg.demo else self.data)
         self.names = self.monitor.names = names.Names(None if cfg.demo else self.data)
         self.apart = apart.Neighbours()
         self.apart_lock, self.apart_busy = threading.Lock(), set[str]()
@@ -178,6 +179,7 @@ class Controller:
         signatures.settle(self, name, site, snaps, now)
         names.settle(self, site, now)
         lists.settle(self, name, site, snaps, now)
+        apps.settle(self, name, site, snaps, now)
         if (counted := (snaps.get(site.gateway.name) or {}).get("rules")) is not None:
             unused.settle(site, self.store(name), counted, now)
         signed_in.settle(self, site, seen, snaps)
@@ -892,6 +894,7 @@ def create_app(cfg: Config) -> FastAPI:
     oidc.add(app, ctl)
     people.add(app, ctl)
     apart.add(app, ctl)
+    apps.add(app, ctl)
     allowance.add(app, ctl)
     credentials.add(app, ctl)
     vouchers.add(app, ctl)

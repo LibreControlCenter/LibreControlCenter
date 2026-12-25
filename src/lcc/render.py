@@ -13,11 +13,11 @@ import json
 import re
 from dataclasses import dataclass, field, replace
 from importlib import resources
-from typing import Any
+from typing import Any, NamedTuple
 
 from .logs import LIMIT
 from . import ddns as ddns_scripts
-from .model import JOINED, OPEN, WPA2_PERSONAL, Device, Limit, Site, in_bridge
+from .model import APP, JOINED, OPEN, WPA2_PERSONAL, Client, Device, DnsFor, Limit, Site, in_bridge
 from .uci import to_uci, ubus_uci_to_sections
 
 NS = "lcc"                     # name of the controller's files on the device
@@ -418,36 +418,102 @@ ADBLOCK_SERVERS = "/var/run/adblock-fast/dnsmasq.servers"
 VIEWS, DOH = 5300, 5400                # ports on the router, counted from here
 
 
-def dns_views(site: Site) -> list[tuple[int, bool, list[str], list[str]]]:
-    """Who gets other answers than everyone: (port, ads blocked, servers, who).
-    Each is a second dnsmasq that only looks up; the first keeps the names of
-    the house, the addresses and everybody else."""
-    found: dict[tuple, list[str]] = {}
+class View(NamedTuple):
+    port: int
+    ads: bool                              # blocked
+    no: str                                # which apps and websites it does not know, one of `choices`
+    servers: tuple[str, ...]
+
+    @property
+    def name(self) -> str:
+        return f"view_{self.port}"
+
+
+def _choice(kind: str, what: dict) -> tuple[str, dict]:
+    return f"{kind}_{hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:8]}", what
+
+
+def no_for(x: DnsFor | None) -> tuple[str, dict]:
+    return _choice("no", {k: sorted(set(getattr(x, k))) for k in ("apps", "categories", "blocked", "allowed")}) if x and x.filters else ("", {})
+
+
+def _go(site: Site) -> tuple[str, dict]:
+    """Apps that go first, or last."""
+    sets = {rank: sorted({x.removeprefix(APP) for x in whom if x.startswith(APP)}) for rank, whom in (("first", site.priority.first), ("last", site.priority.last))}
+    return _choice("go", {"sets": sets}) if site.ranked and any(sets.values()) else ("", {})
+
+
+def choices(site: Site) -> dict[str, dict]:
+    """Every list of names that apps.py puts together: under the same key the same ones."""
+    return {k: c for k, c in [*(no_for(x) for x in site.dns.special), _go(site)] if k}
+
+
+def named_sets(site: Site) -> list[tuple[str, str]]:
+    """Which names a rule of the firewall is about, and its sets."""
+    return [(n, f"to_{r.id}_{v}") for r in site.firewall.rules for n in r.names for v in _versions(r)]
+
+
+class Answers(NamedTuple):
+    ads: bool
+    no: str
+    servers: tuple[str, ...]
+
+
+def _answers(site: Site, *whos: str) -> Answers:
+    """`whos`: the closest one first."""
+    said = [x for w in whos for x in site.dns.special if x.who == w]
+    x = said[0] if said else None
+    return Answers(not site.ad_blocking.enabled or (x.ads if x else True), no_for(next((y for y in said if y.filters or y.open), None))[0],
+                   tuple(str(v) for v in x.servers) if x else ())
+
+
+def _whos(site: Site, cl: Client) -> list[str]:
+    return [f"@{cl.name}", *(f"@{g.name}" for g in site.groups if cl.name in g.members), cl.network]
+
+
+def _special(site: Site) -> list[tuple[str, str, list[str], Answers]]:
+    """Every entry in each network it is about: who, the network, the hardware addresses, the answers."""
+    out = []
     for x in site.dns.special:
-        key = (x.ads or not site.ad_blocking.enabled, tuple(str(v) for v in x.servers))
-        if key != (True, ()):
-            found.setdefault(key, []).append(x.who)
+        one = next((cl for cl in site.clients if x.who == f"@{cl.name}"), None)
+        out += [(x.who, zone, macs, _answers(site, *(_whos(site, one) if one else dict.fromkeys((x.who, zone))))) for zone, macs in _behind(site, x.who).items()]
+    return out
+
+
+def dns_views(site: Site) -> list[View]:
+    """Who gets other answers than everyone. Each is a second dnsmasq that only
+    looks up; the first keeps the names of the house, the addresses and everybody else."""
     # Whoever goes out through a provider asks there too.
-    for key in dict.fromkeys(k for k in (*_asks_out(site).values(), *_nets_out(site).values())):
-        found.setdefault(key, [])
-    return [(VIEWS + i, ads, list(servers), who) for i, ((ads, servers), who) in enumerate(found.items(), 1)]
+    found = dict.fromkeys(a for a in (*(a for *_, a in _special(site)), *_asks_out(site).values(), *_nets_out(site).values()) if a != Answers(True, "", ()))
+    return [View(VIEWS + i, *a) for i, a in enumerate(found, 1)]
 
 
-def _ads_for(site: Site, *whos: str) -> bool:
-    x = next((x for w in whos for x in site.dns.special if x.who == w), None)
-    return not site.ad_blocking.enabled or (x.ads if x else True)
+def reads(site: Site) -> dict[str, tuple[str, list[str]]]:
+    """dnsmasq → its folder for names (lcc-apps), and which are in it."""
+    go = _go(site)[0]
+    what = {name: [k for k in (no, go) if k] for name, no in [("main", ""), *((v.name, v.no) for v in dns_views(site))]}
+    return {name: (f"/tmp/{NS}-apps/{name}." + ".".join(keys), keys) for name, keys in what.items() if keys}
 
 
-def _asks_out(site: Site) -> dict[str, tuple]:
+def _asks_out(site: Site) -> dict[str, Answers]:
     """Known clients that go out through a provider: which answers they get."""
     asked = {e.name: tuple(_asked(i, j) for j in range(len(e.dns))) for i, e in ways_out(site)}
-    return {cl.name: (_ads_for(site, f"@{cl.name}", *(f"@{g.name}" for g in site.groups if cl.name in g.members), cl.network), asked[e.name])
-            for cl in site.clients if asked and (e := site.exit_of(cl))}
+    return {cl.name: _answers(site, *_whos(site, cl))._replace(servers=asked[e.name]) for cl in site.clients if asked and (e := site.exit_of(cl))}
 
 
-def _nets_out(site: Site) -> dict[str, tuple]:
+def _nets_out(site: Site) -> dict[str, Answers]:
     asked = {e.name: tuple(_asked(i, j) for j in range(len(e.dns))) for i, e in ways_out(site)}
-    return {n.name: (_ads_for(site, n.name), asked[e.name]) for n in site.networks if (e := site.exit_of_network(n.name))}
+    return {n.name: _answers(site, n.name)._replace(servers=asked[e.name]) for n in site.networks if (e := site.exit_of_network(n.name))}
+
+
+def _behind(site: Site, who: str) -> dict[str, list[str]]:
+    """Network → hardware addresses of `@client` or `@group`; none of a whole network."""
+    if not who.startswith("@"):
+        return {who: []}
+    out: dict[str, list[str]] = {}
+    for cl in site.people(who):
+        out.setdefault(cl.network, []).extend(cl.all_macs)
+    return out
 
 
 def _dns_redirects(site: Site) -> list[dict]:
@@ -457,7 +523,7 @@ def _dns_redirects(site: Site) -> list[dict]:
             "name": name, "family": "any", "src": zone, **({"src_mac": macs} if macs else {}), "proto": ["tcp", "udp"],
             "src_dport": 53, "dest_port": port, "target": "DNAT"}}
     out: list[list[dict]] = [[], [], []]
-    ways, port_of = {}, {(ads, tuple(servers)): port for port, ads, servers, _ in dns_views(site)}
+    ways, port_of = {}, {Answers(*v[1:]): v.port for v in dns_views(site)}
     nets, named = _nets_out(site), {cl.name for x in site.dns.special if x.who.startswith("@") for cl in site.people(x.who)}
     for name, key in _asks_out(site).items():
         if key == nets.get(site.client(name).network) and name not in named:
@@ -465,21 +531,11 @@ def _dns_redirects(site: Site) -> list[dict]:
         ways.setdefault((port_of[key], site.client(name).network), []).extend(site.client(name).all_macs)
     first = [rule(f"DNS-out-{port}-in-{zone}", zone, port, macs) for (port, zone), macs in ways.items()]
     last = [rule(f"DNS-out-of-{zone}", zone, port_of[key]) for zone, key in nets.items()]
-    groups = {g.name for g in site.groups}
-    views = dns_views(site)
-    other = {w for *_, who in views for w in who}
-    # One who gets what everybody gets, though its group or network does not.
-    plain = [x.who for x in site.dns.special if x.who.startswith("@") and x.who not in other] if views else []
-    for port, who in [*((v[0], v[3]) for v in views), (53, plain)]:
-        for w in who:
-            if not w.startswith("@"):
-                out[2].append(rule(f"DNS-of-{w}", w, port))
-                continue
-            zones: dict[str, list[str]] = {}
-            for cl in site.people(w):
-                zones.setdefault(cl.network, []).extend(cl.all_macs)
-            for zone, macs in zones.items():
-                out[w[1:] in groups].append(rule(f"DNS-of-{w[1:]}-in-{zone}", zone, port, macs))
+    groups = {f"@{g.name}" for g in site.groups}
+    for who, zone, macs, key in _special(site) if port_of else []:
+        # One who gets what everybody gets, though its group or network does not, goes to the first.
+        if key in port_of or who.startswith("@"):
+            out[who in groups if who.startswith("@") else 2].append(rule(f"DNS-of-{who[1:]}-in-{zone}" if macs else f"DNS-of-{who}", zone, port_of.get(key, 53), macs or None))
     if site.dns.force:
         out[2] += [rule(f"DNS-forced-{n.name}", n.name, 53) for n in site.networks]
     return [*first, *out[0], *out[1], *last, *out[2]]
@@ -523,10 +579,12 @@ def dhcp(c: Ctx) -> list[dict]:
     if site.ad_blocking.enabled:
         # adblock-fast would write this in itself, and every plan would show it.
         out[0]["options"]["serversfile"] = ADBLOCK_SERVERS
-    views = dns_views(site)
-    if views:
+    views, folders = dns_views(site), reads(site)
+    if views or folders:
         out[0]["name"] = "main"
-    for port, ads, servers, _ in views:
+    if "main" in folders:
+        out[0]["options"]["confdir"] = folders["main"][0]
+    for port, ads, _, servers in views:
         o = {k: v for k, v in out[0]["options"].items() if k in (
             "filterwin2k", "localise_queries", "rebind_protection", "rebind_localhost", "domain", "expandhosts",
             "nonegcache", "cachesize", "resolvfile", "nonwildcard", "localservice", "ednspacket_max", "noresolv",
@@ -536,8 +594,8 @@ def dhcp(c: Ctx) -> list[dict]:
         # Names of the house are asked of the first one, which answers with
         # addresses of the house.
         home = [f"/{d}/127.0.0.1" for d in (site.dns.domain, *_far(site))]
-        out.append({"type": "dnsmasq", "name": f"view_{port}", "options": o | {
-            "port": port, "rebind_domain": [site.dns.domain, *_far(site), *site.dns.rebind_allow], "server": home + (servers or upstream)}})
+        out.append({"type": "dnsmasq", "name": f"view_{port}", "options": o | ({"confdir": folders[f"view_{port}"][0]} if f"view_{port}" in folders else {}) | {
+            "port": port, "rebind_domain": [site.dns.domain, *_far(site), *site.dns.rebind_allow], "server": home + (list(servers) or upstream)}})
     for n in site.networks:
         if n.dhcp is None:
             opts = {"interface": n.name, "ignore": 1}
@@ -552,7 +610,7 @@ def dhcp(c: Ctx) -> list[dict]:
                          "ra_flags": ["managed-config", "other-config"]}
             if n.dhcp.options:
                 opts["dhcp_option"] = n.dhcp.options
-            if views:
+            if views or folders:
                 opts["instance"] = "main"
         out.append({"type": "dhcp", "name": n.name, "options": opts})
     out += [
@@ -588,7 +646,7 @@ def dhcp(c: Ctx) -> list[dict]:
 
 def adblock(c: Ctx) -> list[dict]:
     a = c.site.ad_blocking
-    opts = {"enabled": 1 if a.enabled else 0, "dns": "dnsmasq.servers", "dnsmasq_instance": ["main" if dns_views(c.site) else "*"],
+    opts = {"enabled": 1 if a.enabled else 0, "dns": "dnsmasq.servers", "dnsmasq_instance": ["main" if dns_views(c.site) or reads(c.site) else "*"],
             # Redirects are rules of the site, and the file stays as written.
             "force_dns": 0, "config_update_enabled": 0, "update_config_sizes": 0,
             "download_timeout": 20, "parallel_downloads": 4, "curl_retry": 3, "verbosity": 2,
@@ -1001,6 +1059,13 @@ def firewall(c: Ctx) -> list[dict]:
             "name": f"DNS-over-TLS-{n.name}", "src": n.name, "dest": "wan", "proto": ["tcp", "udp"], "dest_port": 853, "target": "REJECT",
             **({"log": f"dns_tls_{n.name}: ", "log_limit": LIMIT} if log else {})}}
             for n in site.networks]
+    else:
+        # Or the filter for apps would be off as soon as a phone asks somebody else, encrypted.
+        for who, zone, macs, key in _special(site):
+            if key.no:
+                but = [f"!{m}" for cl in site.clients if cl.network == zone and not _answers(site, *_whos(site, cl)).no for m in cl.all_macs] if not macs else macs
+                out.append({"type": "rule", "name": re.sub(r"[^A-Za-z0-9]", "_", f"dns_tls_of_{who}_in_{zone}").lower(), "options": {
+                    "name": f"DNS-over-TLS-of-{who.lstrip('@')}-in-{zone}", "src": zone, "dest": "*", **({"src_mac": but} if but else {}), "proto": ["tcp", "udp"], "dest_port": 853, "target": "REJECT"}})
     for r in site.firewall.rules:
         if not _names_nobody(site, r):
             # By name: the zone alone would not say which rule it was.
@@ -1133,9 +1198,14 @@ def _ranks(site: Site) -> list[str]:
     out, p = [], site.priority
     to = lambda what, n: f"add rule inet lcc forward oifname $wan {what} ct mark set ct mark & {0xffffffff ^ CLASS:#x} | {n:#x}"   # noqa: E731
     for whom, n in ((p.last, LAST), (p.first, FIRST)):
-        out += [to(f'iifname "br-lan.{site.network(w).vlan}"', n) for w in whom if not w.startswith("@")]
+        out += [to(f'iifname "br-lan.{site.network(w).vlan}"', n) for w in whom if not w.startswith(("@", APP))]
         if macs := sorted({m for w in whom if w.startswith("@") for cl in site.people(w) for m in cl.all_macs}):
             out.append(to(f"ether saddr {{ {', '.join(macs)} }}", n))
+    # An app before whoever uses it. An address stays in its set as long as it is used.
+    for rank in sorted(k for k, apps in _go(site)[1].get("sets", {}).items() if apps)[::-1]:
+        for ip, v in (("ip", 4), ("ip6", 6)):
+            out += [f"add rule inet lcc forward ct state new {ip} daddr @app_{rank}_{v} update @app_{rank}_{v} {{ {ip} daddr }}",
+                    to(f"{ip} daddr @app_{rank}_{v}", {"first": FIRST, "last": LAST}[rank])]
     if p.calls:
         out.append(to(f"udp dport {{ {CALLS} }}", FIRST))
     # Who was in one of the lists and is not any more: its open connections, too.
@@ -1225,6 +1295,8 @@ def cut_sh(c: Ctx) -> str:
         chains = [*chains, *(x for n, what in LINE_CHAINS for x in (f"add chain inet lcc {n} {what}".strip(), f"flush chain inet lcc {n}"))]
     sign = hashlib.sha256("\n".join(ways + greet).encode()).hexdigest()[:12] if ways or greet else ""
     sets = "".join(f"add set inet lcc in_{v} {{ type ether_addr; flags timeout; }}\n" for v in guests)
+    sets += "".join(f"add set inet lcc app_{rank}_{v} {{ type ipv{v}_addr; flags timeout; timeout {KEPT}s; size {MOST}; }}\n"
+                    for rank, apps in _go(site)[1].get("sets", {}).items() if apps for v in (4, 6))
     gone = [*([] if ways else [n for n, _ in WAY_CHAINS]), *([] if greet else ["greet"]), *([] if ranks else ["rank"]),
             *([] if two else [n for n, _ in LINE_CHAINS])]
     lines = "\n".join(x for x in [spent, *chains, *ways, *two, *_speed_rules(site), *ranks, *gates, *greet, fill("banned", [b.mac for b in site.banned]),
@@ -1511,7 +1583,7 @@ def own_list(c: Ctx, files: list[File]) -> str:
                                             f"/etc/{NS}/welcome.json", f"/etc/{NS}/welcome.uc", f"/etc/init.d/{NS}-welcome",
                                             f"/usr/lib/sqm/{NS}.qos", *(f"/etc/{NS}/intrusion{x}" for x in ("", ".sh", ".lua", ".caps")), f"/etc/init.d/{NS}-intrusion",
                                             f"/etc/{NS}/lists.sh", f"/etc/init.d/{NS}-lists", f"/etc/{NS}/names.sh", f"/etc/init.d/{NS}-names",
-                                            f"/etc/{NS}/guard.nft", f"/etc/{NS}/decoy.nft", f"/etc/{NS}/names.nft", f"/etc/{NS}/sets", f"/etc/{NS}/sets.sh", COUNTS, f"/etc/{NS}/stand.sh", f"/etc/init.d/{NS}-stand", f"/etc/hotplug.d/iface/90-{NS}-here"}
+                                            f"/etc/{NS}/guard.nft", f"/etc/{NS}/decoy.nft", f"/etc/{NS}/names.nft", f"/etc/{NS}/sets", f"/etc/{NS}/sets.sh", f"/etc/{NS}/apps", f"/etc/{NS}/apps.sh", f"/etc/init.d/{NS}-apps", COUNTS, f"/etc/{NS}/stand.sh", f"/etc/init.d/{NS}-stand", f"/etc/hotplug.d/iface/90-{NS}-here"}
     out = [f"file {f.dest}" for f in files if f.dest in mine or f.dest.startswith((f"/etc/{NS}/uci.d/", f"/etc/{NS}/spare/"))]
     pk = c.site.packages.get(c.dev.role)
     theirs = tuple(p.partition("-")[0] for p in (pk.install if pk else []))      # what the site has for itself stays
@@ -1594,7 +1666,7 @@ def packages(site: Site, role: str) -> tuple[list[str], list[str]]:
             install.append(name)
     if full:
         install, remove = _whole_hostapd(install, remove)
-    if role == "gateway" and _named(site) and "dnsmasq-full" not in install:      # the small one knows no sets
+    if role == "gateway" and (_named(site) or _go(site)[0]) and "dnsmasq-full" not in install:      # the small one knows no sets
         install, remove = [*install, "dnsmasq-full"], [*remove, *(p for p in ("dnsmasq", "dnsmasq-dhcpv6") if p not in remove)]
     # The check brings ip-tiny along, and only one of the two fits.
     if "ip-full" in install and "ip-tiny" not in remove:
@@ -1604,7 +1676,7 @@ def packages(site: Site, role: str) -> tuple[list[str], list[str]]:
 
 # --- all files of a device -----------------------------------------------------
 
-ORDER = ["own", "sysctl", "system", "dropbear", "network", "credentials", "radius", "wireless", "ports", "hours", "dhcp", "firewall", "cut", "lines", "dial", "welcome",
+ORDER = ["own", "sysctl", "system", "dropbear", "network", "credentials", "radius", "wireless", "ports", "hours", "apps", "dhcp", "firewall", "cut", "lines", "dial", "welcome",
          "adblock-fast", "rpcd", "avahi", "banip", "sqm", "bridge", "intrusion", "lists", "names", "stand"]      # what lcc-reload restarts, one after the other
 
 
@@ -1681,6 +1753,10 @@ def _files(site: Site, device: str, facts: dict | None = None, standing: bool = 
         if named := site.firewall.used:
             files += [File(f"/etc/{NS}/sets", f"# {MANAGED}\n" + "".join(f"{x.name}\n" for x in named), ["firewall"]),
                       File(f"/etc/{NS}/sets.sh", _static(f"{NS}-sets"), ["firewall"], "0755")]
+        if folders := reads(site):
+            files += [File(f"/etc/{NS}/apps", f"# {MANAGED}\n" + "".join(f"{name} {at} {' '.join(keys)}\n" for name, (at, keys) in folders.items()), ["apps"]),
+                      File(f"/etc/{NS}/apps.sh", _static(f"{NS}-apps"), ["apps"], "0755"),
+                      File(f"/etc/init.d/{NS}-apps", _static(f"{NS}-apps.init"), ["apps"], "0755")]
         if _named(site):
             files.append(File(f"/etc/{NS}/names.nft", names_nft(c), ["firewall"]))
         files.append(File(f"/etc/{NS}/cut.sh", cut_sh(c), ["cut"], "0755"))

@@ -1,0 +1,8 @@
+#!/bin/sh /etc/rc.common
+# Managed by LibreControlCenter.
+# dnsmasq is 19 and reads them when it starts.
+START=18
+
+start() {
+	/etc/lcc/apps.sh fill
+}

@@ -21,6 +21,7 @@ replaced.
 | How much a client used, by the hour | no | 90 days | "Data retention" |
 | Dangerous names a device looked up, and nothing else of what it looked up | no | 90 days | `detection.names` |
 | Addresses a device called like clockwork, tried in numbers or brought mail to, and nothing else of its connections | no | 90 days | `detection.connections` |
+| Which apps and websites somebody is not to reach | when somebody sets it | as long as it is set; earlier states of the site stay in its history | `dns.special` |
 | Which ports a device offers | no, per network | 90 days after the last look; until it is switched off | `detection.ports` |
 | That a device was isolated, and by whom | when it happens | 90 days | "Data retention" |
 | Which names it looked up | no, per network | 90 days | "Data retention" |
@@ -41,6 +42,10 @@ up. The router notes them in its memory for half a minute, the controller compar
 its lists in its own memory, and then both forget them. Only what was found is kept. The lists
 come from GitHub once a day, or from where `detection.lists` says; nobody there learns which
 names are looked up here.
+
+Who is kept away from an app or a kind of website gets no answer for its names. Trying is not
+noted, unless one of the lines above notes the names. The lists come from AdGuard and from
+GitHub once a day; nobody there learns who is kept away from what.
 
 With `detection.connections` the controller reads every half minute which devices are
 connected with which addresses. It remembers in its memory only which addresses belong to

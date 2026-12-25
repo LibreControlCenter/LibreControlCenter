@@ -130,7 +130,9 @@ Stays out of the Wi-Fi and gets nothing from the router.
 ## Priority
 
 Who goes first when a line with traffic shaping is full, and who last:
-clients and groups (`@name`), networks.
+clients and groups (`@name`), networks, and apps as in AdGuard's list
+(`app:youtube`). An app is known by the addresses its names lead to; what
+else is there goes along.
 
 | Setting | Takes | If not said | |
 |---|---|---|---|
@@ -419,13 +421,20 @@ written out.
 
 ## DnsFor
 
-Different answers for one client, group or network.
+Different answers for one client, group or network. The closest one counts:
+a client's own, else its group's, else its network's. What is blocked comes
+from the closest one that says something about it.
 
 | Setting | Takes | If not said | |
 |---|---|---|---|
 | `who` | text | must | "@client", "@group" or a network |
 | `ads` | yes or no | yes | block ads for it, when they are blocked |
 | `servers` | list of text |  | asked for it instead of `Dns.servers` |
+| `apps` | list of text |  | What it is not to reach, by the names of it: apps as in AdGuard's list (youtube, tiktok), kinds of websites, and names with everything below them. Known DNS servers and VPNs that lead around it are blocked as well. A VPN that nobody knows gets through, and what is open already stays open. |
+| `categories` | list of `adult`, `ai`, `dating`, `gambling`, `gaming`, `messenger`, `piracy`, `shopping`, `social`, `streaming` |  |  |
+| `blocked` | list of text |  |  |
+| `allowed` | list of text |  | of those, these all the same |
+| `open` | yes or no | no | nothing is blocked, though it is for the group or the network |
 
 ## Dhcp
 

@@ -2,6 +2,7 @@
 
 import gzip
 import ipaddress
+import json
 import shutil
 import time
 from pathlib import Path
@@ -9,11 +10,11 @@ from pathlib import Path
 import pytest
 
 from lcc import doc as sitedoc
-from lcc import health, lists, older, signed_in, unused, wireguard
+from lcc import apps, health, lists, older, signed_in, unused, wireguard
 from lcc.advice import advice
 from lcc.load import _rt, load_facts, load_site
 from lcc.model import Site
-from lcc.render import packages, render
+from lcc.render import choices, dns_views, packages, reads, render
 from lcc.store import Store
 
 DEMO = Path(__file__).parent.parent / "src" / "lcc" / "demo_site"
@@ -316,3 +317,130 @@ def test_a_rule_for_a_user_who_is_gone(tmp_path):
         def credentials(self):
             return [{"name": "anna", "kind": "login"}, {"name": "ben", "kind": "password"}]
     assert [x["text"] for x in signed_in.missing(s, Kept())] == ["The rule R1 names the user ben, and there is no such login."]
+
+
+# --- apps and kinds of websites ------------------------------------------------------------
+
+SERVICES = b"""{"blocked_services": [
+ {"id": "clips", "name": "Clips", "group": "streaming", "rules": ["||clips.example^", "||www.clips.example^", "|cdn.example^", "||old.example", "||p16-*.example^", "||aws.example^$dnstype=~CNAME", "||clips^"]},
+ {"id": "chat", "name": "Chat", "group": "messenger", "rules": ["||chat.example^$denyallow=wx.chat.example|other.example", "/_x._tcp.local/"]},
+ {"id": "relay", "name": "Relay", "group": "privacy", "rules": ["||mask.example^$dnsrewrite=NXDOMAIN;;"]},
+ {"id": "gone", "name": "Gone", "group": "gaming", "rules": ["||a-*.example^"]}], "groups": []}"""
+
+
+def some(tmp_path, *special, **more):
+    d = raw(**more)
+    d["dns"] = (d.get("dns") or {}) | {"special": list(special)}
+    got = apps.Apps(tmp_path, lambda w: apps.read(SERVICES) if w == apps.APPS else [f"{w.rpartition('/')[2].partition('-only')[0]}.list.example"])
+    return Site.model_validate(d), got
+
+
+def names_of(got, s, key):
+    choice = choices(s)[key]
+    for w in got.sources(choice):
+        got.kept.renew(w, time.time())
+    digest, packed, why = got.of(s, key, choice)
+    return gzip.decompress(packed).decode().splitlines(), why
+
+
+def test_adguards_list_as_dnsmasq_knows_it():
+    x = {a["id"]: a for a in map(json.loads, apps.read(SERVICES))}
+    assert x["clips"]["no"] == ["clips.example", "www.clips.example", "cdn.example", "old.example", "clips"] and "gone" not in x
+    assert (x["chat"]["no"], x["chat"]["but"]) == (["chat.example"], ["wx.chat.example", "other.example"]) and x["relay"]["no"] == ["mask.example"]
+    for wrong in (b"", b"[]", b'{"blocked_services": []}', b'{"blocked_services": [{"id": "x"}]}', b"<html>"):
+        with pytest.raises(RuntimeError, match="no list of apps"):
+            apps.read(wrong)
+
+
+def test_what_a_group_does_not_get(tmp_path):
+    who = load_site(DEMO).clients[0].name
+    s, got = some(tmp_path, {"who": "@Kids", "apps": ["clips", "chat"], "categories": ["adult"], "blocked": ["Bad.example"], "allowed": ["ok.bad.example"]}, groups=[{"name": "Kids", "members": [who]}])
+    (key,) = choices(s)
+    lines, why = names_of(got, s, key)
+    # The shortest name is enough, and the ways around are blocked with it.
+    assert not why and {"local=/clips.example/", "local=/cdn.example/", "local=/bad.example/", "local=/nsfw.list.example/", "local=/doh-vpn-proxy-bypass.list.example/", "local=/use-application-dns.net/"} <= set(lines)
+    assert "local=/www.clips.example/" not in lines and {"server=/wx.chat.example/#", "server=/ok.bad.example/#"} <= set(lines)
+    out = {f.dest: f for f in render(s, "gw", load_facts(DEMO).get("gw"))}
+    at = f"/tmp/lcc-apps/view_5301.{key}"
+    assert f"view_5301 {at} {key}\n" in out["/etc/lcc/apps"].content and f"option confdir '{at}'" in out["/etc/config/dhcp"].content
+    fw = out["/etc/config/firewall"].content
+    tls = fw.partition("config rule 'dns_tls_of__kids_in_")[2].partition("\nconfig ")[0]
+    assert "'853'" in tls and "REJECT" in tls and s.client(who).mac in tls and "DNS-of-Kids-in-" in fw
+    assert "dhcp" in out["/etc/config/dhcp"].reload and out["/etc/lcc/apps"].reload == ["apps"]
+
+
+def test_the_same_choice_is_sent_once_and_another_has_another_folder(tmp_path):
+    a, b = (n.name for n in load_site(DEMO).networks[:2])
+    s, _ = some(tmp_path, {"who": a, "apps": ["clips", "chat"]}, {"who": b, "apps": ["chat", "clips"]})
+    assert len(choices(s)) == 1 and len(dns_views(s)) == 1
+    s, _ = some(tmp_path, {"who": a, "apps": ["clips"]}, {"who": b, "apps": ["chat"]})
+    assert len(choices(s)) == len(dns_views(s)) == 2 and len({d for d, _ in reads(s).values()}) == 2
+
+
+def test_without_it_nothing_changes(tmp_path):
+    s, _ = some(tmp_path)
+    assert not choices(s) and not reads(s) and not [f.dest for f in render(s, "gw", load_facts(DEMO).get("gw")) if "apps" in f.dest]
+
+
+def test_an_app_that_is_not_in_the_list_any_more(tmp_path):
+    net = load_site(DEMO).networks[0].name
+    s, got = some(tmp_path, {"who": net, "apps": ["clips", "myspace"]})
+    (key,) = choices(s)
+    lines, why = names_of(got, s, key)
+    assert "local=/clips.example/" in lines and why == "there is no app myspace in the list any more"
+    now, up = time.time(), {"system": {"uptime": 9999}}
+    said = lambda there: [(d["id"], d["ok"], d["why"]) for d in health.detectors(s, up | {"app_lists": got.state(s, there)}, now) if d["id"].startswith("apps:")]     # noqa: E731
+    assert said({}) == said({key: "ab"}) == [(f"apps:{net}", False, why)]
+    s, got = some(tmp_path, {"who": net, "apps": ["clips"]})
+    (key,) = choices(s)
+    names_of(got, s, key)
+    assert said({key: "ab"}) == [(f"apps:{net}", True, "")] and said({}) == [(f"apps:{net}", False, "it is not on the router yet")]
+
+
+@pytest.mark.parametrize("special, why", [
+    ({"allowed": ["x.example"]}, "nothing is blocked"), ({"apps": ["You Tube"]}, "pattern"), ({"categories": ["news"]}, "Input should be"),
+    ({"blocked": ["a b"]}, "not a host"), ({"blocked": ["x/\nserver=/y"]}, "not a host")])
+def test_what_cannot_be_blocked(tmp_path, special, why):
+    with pytest.raises(ValueError, match=why):
+        some(tmp_path, {"who": load_site(DEMO).networks[0].name} | special)
+
+
+def test_an_app_that_goes_first(tmp_path):
+    s, got = some(tmp_path, priority={"first": ["app:clips"], "last": ["app:chat"]}, rules=[rule(src="lan", dest="wan", dest_name=["example"])])
+    if not s.ranked:
+        s.gateway.wan.sqm = type(s.gateway.wan).model_fields["sqm"].annotation.__args__[0](download=50000, upload=20000)
+    (key,) = choices(s)
+    lines, _ = names_of(got, s, key)
+    assert "nftset=/clips.example/4#inet#lcc#app_first_4,6#inet#lcc#app_first_6,4#inet#fw4#to_r1_4,6#inet#fw4#to_r1_6" in lines
+    assert "nftset=/chat.example/4#inet#lcc#app_last_4,6#inet#lcc#app_last_6,4#inet#fw4#to_r1_4,6#inet#fw4#to_r1_6" in lines
+    out = {f.dest: f.content for f in render(s, "gw", load_facts(DEMO).get("gw"))}
+    cut = out["/etc/lcc/cut.sh"]
+    assert "add set inet lcc app_first_4" in cut and "ip6 daddr @app_last_6 ct mark set" in cut and "dnsmasq-full" in packages(s, "gateway")[0]
+    assert f"confdir '/tmp/lcc-apps/main.{key}'" in out["/etc/config/dhcp"] and "config dnsmasq 'main'" in out["/etc/config/dhcp"]
+
+
+def test_an_older_version_does_not_know_apps():
+    d = raw(priority={"first": ["app:clips"]})
+    d["dns"] = {"special": [{"who": "lan", "apps": ["clips"], "categories": ["adult"]}]}
+    assert len(older.not_understood(d, "0.6.0")) == 3 and not older.not_understood(d, "0.7.0")
+
+
+def test_blocking_is_inherited_until_somebody_says_otherwise(tmp_path):
+    """Its own setting for ads does not take a child out of what its group is not to reach. `open` does, and then nothing of it is left."""
+    d = load_site(DEMO)
+    net = d.networks[0].name
+    one, two = [c for c in d.clients if c.network == net][:2]
+    group = [{"name": "Kids", "members": [one.name, two.name]}]
+    ads = {"enabled": True, "lists": ["https://x.example/l"]}
+    s, _ = some(tmp_path, {"who": "@Kids", "apps": ["clips"]}, {"who": f"@{one.name}", "ads": False}, groups=group, ad_blocking=ads)
+    (key,) = choices(s)
+    assert [(v.ads, v.no) for v in dns_views(s)] == [(True, key), (False, key)]
+    s, _ = some(tmp_path, {"who": net, "apps": ["clips"]}, {"who": f"@{one.name}", "open": True}, groups=group, ad_blocking=ads)
+    assert [(v.ads, v.no) for v in dns_views(s)] == [(True, key)]
+    fw = next(f.content for f in render(s, "gw", load_facts(DEMO).get("gw")) if f.dest == "/etc/config/firewall")
+    part = lambda kind, name: fw.partition(f"config {kind} '{name}'")[2].partition("\nconfig ")[0]     # noqa: E731
+    assert f"list src_mac '!{one.mac}'" in part("rule", f"dns_tls_of_{net}_in_{net}") and two.mac not in part("rule", f"dns_tls_of_{net}_in_{net}")
+    mine = part("redirect", f"dns_of_{one.name}_in_{net}".replace("-", "_"))
+    assert "option dest_port '53'" in mine and one.mac in mine
+    with pytest.raises(ValueError, match="either open or"):
+        some(tmp_path, {"who": net, "apps": ["clips"], "open": True})

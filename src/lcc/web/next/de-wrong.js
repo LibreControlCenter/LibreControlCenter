@@ -338,6 +338,12 @@ export const WRONG = [
     "ein Passwort für den Mailserver geht nur über eine verschlüsselte Verbindung",
   ],
   ["a web address, starting with http:// or https://", "eine Webadresse, die mit http:// oder https:// beginnt"],
+  ["priority: {0} is not an app", "Vorrang: {0} ist keine App"],
+  [
+    "dns: {0} has names that are allowed, and nothing is blocked",
+    "dns: {0} hat Namen, die erlaubt sind, und nichts ist gesperrt",
+  ],
+  ["dns: {0} is either open or has something blocked", "dns: {0} ist entweder offen, oder es ist etwas gesperrt"],
   ["priority: {0} cannot be first and last", "Vorrang: {0} kann nicht zuerst und zuletzt sein"],
   ["{0} is not the full path of a file", "{0} ist kein vollständiger Dateipfad"],
   [
@@ -825,6 +831,7 @@ export const WRONG = [
   ["nobody knows a country {0}", "ein Land {0} kennt niemand"],
   ["there are no addresses in it", "es stehen keine Adressen darin"],
   ["there are no names in it", "es stehen keine Namen darin"],
+  ["there is no list of apps in it", "es steht keine Liste von Apps darin"],
   ["there are only {0} rules in it", "es sind nur {0} Regeln darin"],
   ["the pack is bigger than it can be", "das Paket ist größer, als es sein kann"],
   ["the rules could not be fetched ({0})", "die Regeln konnten nicht geholt werden ({0})"],

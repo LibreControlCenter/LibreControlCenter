@@ -37,6 +37,7 @@ from . import air, detect, findings, flows, health, limit, names as looked
 from .alerts import Watch
 from .checks import PROBE
 from .credentials import login_wlans, name_them, needs
+from .apps import Apps
 from .lists import Lists
 from .logs import Logs, own_key
 from .model import BUNDLE, Site
@@ -119,6 +120,7 @@ class Monitor:
         self.refused: Callable[[Site], str | None] = lambda site: None      # why it does not have the rules of its own key
         self.flows = flows.Flows()
         self.lists: Lists | None = None                 # addresses for rules of the firewall
+        self.apps: Apps | None = None                   # names of apps, for the DNS
         self.names: looked.Names | None = None          # what names are looked up, against the lists
         self.logs = Logs()
         self.logs.own = own_key(ssh.key)
@@ -171,6 +173,8 @@ class Monitor:
                 r["intrusion"]["refused"] = self.refused(site)
             if isinstance(r, dict) and self.lists and r.get("sets") is not None:
                 r["address_lists"] = self.lists.state(site, r["sets"])
+            if isinstance(r, dict) and self.apps and r.get("apps") is not None:
+                r["app_lists"] = self.apps.state(site, r["apps"])
             if isinstance(r, dict) and self.names and site.detection.names:
                 r["name_lists"] = self.names.state(site)
         with self._lock:

@@ -182,3 +182,12 @@ const F = await import("../src/lcc/web/next/flow.js");
   w("visitors").bands = ["2g"]; assert.deepEqual(N.disturbed(d, w("visitors")), []);        // things is in between
   w("things").enabled = false; assert.deepEqual(N.disturbed(d, w("visitors")), ["Demo"]);
 }
+
+// Setting ads for somebody leaves alone what they are not to reach.
+{
+  const d = structuredClone(doc), of = (who) => ((d.dns || {}).special || []).find((x) => x.who === who);
+  d.dns = { special: [{ who: "@nas", apps: ["clips"] }, { who: "lan", open: true }, { who: "@printer", ads: false }] };
+  N.setFor(d, "@nas", { ads: false }); assert.deepEqual(of("@nas"), { who: "@nas", apps: ["clips"], ads: false });
+  N.setFor(d, "@nas", { ads: undefined }); assert.deepEqual(of("@nas").apps, ["clips"]);
+  N.sameAds(d); assert.deepEqual(d.dns.special.map((x) => x.who).sort(), ["@nas", "lan"]); assert.equal(of("lan").open, true);
+}

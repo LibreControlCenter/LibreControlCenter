@@ -132,6 +132,7 @@ for svc in "$@"; do
 	hours)    /etc/init.d/lcc-hours enable; /etc/init.d/lcc-hours restart ;;
 	dial)     /etc/init.d/lcc-dial enable; /etc/init.d/lcc-dial restart ;;
 	intrusion) /etc/init.d/lcc-intrusion enable; /etc/init.d/lcc-intrusion restart ;;
+	apps)     /etc/init.d/lcc-apps enable; /etc/init.d/lcc-apps start ;;
 	lists)    /etc/init.d/lcc-lists enable; /etc/init.d/lcc-lists restart ;;
 	names)    /etc/init.d/lcc-names enable; /etc/init.d/lcc-names restart ;;
 	ports)    /etc/init.d/lcc-ports enable; /etc/init.d/lcc-ports restart ;;
@@ -168,6 +169,8 @@ for svc in "$@"; do
 			/etc/init.d/lcc-welcome) "$name" stop; "$name" disable; rm -f /etc/lcc/vouchers /etc/lcc/vouchers.used ;; esac
 			[ "$name" = /etc/lcc/radius/radiusd.conf ] && rm -rf /etc/lcc/radius
 			[ "$name" = /etc/lcc/sets ] && rm -rf /etc/lcc/sets.d
+			[ "$name" = /etc/lcc/apps ] && rm -rf /etc/lcc/apps.d /tmp/lcc-apps
+			[ "$name" = /etc/init.d/lcc-apps ] && "$name" disable
 			rm -f "$name"
 			case "$name" in
 			/etc/nftables.d/*) fw4 -q reload ;;

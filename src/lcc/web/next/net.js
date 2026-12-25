@@ -156,6 +156,14 @@ export function adsFor(doc, who) {
     sp.find((x) => x.who === c.network);
   return !up || up.ads !== false;
 }
+// What somebody is not to reach (apps, kinds of websites, names), or is on purpose.
+const blocks = (e) => e.open || ["apps", "categories", "blocked"].some((k) => list(e[k]).length);
+// The list without what it says about ads and servers.
+export function sameAds(doc) {
+  const left = ((doc.dns || {}).special || []).filter(blocks).map(({ ads, servers, ...e }) => e);
+  if (left.length) doc.dns.special = left;
+  else delete (doc.dns || {}).special;
+}
 // The list with one of them set; an entry that says nothing any more goes.
 export function setFor(doc, who, patch) {
   const dns = (doc.dns ||= {}),
@@ -165,7 +173,7 @@ export function setFor(doc, who, patch) {
   if (!list(e.servers).length) delete e.servers;
   dns.special = rest;
   if (e.ads !== false && adsFor(doc, who)) delete e.ads;
-  if (e.ads !== undefined || e.servers) dns.special = [...rest, e];
+  if (e.ads !== undefined || e.servers || blocks(e)) dns.special = [...rest, e];
   if (!dns.special.length) delete dns.special;
   return doc;
 }

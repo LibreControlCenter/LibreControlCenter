@@ -92,6 +92,7 @@ ROUTES = {
 
     "GET /api/across": SELF,                             # of those sites; what is new only for who may do everything on both
     "POST /api/across/bring": SELF,                      # likewise
+    "GET /api/apps": SELF,                               # what can be chosen, the same for everybody
     "GET /api/findings": SELF,                           # of those sites
     "GET /api/rollouts": SELF,                           # of those sites
     "POST /api/rollouts": SELF,                          # asked again for each site, when its turn comes

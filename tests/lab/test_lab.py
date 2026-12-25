@@ -2793,6 +2793,88 @@ def test_a_rule_for_a_user(home):
     assert soon(lambda: not gets()), there()
 
 
+def app_lists(home, **apps):
+    """What the controller would fetch: an app for each word, with its names."""
+    from lcc.apps import APPS, AROUND, LISTS, Apps
+    kept = Apps(home.tmp / "data").kept
+    for what, lines in ((APPS, [json.dumps({"id": i, "name": i.title(), "group": "streaming", "no": n, "but": []}) for i, n in apps.items()]),
+                        (LISTS % AROUND, ["doh.example"]), (LISTS % "nsfw", [f"n{i}.example" for i in range(20000)])):
+        with gzip.open(kept.file(what), "wt") as t:
+            t.write("{}\n" + "".join(f"{x}\n" for x in lines))
+
+
+def test_an_app_that_some_do_not_get(home):
+    """Blocked for one and open for the one beside it in the same network, also when it asks another server, after everything has started anew, and until it is allowed again."""
+    r, (host, port) = home.router, home.net.url.removeprefix("http://").strip("/").split(":")
+    r.ssh(BESIDE)
+    r.ssh(f"dnsmasq -C /dev/null --no-resolv --no-hosts --listen-address=127.0.0.9 --bind-interfaces --address=/example/{host} --local-ttl=3000 -x /tmp/there.pid")
+    app_lists(home, clips=["clips.example", "clipcdn.example"], other=["other.example"])
+    asks = lambda k, name, at="10.77.10.1": host in r.ssh(f"ip netns exec k{k} nslookup -type=a {name} {at}", check=False)     # noqa: E731
+    log = lambda: r.ssh("cat /etc/lcc/apps; ls -la /etc/lcc/apps.d /tmp/lcc-apps /tmp/lcc-apps/*; ps w | grep [d]nsmasq; logread | tail -25", check=False)     # noqa: E731
+
+    def until(what, seconds: float = 40):
+        end = time.time() + seconds
+        while not (got := what()) and time.time() < end:
+            time.sleep(1)
+        return got
+
+    def wants(**x):
+        doc = home.api("GET", "")
+        ops = [] if any(c["name"] == "kid" for c in doc["clients"]) else [{"op": "put", "collection": "clients", "key": "kid", "value": {"name": "kid", "mac": "02:66:00:00:00:11", "network": "lan", "host": 31}},
+                                                                          {"op": "put", "collection": "groups", "key": "Kids", "value": {"name": "Kids", "members": ["kid"]}}]
+        if ops:
+            home.api("POST", "/changes", {"message": "lab", "ops": ops})
+        home.api("PUT", "/sections/dns", (doc.get("dns") or {}) | {"servers": ["127.0.0.9"], "https": [], "rebind_allow": ["example"], "special": [{"who": "@Kids"} | x] if x else []})
+        j = home.apply()
+        assert j["state"] == "ok", j["log"][-1500:]
+    wants(apps=["clips"], blocked=["bad.example"], allowed=["ok.bad.example"])
+    gone = lambda: not asks(1, "www.clips.example")                                 # noqa: E731
+    assert until(gone), log()
+    seen = lambda: [asks(1, x) for x in ("clipcdn.example", "x.bad.example", "ok.bad.example", "other.example", "doh.example")]     # noqa: E731
+    assert seen() == [False, False, True, True, False], (seen(), log())
+    assert asks(2, "www.clips.example") and asks(3, "clips.example", "10.77.20.1")
+    # A server of its own is the router all the same.
+    assert not asks(1, "clips.example", "192.0.2.53") and asks(1, "other.example", "192.0.2.53")
+    for again in ("fw4 -q reload", "fw4 -q restart", "/etc/init.d/dnsmasq restart", "/etc/init.d/dnsmasq stop; rm -rf /tmp/lcc-apps; /etc/init.d/lcc-apps start; /etc/init.d/dnsmasq start"):
+        r.ssh(again, 60, check=False)
+        assert until(lambda: asks(1, "other.example") and asks(2, "clips.example")) and gone(), (again, log())
+    # More of it, with the controller away right after: nobody has to be there for it.
+    wants(apps=["clips", "other"], categories=["adult"])
+    assert until(lambda: not asks(1, "other.example") and not asks(1, "n19999.example")), log()
+    assert not asks(1, "clips.example") and asks(1, "x.bad.example") and asks(2, "other.example"), log()
+    bad = [d for d in home.api("GET", "/live")["detectors"] if d["id"].startswith("apps:") and d["ok"] is False] if "detectors" in home.api("GET", "/live") else []
+    assert not bad
+    wants()
+    assert until(lambda: asks(1, "clips.example") and asks(1, "doh.example")), log()
+    assert r.ssh("ls /etc/lcc/apps* /tmp/lcc-apps /etc/init.d/lcc-apps 2>/dev/null; ls /etc/rc.d | grep lcc-apps", check=False).strip() == "", log()
+
+
+def test_an_app_goes_first(home):
+    """The addresses of its names get the mark for the front, also one that a rule of the firewall names as well."""
+    r, (host, port) = home.router, home.net.url.removeprefix("http://").strip("/").split(":")
+    r.ssh(BESIDE)
+    r.ssh(f"dnsmasq -C /dev/null --no-resolv --no-hosts --listen-address=127.0.0.9 --bind-interfaces --address=/example/{host} --local-ttl=3000 -x /tmp/there.pid")
+    app_lists(home, clips=["clips.example"])
+    gw = next(d for d in home.api("GET", "")["devices"] if d["name"] == "gw")
+    home.api("PUT", "/devices/gw", gw | {"wan": gw["wan"] | {"sqm": {"enabled": True, "download_kbit": 50000, "upload_kbit": 20000}}})
+    home.api("PUT", "/sections/dns", (home.api("GET", "").get("dns") or {}) | {"servers": ["127.0.0.9"], "https": [], "rebind_allow": ["example"]})
+    home.api("PUT", "/sections/priority", {"first": ["app:clips"]})
+    first = home.api("GET", "")["firewall"]["rules"][0]["id"]
+    home.api("POST", "/changes", {"message": "lab", "ops": [{"op": "put", "collection": "rules", "key": "site", "before": first, "value": {
+        "name": "Site", "src": "things", "dest": "wan", "proto": "tcp", "dest_name": ["clips.example"], "target": "ACCEPT"}}]})
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
+    log = lambda: r.ssh("nft list table inet lcc | grep -A5 'set app_'; nft list set inet fw4 to_site_4; cat /tmp/lcc-apps/*/*.conf; grep nftset /var/etc/dnsmasq.conf*; logread | tail -20", check=False)     # noqa: E731
+    end = time.time() + 40
+    while "nftset" not in r.ssh("cat /tmp/lcc-apps/*/*.conf", check=False) and time.time() < end:
+        time.sleep(1)
+    r.ssh("sleep 3; ip netns exec k1 nslookup -type=a www.clips.example 10.77.10.1; ip netns exec k3 nslookup -type=a clips.example 10.77.20.1", check=False)
+    assert host in r.ssh("nft list set inet lcc app_first_4") and host in r.ssh("nft list set inet fw4 to_site_4"), log()
+    r.ssh(f"ip netns exec k1 uclient-fetch -T 3 -q -O - {home.net.url}", check=False)
+    marks = [int(m) for m in re.findall(r"mark=(\d+)", r.ssh(f"grep 'dst={host} ' /proc/net/nf_conntrack | grep src=10.77.10.31", check=False))]
+    assert any(m & 0x7000 == 0x4000 for m in marks), (marks, log())
+
+
 def test_a_rule_for_a_website(home):
     """Somebody who may reach nothing gets to a website by its name, also after the firewall has started anew, and also with a DNS of its own."""
     r, (host, port) = home.router, home.net.url.removeprefix("http://").strip("/").split(":")

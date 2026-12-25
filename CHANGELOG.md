@@ -68,6 +68,16 @@ sites; the way back is in `docs/operating.md`, "A new version".
   to half a minute after the login. If the controller is away, the rule is closed after ten
   minutes, so only rules that allow can have it. What was opened before stays open. Users of
   somebody else's RADIUS server do not count, because nobody here has checked their names.
+- Under `dns.special` a client, a group or a network can be kept away from apps (`apps: [tiktok]`),
+  from kinds of websites (`categories: [adult, gambling]`) and from names (`blocked`), each with
+  exceptions (`allowed`). It goes by names: AdGuard's list of 148 apps and HaGeZi's lists, which
+  the controller fetches once a day. Known DNS servers and VPNs that lead around it are blocked
+  as well, and so is encrypted DNS on port 853. A VPN that nobody knows gets through, an app that
+  is open goes on for a while, and some names in the lists have gaps the router does not know.
+  All lists together need about 50 MB of its memory; a big one is only taken if 200 MB stay free.
+- `priority` knows apps, `app:youtube`, as first or last when the line is full. An app is known by
+  the addresses its names lead to, so another service at the same address goes along. This needs
+  `dnsmasq-full`, which is installed with it.
 - A rule or a port forward that nobody has used on 90 days is said, on the overview. Only what lets
   somebody through counts, and only days on which the router was asked.
 - Other programs can report a device, a virus scanner for example (`POST /findings`). Such a
