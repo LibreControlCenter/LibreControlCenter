@@ -1541,6 +1541,15 @@ def test_who_is_connected_with_whom(home):
     r.stay(how="busy")
     r.ssh("ip netns exec c ip route add default via 10.77.10.1; ip netns exec c ping -c 1 -W 3 10.77.10.1")
     knock = "for i in $(seq 1 25); do (ip netns exec c uclient-fetch -T 2 -q -O - http://%s:%s/ >/dev/null 2>&1 &); done; sleep 1"
+    # These are real addresses, and this machine is on the internet: nothing for them may leave the router.
+    r.ssh("""nft -f - <<'END'
+table netdev quiet {
+	chain out {
+		type filter hook egress device "eth1" priority 0; policy accept;
+		ip daddr { 9.8.0.0/16, 9.9.9.78 } counter drop
+	}
+}
+END""")
 
     def until(what, seconds: float = 40):
         end = time.time() + seconds
@@ -1556,6 +1565,7 @@ def test_who_is_connected_with_whom(home):
     assert until(lambda: "internet:23" in found()), log()
     f = found()["internet:23"]
     assert (f["whose"], f["severity"], f["evidence"]["tried"] >= 20) == ("02:00:00:00:00:77", "likely", True), f
+    assert int(re.search(r"counter packets (\d+)", r.ssh("ifstatus wan | grep -q '\"device\": \"eth1\"' && nft list table netdev quiet"))[1]) >= 20
     # The router's own words, while nobody else asks for them.
     home.kill()
     r.ssh("ip netns exec c nslookup www.good.example 10.77.10.1; ip netns exec c uclient-fetch -T 2 -q -O - http://9.9.9.78:4444/", check=False)
