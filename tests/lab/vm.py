@@ -326,7 +326,7 @@ class Router:
         end = time.time() + seconds
         while time.time() < end:
             if self.proc and self.proc.poll() is not None:
-                raise RuntimeError("the machine ended ({self.proc.returncode}): " + (self.folder / "qemu.err").read_text()[-600:])
+                raise RuntimeError(f"the machine ended ({self.proc.returncode}): " + (self.folder / "qemu.err").read_text()[-600:])
             try:
                 self.ssh("true", 12)
                 return
