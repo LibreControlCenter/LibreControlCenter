@@ -725,6 +725,8 @@ BREAKS = {
 
 @pytest.mark.parametrize("what", BREAKS)
 def test_a_change_that_breaks_the_network_goes_back(home, what):
+    # What is wrong has to be said, also by a slow machine: there the time was over before that.
+    home.api("PUT", "/sections/apply", home.api("GET", "")["apply"] | {"deadman_seconds": 180})
     home.change(gw=BREAKS[what], tablet=TABLET)
     boot = home.router.boot_id()
     j = home.apply()
@@ -1636,7 +1638,12 @@ def test_isolated(home):
     assert until(lambda: everything(1) == ["page 2", "page 3"], 15), (everything(1), log())
     assert until(lambda: any(c["mac"] == mac for c in home.api("GET", "/live")["clients"])), home.api("GET", "/live")["clients"]
     r.ssh("(ip netns exec k1 uclient-fetch -T 20 -q -O - http://10.77.20.33/cgi-bin/slow > /tmp/slow 2>&1 &) ; sleep 2")
-    got = home.api("POST", "/isolated", {"mac": mac})
+    def isolated(who, **more):
+        """The answer waits four seconds for a look at the router. After that it is "not yet", and /live goes on saying it."""
+        got = [home.api("POST", "/isolated", {"mac": who} | more)]
+        until(lambda: got[-1]["cut"] != "not yet" or got.extend(x for x in home.api("GET", "/live")["isolated"] if x["mac"] == who), 30)
+        return got[-1]
+    got = isolated(mac)
     # It hangs on a cable, and who else does is not known yet.
     assert got["cut"] == "partly" and 7100 < got["until"] - time.time() <= 7201, (got, log())
     assert not any(x.startswith("page") for x in everything(1)) and not gets(2, "10.77.10.31").startswith("page"), (everything(1), log())
@@ -1657,7 +1664,7 @@ def test_isolated(home):
     r.stay(how="busy")
     joined = lambda: "Connected" in r.ssh("ip netns exec c iw dev w9 link", check=False)                  # noqa: E731
     assert until(joined, 20) and until(lambda: any(c["mac"] == phone and (c.get("via") or {}).get("ssid") for c in home.api("GET", "/live")["clients"])), log()
-    got = home.api("POST", "/isolated", {"mac": phone, "hours": 1})
+    got = isolated(phone, hours=1)
     assert got["cut"] == "yes" and until(lambda: not joined(), 10), (got, log())
     time.sleep(12)
     assert not joined(), log()
