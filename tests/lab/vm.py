@@ -609,11 +609,17 @@ def _apply(r: Router, folder: Path, url: str) -> None:
     from lcc.load import load_facts, load_site
     from lcc.transport import gather_facts, push
     site = load_site(make_site(folder, r.port, url), None)
-    got = gather_facts(site, ["gw"], folder / "facts", ssh_for_lcc())
-    if got.ok:
-        got = push(site, ["gw"], load_facts(folder), ssh_for_lcc(), check=False)
-    if not got.ok:
-        raise RuntimeError(got.log[-3000:])
+    # This is no test yet, and a busy machine may be too slow for it the first time.
+    for again in (True, False):
+        got = gather_facts(site, ["gw"], folder / "facts", ssh_for_lcc())
+        if got.ok:
+            got = push(site, ["gw"], load_facts(folder), ssh_for_lcc(), check=False)
+        if got.ok:
+            return
+        if not again or "It took longer than" not in got.log:
+            raise RuntimeError(got.log[-3000:])
+        time.sleep(20)
+        r.wait()
 
 
 def golden(say=print) -> Path:
