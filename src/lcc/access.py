@@ -160,6 +160,7 @@ ROUTES = {
     "GET /api/sites/{site}/record": "everything",
     "DELETE /api/sites/{site}/names": "everything",
     "POST /api/sites/{site}/alerts/test": "everything",
+    "POST /api/sites/{site}/detection/test": "everything",
     "POST /api/sites/{site}/history/{commit}/restore": "everything",
     "POST /api/sites/{site}/backup": "everything",
     "POST /api/sites/{site}/backup/restore": "everything",

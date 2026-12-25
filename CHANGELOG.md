@@ -14,6 +14,16 @@ sites; the way back is in `docs/operating.md`, "A new version".
   signs of malware".
 - `detection.fine` in the site says what is meant to be like that. It is still counted, and
   nobody gets a message.
+- A detector that sees nothing is told, as "Detection does not work", and again when it is
+  over: Snort does not run or misses packets, its rules or a blocklist are older than three
+  days, a blocklist is missing, or messages do not get through to the web address or by
+  mail. Whoever chose the kinds of messages has to add this one.
+- "Test the detection", for programs at `/detection/test`: a made-up client on the router asks
+  a server on the internet for a harmless page that one of Snort's rules looks for. It says at
+  which step it ends: the request, Snort, the controller, the message. Which server is asked is
+  `detection.test`, example.com unless somebody changes it.
+- The blocklists of the threat blocking and of the ad blocking are fetched again every day.
+  Until now that only happened when something was applied or the router started.
 - Known attacks that the rule itself is sure of are marked on the router in "Only tell" as
   well. For that the changes have to be applied once.
 

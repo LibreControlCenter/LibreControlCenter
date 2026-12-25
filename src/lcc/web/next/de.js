@@ -1695,6 +1695,9 @@ export default {
   "Second internet line": "Zweite Internetleitung",
   "Second line": "Zweite Leitung",
   "Second person": "Zweite Person",
+  "Detection does not work": "Erkennung funktioniert nicht",
+  "Nobody looks for attacks, a blocklist is missing or old, or messages do not get through":
+    "Niemand sucht nach Angriffen, eine Sperrliste fehlt oder ist alt, oder Meldungen kommen nicht durch",
   "Second person asked": "Zweite Person gefragt",
   "seconds": "Sekunden",
   "Secret between it and the access points": "Geheimnis zwischen ihm und den Access Points",

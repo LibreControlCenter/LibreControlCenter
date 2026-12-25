@@ -33,7 +33,7 @@ def _hit(kind: str, family: str, subject: Any, severity: str, at: float, role: s
     """`role`: whether it is the device that does something ("suspect"), or that
     somebody does something to ("target"), or nobody of ours ("stranger")."""
     return {"kind": kind, "family": family, "subject": str(subject), "severity": severity, "at": int(at), "role": role, "whose": mac or ip or who, "ip": ip,
-            "who": who, "others": [other] if other else [], "n": 1, "more": {k: v for k, v in more.items() if v}}
+            "who": who, "test": 0, "others": [other] if other else [], "n": 1, "more": {k: v for k, v in more.items() if v}}
 
 
 def snort(f: dict, at: float) -> dict:
@@ -67,7 +67,7 @@ def fine(site: Site, f: dict) -> bool:
 
 
 def _same(h: dict) -> tuple:
-    return h["whose"], h["role"], h["kind"], h["subject"]
+    return h["whose"], h["role"], h["kind"], h["subject"], h["test"]
 
 
 def together(hits: list[dict]) -> list[dict]:
@@ -85,16 +85,16 @@ def book(site: Site, store: Store, hits: list[dict]) -> list[dict]:
     agreed = []
     with store.lock:
         for h in together(hits):
-            old = next(iter(store.findings("whose = ? and role = ? and kind = ? and subject = ? and test = 0", _same(h))), None)
-            new = {"whose": h["whose"], "ip": h["ip"], "who": h["who"], "role": h["role"], "family": h["family"], "kind": h["kind"], "subject": h["subject"], "test": 0}
+            old = next(iter(store.findings("whose = ? and role = ? and kind = ? and subject = ? and test = ?", _same(h))), None)
+            new = {"whose": h["whose"], "ip": h["ip"], "who": h["who"], "role": h["role"], "family": h["family"], "kind": h["kind"], "subject": h["subject"], "test": h["test"]}
             if old:
                 more = old["evidence"]
-                again = old["state"] == "done" and h["at"] > old["ended"]
+                again = old["state"] == "done" and not h["test"] and h["at"] > old["ended"]
                 new |= {"id": old["id"], "first": min(old["first"], h["first"]), "last": max(old["last"], h["at"]), "n": old["n"] + h["n"],
                         "severity": max(old["severity"], h["severity"], key=RANK.__getitem__), "state": "open" if again else old["state"], "ended": old["ended"],
                         "evidence": more | h["more"] | {"others": list(dict.fromkeys([*h["others"], *more.get("others", [])]))[:OTHERS]}}
             else:
-                new |= {"first": h["first"], "last": h["at"], "n": h["n"], "severity": h["severity"], "state": "open", "ended": 0, "evidence": h["more"] | {"others": h["others"]}}
+                new |= {"first": h["first"], "last": h["at"], "n": h["n"], "severity": h["severity"], "state": "done" if h["test"] else "open", "ended": 0, "evidence": h["more"] | {"others": h["others"]}}
             new["id"] = store.put_finding(new)
             if (two := _agree(site, store, new)):
                 agreed.append(two)
@@ -104,7 +104,7 @@ def book(site: Site, store: Store, hits: list[dict]) -> list[dict]:
 def _agree(site: Site, store: Store, f: dict) -> dict | None:
     """Two detectors that look at different things, the same device, within an
     hour. What is fine here does not count, and neither does a mere look."""
-    if f["role"] != "suspect" or f["family"] not in APART or f["severity"] == "look" or fine(site, f):
+    if f["test"] or f["role"] != "suspect" or f["family"] not in APART or f["severity"] == "look" or fine(site, f):
         return None
     for o in store.findings("whose = ? and role = 'suspect' and state = 'open' and test = 0 and last between ? and ?", (f["whose"], f["last"] - AGREE, f["last"] + AGREE)):
         if o["family"] in APART and o["family"] != f["family"] and o["severity"] != "look" and not fine(site, o):

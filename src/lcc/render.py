@@ -1334,7 +1334,7 @@ SERVICES = {f"/etc/init.d/{NS}-bridge": f"/etc/rc.d/S99{NS}-bridge", f"/etc/init
             f"/etc/init.d/{NS}-hours": f"/etc/rc.d/S18{NS}-hours", f"/etc/init.d/{NS}-lines": f"/etc/rc.d/S21{NS}-lines",
             f"/etc/init.d/{NS}-dial": f"/etc/rc.d/S22{NS}-dial", f"/etc/init.d/{NS}-ports": f"/etc/rc.d/S97{NS}-ports",
             f"/etc/init.d/{NS}-welcome": f"/etc/rc.d/S95{NS}-welcome", f"/etc/init.d/{NS}-stand": f"/etc/rc.d/S98{NS}-stand",
-            f"/etc/init.d/{NS}-intrusion": f"/etc/rc.d/S96{NS}-intrusion"}
+            f"/etc/init.d/{NS}-intrusion": f"/etc/rc.d/S96{NS}-intrusion", f"/etc/init.d/{NS}-lists": f"/etc/rc.d/S97{NS}-lists"}
 
 
 def sysupgrade_conf(files: list[File]) -> str:
@@ -1402,6 +1402,7 @@ def own_list(c: Ctx, files: list[File]) -> str:
                                             f"/etc/{NS}/ports.json", f"/etc/{NS}/ports.uc", f"/etc/init.d/{NS}-ports",
                                             f"/etc/{NS}/welcome.json", f"/etc/{NS}/welcome.uc", f"/etc/init.d/{NS}-welcome",
                                             f"/usr/lib/sqm/{NS}.qos", *(f"/etc/{NS}/intrusion{x}" for x in ("", ".sh", ".lua", ".caps")), f"/etc/init.d/{NS}-intrusion",
+                                            f"/etc/{NS}/lists.sh", f"/etc/init.d/{NS}-lists",
                                             f"/etc/{NS}/guard.nft", f"/etc/{NS}/stand.sh", f"/etc/init.d/{NS}-stand", f"/etc/hotplug.d/iface/90-{NS}-here"}
     out = [f"file {f.dest}" for f in files if f.dest in mine or f.dest.startswith((f"/etc/{NS}/uci.d/", f"/etc/{NS}/spare/"))]
     pk = c.site.packages.get(c.dev.role)
@@ -1493,7 +1494,7 @@ def packages(site: Site, role: str) -> tuple[list[str], list[str]]:
 # --- all files of a device -----------------------------------------------------
 
 ORDER = ["own", "system", "dropbear", "network", "credentials", "radius", "wireless", "ports", "hours", "dhcp", "firewall", "cut", "lines", "dial", "welcome",
-         "adblock-fast", "rpcd", "avahi", "banip", "sqm", "bridge", "intrusion", "stand"]      # what lcc-reload restarts, one after the other
+         "adblock-fast", "rpcd", "avahi", "banip", "sqm", "bridge", "intrusion", "lists", "stand"]      # what lcc-reload restarts, one after the other
 
 
 def _words(files: list[File]) -> str:
@@ -1586,6 +1587,9 @@ def _files(site: Site, device: str, facts: dict | None = None, standing: bool = 
                       File(f"/etc/init.d/{NS}-dial", _static(f"{NS}-dial.init"), ["dial"], "0755")]
         if site.intrusion.mode != "off":
             files += intrusion(c)
+        if site.threat_blocking.enabled or site.ad_blocking.enabled:
+            files += [File(f"/etc/{NS}/lists.sh", _static(f"{NS}-lists"), ["lists"], "0755"),
+                      File(f"/etc/init.d/{NS}-lists", _static(f"{NS}-lists.init"), ["lists"], "0755")]
         if _sqm(site):
             files.append(uci("/etc/config/sqm", sqm(c), ["sqm"]))
         if site.ranked:

@@ -210,6 +210,7 @@ What becomes of the findings (findings.py).
 | Setting | Takes | If not said | |
 |---|---|---|---|
 | `fine` | list of [Fine](#fine) |  |  |
+| `test` | text | `http://example.com` | "Test the detection" asks this server for a harmless page. Any that answers without encryption will do, also one of your own on the internet. |
 
 ## AdBlocking
 
@@ -321,7 +322,7 @@ address, e.g. a webhook of Home Assistant, by mail, or both.
 |---|---|---|---|
 | `webhook` | text |  |  |
 | `mail` | [Mail](#mail) |  |  |
-| `kinds` | list of `new`, `away`, `line`, `box`, `load`, `attack`, `firmware`, `time`, `applied`, `login`, `air`, `outside`, `backup`, `dhcp`, `agree` | `['new', 'away', 'line', 'box', 'load', 'attack', 'firmware', 'login', 'air', 'outside', 'backup', 'dhcp', 'agree']` |  |
+| `kinds` | list of `new`, `away`, `line`, `box`, `load`, `attack`, `firmware`, `time`, `applied`, `login`, `air`, `outside`, `backup`, `dhcp`, `agree`, `blind` | `['new', 'away', 'line', 'box', 'load', 'attack', 'firmware', 'login', 'air', 'outside', 'backup', 'dhcp', 'agree', 'blind']` |  |
 | `watch` | list of [Watched](#watched) |  |  |
 | `quiet` | [Quiet](#quiet) |  |  |
 | `language` | `en`, `de` | `en` |  |

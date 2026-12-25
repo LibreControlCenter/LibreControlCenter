@@ -48,6 +48,7 @@ export const SAID = {
   "Wi-Fi": "WLAN",
   "addresses and names": "Adressen und Namen",
   "attack detection": "Angriffserkennung",
+  "the daily fetching of lists": "das tägliche Holen der Listen",
   "who is kept out": "wer ausgesperrt ist",
   "threat blocking": "Angriffe blockieren",
   "Home Assistant": "Home Assistant",

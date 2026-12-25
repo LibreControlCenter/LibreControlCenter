@@ -274,6 +274,17 @@ export const WRONG = [
   ["no finding {0}", "Fund {0} gibt es nicht"],
   ["no state {0}", "Den Zustand {0} gibt es nicht"],
   ["{0} is neither a MAC nor an address", "{0} ist weder eine MAC noch eine Adresse"],
+  [
+    "the router does not look for known attacks. Switch that on first",
+    "der Router sucht nicht nach bekannten Angriffen. Schalte das zuerst ein",
+  ],
+  [
+    "the test needs rule {0}, and that one is not looked for here",
+    "der Test braucht die Regel {0}, und nach der wird hier nicht gesucht",
+  ],
+  ["nobody gets to the internet from {0}", "aus {0} kommt niemand ins Internet"],
+  ["nobody gets to the internet from any network", "aus keinem Netzwerk kommt jemand ins Internet"],
+  ["{0} could not make the test", "{0} konnte den Test nicht machen"],
   ["{0} is not a MAC address", "{0} ist keine MAC-Adresse"],
   ["limit for {0}: says neither how fast nor how long", "Limit für {0}: sagt weder wie schnell noch wie lange"],
   ["{0}: needs a password", "{0}: braucht ein Passwort"],

@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import air, limit
+from . import air, health, limit
 from .alerts import Watch
 from .checks import PROBE
 from .credentials import login_wlans, name_them, needs
@@ -720,4 +720,5 @@ def view(site: Site, states: dict[str, DeviceState], history: list, interval: in
     return {"interval": interval, "time": now, "standing": site.gateway.name if site.stood else None, "devices": devices, "wan": _wan(site, states),
             "networks": networks, "clients": sorted(clients.values(), key=lambda c: (not c["known"], c.get("name") or c.get("hostname") or c["mac"])),
             "rules": rules, "paused": paused, "uncarried": uncarried(site, links), "ddns": _names(site, gws), "tunnels": _tunnels(site, gws), "exits": _ways(site, gws),
-            "intrusion": (gws or {}).get("intrusion"), "history": history}
+            "intrusion": (gws or {}).get("intrusion"), "history": history,
+            "detectors": health.detectors(site, gws, now, states[site.gateway.name].prev) if gws else []}

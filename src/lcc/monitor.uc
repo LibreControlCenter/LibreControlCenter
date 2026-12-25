@@ -172,6 +172,35 @@ if (fs.access('/etc/lcc/intrusion.sh')) {
 	let at = '/var/run/lcc-intrusion/', all = fs.stat(at + 'all.tgz');
 	out.intrusion = { runs: output('pidof snort') != '', rules: +(trim(output(`grep -c . ${at}rules 2>/dev/null`) || '') || 0),
 		since: all ? all.mtime : null, why: trim(read(at + 'why') || '') || null };
+	// What the firewall had for it, and how many of them came into its queue.
+	for (let line in split(output('nft list chain inet lcc_intrusion forward 2>/dev/null') || '', '\n')) {
+		let m = match(line, /counter packets ([0-9]+) .*queue/);
+		if (m)
+			out.intrusion.offered = (out.intrusion.offered ?? 0) + int(m[1]);
+	}
+	for (let line in split(read('/proc/net/netfilter/nfnetlink_queue') || '', '\n')) {
+		let f = split(trim(line), /\s+/);
+		if (f[0] == '61')
+			out.intrusion.taken = int(f[7]);
+	}
+}
+
+// The lists of bad addresses: which are in use, when each was fetched, which way it works.
+let lists = read('/var/run/banIP/banIP.runtime.json');
+if (lists) {
+	let r = {}, ways = {}, ages = {};
+	try {
+		r = json(lists);
+		for (let file in ['banip.feeds', 'banip.custom.feeds'])
+			for (let name, f in json(read('/etc/banip/' + file) || '{}'))
+				ways[name] = f.chain ?? 'in';
+	} catch (e) {}
+	for (let path in fs.glob('/tmp/banIP-backup/banIP.*.gz') ?? []) {
+		let name = match(path, /banIP\.([^\/]+)\.gz$/);
+		if (name)
+			ages[name[1]] = max(0, time() - fs.stat(path).mtime);
+	}
+	out.blocklists = { status: r.status, active: r.active_feeds ?? [], ages, ways };
 }
 
 // Who came in by the page before the internet with which voucher.

@@ -1,0 +1,22 @@
+#!/bin/sh
+# Managed by LibreControlCenter. Lists of bad addresses and of ad servers are of
+# use only while they are new, and neither banIP nor adblock-fast fetches them
+# again by itself. What could not be fetched stays as it was, and an hour later
+# it is tried again.
+
+# older <what> <minutes>: nothing there is newer than that.
+older() { [ -z "$(find "$1" -type f -mmin "-$2" 2>/dev/null | head -n 1)" ]; }
+say() { logger -t lcc-lists -p daemon.info "$1"; }
+
+look() {
+	if /etc/init.d/banip enabled 2>/dev/null && older /tmp/banIP-backup 1440; then
+		say "fetches the blocklists again"
+		/etc/init.d/banip reload
+	fi
+	if /etc/init.d/adblock-fast enabled 2>/dev/null && older /var/run/adblock-fast/dnsmasq.servers 1440; then
+		say "fetches the ad lists again"
+		/etc/init.d/adblock-fast dl > /dev/null 2>&1
+	fi
+}
+
+while sleep "${EVERY:-3600}"; do look; done

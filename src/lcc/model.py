@@ -582,6 +582,9 @@ class Fine(Strict):
 class Detection(Strict):
     """What becomes of the findings (findings.py)."""
     fine: list[Fine] = Field([], max_length=500)
+    # "Test the detection" asks this server for a harmless page. Any that answers without
+    # encryption will do, also one of your own on the internet.
+    test: str = Field("http://example.com", pattern=r"^http://[A-Za-z0-9.-]+(:[0-9]{1,5})?$")
 
 
 class AdBlocking(Strict):
@@ -725,7 +728,7 @@ class History(Strict):
     log_days: int = Field(30, ge=1, le=1100)       # the devices' own logs
 
 
-EventKind = Literal["new", "away", "line", "box", "load", "attack", "firmware", "time", "applied", "login", "air", "outside", "backup", "dhcp", "agree"]
+EventKind = Literal["new", "away", "line", "box", "load", "attack", "firmware", "time", "applied", "login", "air", "outside", "backup", "dhcp", "agree", "blind"]
 
 
 CLOCK = r"^([01]\d|2[0-3]):[0-5]\d$"
@@ -773,7 +776,7 @@ class Alerts(Strict):
     address, e.g. a webhook of Home Assistant, by mail, or both."""
     webhook: str | None = None
     mail: Mail | None = None
-    kinds: list[EventKind] = ["new", "away", "line", "box", "load", "attack", "firmware", "login", "air", "outside", "backup", "dhcp", "agree"]
+    kinds: list[EventKind] = ["new", "away", "line", "box", "load", "attack", "firmware", "login", "air", "outside", "backup", "dhcp", "agree", "blind"]
     watch: list[Watched] = []
     quiet: Quiet | None = None
     language: Literal["en", "de"] = "en"

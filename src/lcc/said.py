@@ -75,7 +75,7 @@ ROUTINE: list[tuple[str, str]] = [
     ("upgrade", r"Saving config files\.\.\."),
 ]
 # What lcc-reload calls the parts it restarts, for a reader.
-PIECES = {"wireless": "Wi-Fi", "dhcp": "addresses and names", "intrusion": "attack detection", "cut": "who is kept out", "banip": "threat blocking",
+PIECES = {"wireless": "Wi-Fi", "dhcp": "addresses and names", "intrusion": "attack detection", "cut": "who is kept out", "banip": "threat blocking", "lists": "the daily fetching of lists",
           "bridge": "Home Assistant", "own": "LCC's own parts", "service:nlbwmon": "usage counting", "service:https-dns-proxy": "encrypted DNS"}
 # Why a client is gone, in a line beside the one that says so.
 WHY = [("due to inactivity", "no answer any more"), ("local deauth request", "sent away by the device")]

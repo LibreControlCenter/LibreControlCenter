@@ -58,6 +58,12 @@ const KINDS = [
     "nas",
     tr("Something else hands out addresses in your networks. Looked for once an hour"),
   ],
+  [
+    "blind",
+    tr("Detection does not work"),
+    "shield",
+    tr("Nobody looks for attacks, a blocklist is missing or old, or messages do not get through"),
+  ],
   ["agree", tr("Second person"), "people", tr("Somebody asks for one, what they said, and changes that went without")],
   ["backup", tr("Backup of the controller"), "nas", tr("When the next one is late")],
 ];

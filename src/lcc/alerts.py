@@ -22,16 +22,17 @@ from email.utils import formatdate, make_msgid
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
+from . import health
 from .model import Mail, Site
 from .store import Store
 from .words import german
 
 TITLES = {"new": "New device", "away": "Came or went", "line": "Internet", "box": "Network box", "load": "Router load",
           "attack": "Attack", "firmware": "New firmware", "time": "Time used up", "applied": "Changes applied", "login": "Failed logins", "air": "Foreign access point",
-          "outside": "Changed past the controller", "backup": "Backup", "dhcp": "Foreign DHCP server", "agree": "Second person"}
+          "outside": "Changed past the controller", "backup": "Backup", "dhcp": "Foreign DHCP server", "agree": "Second person", "blind": "Detection does not work"}
 GERMAN = {"new": "Neues Gerät", "away": "Gekommen oder gegangen", "line": "Internet", "box": "Netzgerät", "load": "Last des Routers",
           "attack": "Angriff", "firmware": "Neue Firmware", "time": "Zeit verbraucht", "applied": "Änderungen übertragen", "login": "Fehlgeschlagene Anmeldungen", "air": "Fremder Access Point",
-          "outside": "Am Controller vorbei geändert", "backup": "Sicherung", "dhcp": "Fremder DHCP-Server", "agree": "Zweite Person"}
+          "outside": "Am Controller vorbei geändert", "backup": "Sicherung", "dhcp": "Fremder DHCP-Server", "agree": "Zweite Person", "blind": "Erkennung funktioniert nicht"}
 COOLER, FREER = 8, 0.03                # below the limit by this much before it is good again
 
 
@@ -77,13 +78,14 @@ class Watch:
         self.send, self.mail = send, mail
         self.since: dict[tuple[str, str], tuple[int, float]] = {}     # (site, what) → polls it held, since when
         self.waiting: dict[tuple[str, str], list[tuple[float, dict]]] = {}      # (site, way) → since when, what
+        self.failing: dict[tuple[str, str], tuple[float, int]] = {}             # (site, way) → since when nothing gets through (0: it does), how many were lost
         self._lock = threading.Lock()
 
     # --- noticing ------------------------------------------------------------
 
-    def _state(self, store: Store, site: str, what: str, bad: bool | None, now: float) -> tuple[str, float] | None:
+    def _state(self, store: Store, site: str, what: str, bad: bool | None, now: float, lasts: float = 0) -> tuple[str, float] | None:
         """("bad" or "good", since when) once when it turns over, else None.
-        `bad` None: not known this time."""
+        `bad` None: not known this time. `lasts`: how long it has to be bad."""
         if bad is None:
             return None
         was = store.note("state:" + what)
@@ -91,7 +93,7 @@ class Watch:
             self.since.pop((site, what), None)
             return None
         held, began = self.since.get((site, what), (0, now))
-        if held + 1 < 2:
+        if held + 1 < 2 or bad and now - began < lasts:
             self.since[site, what] = (held + 1, began)
             return None
         self.since.pop((site, what), None)
@@ -152,6 +154,11 @@ class Watch:
                 state, since = turned
                 event("line", f"The way out through {name} is down. Whoever uses it has no internet" if state == "bad" else f"The way out through {name} is back after {lasted(now - since)}",
                       state, at=since if state == "bad" else now)
+        self._ways(site, store, now, event)
+        # Not while a device is left out because something is being applied.
+        gw = view["devices"].get(site.gateway.name) or {}
+        if "detectors" in view and gw.get("last_seen") == now:
+            health.watch(site, store, view["detectors"], lambda what, bad: self._state(store, site.id, what, bad, now, health.LASTS), event, now)
         for name, d in view["devices"].items():
             if not d.get("polled"):
                 continue
@@ -177,6 +184,28 @@ class Watch:
             if (turned := self._state(store, site.id, "full:" + name, full, now)):
                 event("load", f"The storage of {name} is " + ("almost full" if turned[0] == "bad" else "fine again"), turned[0], name)
         return out
+
+    def _ways(self, site: Site, store: Store, now: float, event: Callable) -> None:
+        """Whether the messages themselves get through. What does not is told on the other way, if there is one."""
+        for way, on in (("webhook", site.alerts.webhook), ("mail", site.alerts.mail)):
+            since, lost = self.failing.get((site.id, way), (None, 0))
+            if not on or since is None:
+                if not on and (store.note(f"state:blind:way:{way}") or "").startswith("bad"):
+                    store.note(f"state:blind:way:{way}", "good")
+                continue
+            turned = self._state(store, site.id, "blind:way:" + way, since > 0, now, health.LASTS)
+            if turned and turned[0] == "bad":
+                if way == "mail":
+                    event("blind", "Messages by mail do not get through", "bad", at=since, detector="mail")
+                else:
+                    event("blind", "Messages to the web address do not get through", "bad", at=since, detector="webhook")
+            elif turned:
+                if way == "mail":
+                    event("blind", f"Messages by mail get through again. Lost: {lost}", "good", detector="mail")
+                else:
+                    event("blind", f"Messages to the web address get through again. Lost: {lost}", "good", detector="webhook")
+            if since == 0 and lost and not (store.note(f"state:blind:way:{way}") or "").startswith("bad"):
+                self.failing[site.id, way] = (0, 0)
 
     def _comings(self, site: Site, store: Store, view: dict, now: float, event: Callable) -> None:
         """The ones somebody wants to know about. Only while every device
@@ -207,6 +236,9 @@ class Watch:
                 wait = self.waiting.setdefault((site.id, way), [])
                 wait += [(now, e) for e in events if on and e["kind"] in a.kinds]
                 fresh = [w for w in wait if on and now - w[0] < 3600]
+                if on and len(fresh) < len(wait):
+                    since, lost = self.failing.get((site.id, way), (now, 0))
+                    self.failing[site.id, way] = (since, lost + len(wait) - len(fresh))
                 held = [w for w in fresh if quiet(site, now) and not (a.quiet.urgent and w[1]["level"] == "bad")]
                 # What waits for the morning does not get old meanwhile.
                 todo, wait[:] = [w for w in fresh if w not in held], [(now, e) for _, e in held]
@@ -220,7 +252,10 @@ class Watch:
                 except Exception:  # noqa: BLE001 - the line may be the very thing that is down
                     with self._lock:
                         self.waiting[site.id, way] = todo + self.waiting[site.id, way]
+                        since, lost = self.failing.get((site.id, way), (0, 0))
+                        self.failing[site.id, way] = (since or now, lost)
                     break
+                self.failing[site.id, way] = (0, self.failing.get((site.id, way), (0, 0))[1])
                 todo = todo[len(some):]
 
 

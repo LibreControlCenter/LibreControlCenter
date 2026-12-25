@@ -23,6 +23,7 @@ LINE = re.compile(r'^snort\[\d+\]: \[(?:1):(?P<sid>\d+):\d+\] "(?:(?P<cut>Cut of
 # What banIP writes about somebody inside. Its own list of who failed to log in is not one of the known.
 LISTED = re.compile(r"^banIP/outbound/\w+/(?!blocklist|allowlist)([\w-]+)\.v[46]")
 MALWARE = ("MALWARE", "EXPLOIT-KIT", "INDICATOR-COMPROMISE", "PUA")
+TRIAL = 24017                              # the rule that "Test the detection" sets off (trial.py)
 AGAIN, MOST = 6 * 3600, 20                 # seconds until the same is told again; messages an hour, whoever scans
 
 

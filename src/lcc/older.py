@@ -59,7 +59,8 @@ NEW = {
         "exits": "the way out through a VPN provider",
     },
     "0.6.0": {
-        "detection": "findings that are fine here",
+        "detection": "what is done with findings",
+        "alerts.kinds[]=blind": "alerts about a detector that sees nothing",
     },
 }
 # The steps of accounts.db and of a site's database that a version has.

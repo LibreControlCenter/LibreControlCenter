@@ -12,8 +12,9 @@ import re
 import threading
 import time
 from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from fastapi import FastAPI
 
@@ -88,7 +89,21 @@ class Logs:
         self._wrong: dict[tuple[str, str, str], list[float]] = {}
         self._told: dict[tuple[str, str, str], float] = {}
         self._attacks = attacks.Told()
+        self._trials: dict[str, tuple[float, dict[str, float]]] = {}     # site → until when, address of a test client → when it was found (trial.py)
         self._lock = threading.Lock()
+
+    @contextmanager
+    def trial(self, site: str) -> Iterator[None]:
+        """Meanwhile, and shortly after in case a line comes late, what the test
+        asks for is a test and nobody's fault."""
+        self._trials[site] = (float("inf"), {})
+        try:
+            yield
+        finally:
+            self._trials[site] = (time.time() + WITHIN, self._trials[site][1])
+
+    def seen(self, site: str, ip: str) -> float | None:
+        return self._trials[site][1].get(ip) if site in self._trials else None
 
     def take(self, site: Site, store: Store, device: str, got: dict, clients: list[dict], uptime: float | None, now: float) -> list[dict]:
         """What one poll brought from one device. Returns events: who tried to get in."""
@@ -132,6 +147,11 @@ class Logs:
             if a := attacks.finding(text):
                 a = attacks.sides(site, a, by_ip)
                 hits.append(h := findings.snort(a, at))
+                until, found = self._trials.get(site.id, (0, {}))
+                if now < until and a["sid"] == attacks.TRIAL and a["from_inside"] and a["ip"] not in by_ip:
+                    found[a["ip"]] = now
+                    h |= {"test": 1, "whose": "test", "who": "test"}
+                    continue
                 if at > now - WITHIN and not findings.fine(site, h) and (e := self._attacks.tell(site, store, a, now)):
                     events.append(e)
         store.log(lines, packets)
