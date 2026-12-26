@@ -10,6 +10,10 @@ Closes several ways in. Update soon if you have access points, if you use the ad
 accounts, if you start `lcc serve` on your own computer without accounts, or if several
 people can push to your git server.
 
+After the update there are changes to apply to every device, and two of the ways in are only
+closed then: what a name with line breaks in it could do on the device itself, and that Home
+Assistant's login could read passwords. No Wi-Fi restarts for them.
+
 Before you update: the add-on's `api_token` is for everyday things from now on, and for saying
 that a finding is fine; a program that does more with it needs `api_token_role: everything`.
 Without accounts the add-on needs Home Assistant's Supervisor from 2026.10.4
