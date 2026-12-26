@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import air, detect, findings, flows, health, learn, limit, moves, names as looked
+from . import air, detect, findings, flows, health, heard, learn, limit, moves, names as looked
 from .alerts import Watch
 from .checks import PROBE
 from .credentials import login_wlans, name_them, needs
@@ -157,7 +157,7 @@ class Monitor:
                 futures = {n: ex.submit(self._poll, site, n) for n in names}
                 for n, f in futures.items():
                     try:
-                        results[n] = f.result()
+                        results[n] = heard.checked(f.result())
                     except Exception as e:  # noqa: BLE001 - a dead device is a state, not a crash
                         results[n] = e
         now = time.time()

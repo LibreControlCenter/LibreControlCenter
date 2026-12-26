@@ -48,7 +48,7 @@ from . import adopt as adoption
 from . import actions
 from . import doc as sitedoc
 from . import state
-from . import across, advice, agree, air, allowance, apart, apps, attacks, backup, config, credentials, ddns, doors, drift, exits, figures, findings, firmware, inside, join, learn, links, lists, logs, mesh, month, moves, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, signed_in, start, stolen, syslog, trial, unused, vouchers
+from . import across, advice, agree, air, allowance, apart, apps, attacks, backup, config, credentials, ddns, doors, drift, exits, figures, findings, firmware, inside, join, learn, links, lists, logs, mesh, month, moves, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, signed_in, start, stolen, syslog, trial, unused, visit, vouchers
 from .model import Connect
 from .monitor import Monitor
 from .store import Store
@@ -141,6 +141,7 @@ class Controller:
                                lambda n: moves.overlay(load_site(self.site_dir(n), cfg.vault_password_file), self.store(n)),
                                self.busy_devices, cfg.ssh, cfg.monitor_interval, poll, self.store,
                                daily=self.daily, onward=self.pass_on, settle=self.after_poll, moved=self.moved)
+        self.supervisor = visit.Supervisor()
         self.signatures = signatures.Signatures(None if cfg.demo else self.data)
         self.monitor.refused = self.signatures.said
         self.lists = self.monitor.lists = lists.Lists(None if cfg.demo else self.data)
@@ -843,6 +844,8 @@ def create_app(cfg: Config) -> FastAPI:
             return await call_next(request)          # the UI's files hold no site data
         user = await run_in_threadpool(_user, ctl, request)
         if user is None and access.ROUTES.get(f"{request.method} {request.url.path}") != access.OPEN:
+            if why := await run_in_threadpool(_why_not, ctl, request):
+                return JSONResponse({"detail": why}, status_code=403)
             return JSONResponse({"detail": "not authorised", "accounts": ctl.accounts.used()}, status_code=401)
         request.state.user = user or access.Person("", {})
         if request.url.path == second.PATH:
@@ -1375,8 +1378,23 @@ def _user(ctl: Controller, request: Request) -> access.Person | None:
         if accounts:                                       # known by the name nobody can change for themselves
             who = acc.person(name) if name and not acc.is_company(name) else None
             return who and access.Person(who, who.rights, login=name)
+        if visit.no_admin(request, ctl.supervisor):
+            return None
         return access.anybody(said("x-remote-user-display-name") or name or "Home Assistant user", name or None)
-    return access.anybody("local") if cfg.loopback and not (accounts or cfg.token or cfg.ingress) else None
+    return access.anybody("local") if _anybody_here(ctl, accounts) and not visit.foreign(request) else None
+
+
+def _anybody_here(ctl: Controller, accounts: bool) -> bool:
+    return ctl.cfg.loopback and not (accounts or ctl.cfg.token or ctl.cfg.ingress)
+
+
+def _why_not(ctl: Controller, request: Request) -> str | None:
+    """For whoever would have been let in without a login, but not like this."""
+    if accounts := ctl.accounts.used():
+        return None
+    if ctl.cfg.ingress and request.client and request.client.host == INGRESS_PROXY:
+        return visit.no_admin(request, ctl.supervisor)
+    return visit.foreign(request) if _anybody_here(ctl, accounts) else None
 
 
 def _note(ctl: Controller, request: Request, status: int) -> None:

@@ -12,14 +12,14 @@ from __future__ import annotations
 from typing import Any
 
 from . import transport
-from .model import Site
+from .model import MAC, Site
 from .render import SIGNED_IN as KEPT
 
 
 def told(site: Site, seen: dict, there: dict[str, dict[str, float]]) -> str:
     """What the router has to be told, for nft; nothing if it is right.
     `there`: rule → hardware address → seconds left."""
-    users = {c["mac"].lower(): c["login"]["name"] if (c.get("login") or {}).get("kind") in ("login", "certificate") else None for c in seen["clients"]}
+    users = {c["mac"].lower(): c["login"]["name"] if (c.get("login") or {}).get("kind") in ("login", "certificate") else None for c in seen["clients"] if MAC.match(c["mac"])}
     out = []
     for r in site.firewall.rules:
         have = there.get(r.id)

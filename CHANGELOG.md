@@ -4,6 +4,27 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
+## 0.8.1 (not released)
+
+Closes three ways in. Update soon if you have access points, if you use the add-on without
+accounts, or if you start `lcc serve` on your own computer without accounts.
+
+Before you update: without accounts the add-on needs Home Assistant's Supervisor from 2026.10.4
+on. And if you run `lcc serve` without accounts behind a proxy, make an account or use
+`--token-file` first: under any name but `localhost` it is closed otherwise.
+
+- An access point in other hands could run commands as root on the router. The controller took
+  the hardware address of a device as the access point reported it, and put it into a command
+  for the router. That needed individual Wi-Fi passwords or the site's own RADIUS server, and a
+  network where new devices wait for a yes. A rule of the firewall for a user had the same
+  fault. Now everything a device reports is checked first, and the commands check again.
+- Nonsense from one device no longer keeps the controller from looking at the others.
+- `lcc serve` without accounts took orders from any web page that was open on the same
+  computer, and such a page could also read and change the settings. It answers only at
+  `localhost` now, and refuses what comes from another page. `lcc start` was not affected.
+- In the add-on without accounts, everybody with a login at Home Assistant could do everything
+  if its Supervisor was older than 2026.10.2. Now only its administrators get in.
+
 ## 0.8.0 (2026-12-26)
 
 Before you update: after the update there are changes to apply. No Wi-Fi restarts for them.
