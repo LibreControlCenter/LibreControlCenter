@@ -180,11 +180,12 @@ def test_what_the_images_are_made_of_is_fixed():
         text = re.sub(r"\\\n\s*", " ", (ROOT / name).read_text())
         lines = [x for x in text.splitlines() if x.strip() and not x.startswith("#")]
         assert lines and all("==" in x and "--hash=sha256:" in x for x in lines), name
-    pinned = re.search(r"# sha256 ([0-9a-f]{64})", (ROOT / "requirements.yml").read_text())
-    assert pinned and all(c.get("version", "").count(".") == 2 for c in YAML(typ="safe").load((ROOT / "requirements.yml").read_text())["collections"])
+    pinned = re.findall(r"# (?:sha256|archive) [0-9a-f]{64}$|# commit [0-9a-f]{40}$", (ROOT / "requirements.yml").read_text(), re.M)
+    assert len(pinned) == 3 and "sha256sum -c" in (ROOT / "tools/collection.sh").read_text()
+    assert all(c.get("version", "").count(".") == 2 for c in YAML(typ="safe").load((ROOT / "requirements.yml").read_text())["collections"])
     for f in ("addon/Dockerfile", "deploy/Dockerfile"):
         text = (ROOT / f).read_text()
-        assert "--require-hashes" in text and "sha256sum -c" in text, f
+        assert "--require-hashes" in text and "tools/collection.sh" in text, f
         assert not [x for x in text.splitlines() if "pip install" in x and "--require-hashes" not in x and "--no-build-isolation" not in x], f
 
 

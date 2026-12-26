@@ -41,7 +41,7 @@ while True:
         time.sleep(0.5)
 token = ask("login", {"name": "admin", "password": os.environ["PASSWORD"]})["token"]
 assert ask("sites", token=token) == [], "there is a site already"
-assert ask("sites", {"id": "office", "password": "correct horse", "ssid": "Office"}, token)["ssid"] == "Office"
+assert ask("sites", {"id": "office", "password": "correct horse", "ssid": "Office", "country": "GB"}, token)["ssid"] == "Office"
 assert ask("sites/office", token=token)["name"] == "office"
 assert os.getuid() == 8740 and open("/data/sites/office/secrets.yml").read().startswith("$ANSIBLE_VAULT")
 for cmd in (["ssh", "-V"], ["ansible-playbook", "--version"], ["ansible-doc", "-t", "module", "community.openwrt.uci"], ["ssh-keyscan", "-h"]):

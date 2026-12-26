@@ -879,7 +879,7 @@ def test_a_site_from_nothing(tmp_path):
                     time.sleep(1)
                 assert j["state"] == "ok", j["log"][-2500:]
                 return j
-            got = api.post("/api/sites", json={"id": "office", "password": "correct horse", "address": f"{vm.LAN}.1/24", "ssid": "Office", "host": "127.0.0.1", "port": r.port})
+            got = api.post("/api/sites", json={"id": "office", "password": "correct horse", "address": f"{vm.LAN}.1/24", "ssid": "Office", "country": "GB", "host": "127.0.0.1", "port": r.port})
             assert got.status_code == 201, got.text
             assert got.json()["ports"] == ["eth0"] and got.json()["wan"] == "eth1" and got.json()["ssid"] is None      # it has no Wi-Fi
             # Only here: the router is behind a port of this computer.
