@@ -2040,6 +2040,37 @@ def test_our_listener_does_not_wait_for_the_broker(home):
         broker.close()
 
 
+def test_who_listens_for_commands_ends_with_the_service(home):
+    """One that stayed behind did everything a second time, and with every restart there was one more."""
+    broker, r = vm.Broker(), home.router
+    count = lambda: r.ssh("pidof mosquitto_sub | wc -w").strip()       # noqa: E731
+
+    def wait(what, want):
+        end = time.time() + 20
+        while (got := what()) != want and time.time() < end:
+            time.sleep(1)
+        assert got == want, (got, r.ssh("ps w | grep -E '[m]osquitto|[l]cc-command'; logread | tail -20", check=False))
+    try:
+        ha = home.api("GET", "")["integrations"]
+        home.api("PUT", "/sections/integrations", ha | {"homeassistant": ha["homeassistant"] | {"mqtt_port": broker.port}})
+        home.change(gw={"mqtt_broker": f"{vm.WAN}.2"})
+        assert home.apply()["state"] == "ok"
+        wait(count, "1")
+        r.ssh("XDG_CONFIG_HOME=/etc/lcc/mqtt mosquitto_sub -q 1 -v -t demo/gw/set/block/+ --will-topic demo/gw/commands --will-payload offline --will-retain >/dev/null 2>&1 </dev/null &")
+        wait(count, "2")                                   # left by a version before this
+        for _ in range(3):
+            r.ssh("/etc/init.d/lcc-bridge restart; sleep 2")
+        wait(count, "1")
+        broker.send("demo/gw/set/block/020000000099", "ON")
+        wait(lambda: r.ssh("grep -c 02:00:00:00:00:99 /etc/lcc/blocked-macs", check=False).strip(), "1")
+        wait(lambda: broker.got.get("demo/gw/state/block/020000000099"), "ON")
+        r.ssh("/etc/init.d/lcc-bridge stop")
+        wait(count, "0")
+        assert r.ssh("ls /var/run/ | grep -c lcc-command", check=False).strip() == "0"
+    finally:
+        broker.close()
+
+
 # --- storage ------------------------------------------------------------------------------
 
 @once

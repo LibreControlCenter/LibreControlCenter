@@ -52,7 +52,7 @@ jobs:
             image) sudo apt-get -qq install -y qemu-user-static >/dev/null ;;
             lab*)
               sudo apt-get -qq install -y qemu-system-x86 qemu-utils bubblewrap mosquitto-clients >/dev/null
-              ../venv/bin/ansible-galaxy collection install -r requirements.yml
+              ANSIBLE_GALAXY=../venv/bin/ansible-galaxy tools/collection.sh
               sudo chmod 666 /dev/kvm ;;
           esac
           sudo -n sysctl -qw kernel.apparmor_restrict_unprivileged_userns=0 || true

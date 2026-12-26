@@ -3,3 +3,6 @@ collections:
   - name: community.openwrt
     version: "1.12.0"
     # sha256 dc13648068a19d1a53fad6306a0f4adc032f91e27349ebebac893487f9d819ad
+    # The same on GitHub, for when Galaxy does not answer (tools/collection.sh):
+    # commit 8beca5a4fd076456951ac87aaed0a2e250742a2c
+    # archive 6d0f5af2debfc0ecc17d0e2c95c8ed9cdb5cf0648360a55f934252049cfc70c5

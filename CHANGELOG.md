@@ -4,16 +4,19 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
-## Not released yet
+## 0.8.2 (2026-12-26)
 
-After the update there are changes to apply to the router: the lines its firewall writes. No
-Wi-Fi restarts for them.
+After the update there are changes to apply to the router: the lines its firewall writes, and
+how it listens to Home Assistant. No Wi-Fi restarts for them.
 
 - The firewall log said that something was refused although it had gone through. A rule that
   keeps one network out of another and writes that down wrote a line for everything that
   passed it on its way to somewhere else. Now it only writes what it refuses, and until
   the changes are applied the wrong lines are left out. Those already in the log stay until
   they are too old.
+- A switch in Home Assistant for the guest Wi-Fi or for blocking somebody was carried out
+  several times at once on the router, once more with every restart of the service that listens
+  for it. Now there is one that listens, and the first start ends those left over.
 - The picture on the overview shows the networks with how many are in them, and every access
   point. Before it showed the Wi-Fi names and "Cable".
 - The pictures of what goes where fit any number of networks with names of any length. With
