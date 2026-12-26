@@ -432,7 +432,7 @@ def test_a_full_disk_leaves_the_site_as_it_was(tmp_path):
         g = lambda *a: subprocess.run(["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t", *a], capture_output=True, text=True).stdout
         g("init", "-q"); g("add", "."); g("commit", "-qm", "start")
         before = (root / "demo/site.yml").read_bytes()
-        api = TestClient(create_app(Config(root, monitor_interval=0, data=Path({str(tmp_path)!r}) / "data")), raise_server_exceptions=False)
+        api = TestClient(create_app(Config(root, monitor_interval=0, data=Path({str(tmp_path)!r}) / "data")), "http://localhost", raise_server_exceptions=False)
         fill = open(Path({str(disk)!r}) / "fill", "wb")
         try:
             while True: fill.write(b"x" * 4096); fill.flush()

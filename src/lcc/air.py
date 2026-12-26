@@ -24,6 +24,7 @@ REMOTE = 'f=$(mktemp); cat > "$f"; ucode "$f"; rc=$?; rm -f "$f"; exit $rc'
 # 5 GHz the start of each 80 MHz block, on 6 GHz the ones clients search first.
 START = {"2g": [1, 6, 11], "5g": [36, 52, 100, 116, 132, 149], "6g": [5, 21, 37, 53, 69, 85]}
 RADAR = range(52, 145)                    # shared with weather radar
+MOST = 20                                 # strangers one scan tells about: anybody can send a thousand names
 
 
 def _width(htmode: str | None) -> int:
@@ -184,7 +185,7 @@ def hear(ctl: Any, name: str, site: Site, device: str, raw: dict) -> dict:
     store, now = ctl.store(name), int(time.time())
     out = judge(site, raw, now, set(json.loads(store.note("bssids") or "{}")))
     store.note(f"air_{device}", json.dumps(out))
-    foreign = [n for r in out["radios"] for n in r["neighbours"] if n["foreign"]]
+    foreign = [n for r in out["radios"] for n in r["neighbours"] if n["foreign"]][:MOST]
     findings.book(site, store, [findings.air(n["ssid"], n["bssid"], device, now) for n in foreign])
     for n in foreign:
         if findings.fine(site, findings.air(n["ssid"], n["bssid"], device, now)):

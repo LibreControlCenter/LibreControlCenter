@@ -89,16 +89,25 @@ for (let radio in values(ubus.connect()?.call('network.wireless', 'status') ?? {
 		let cli = `hostapd_cli -p ${RUN} -i ${i.ifname}`;
 		if (m && changed[m[1]])
 			system(`${cli} reload_wpa_psk >/dev/null 2>&1`);
-		let mac, all = {};
-		for (let line in split(output(`${cli} all_sta 2>/dev/null`), '\n')) {
+		let mac, all = {}, twice = false;
+		let part = (line) => {
 			let kv = match(line, /^([A-Za-z0-9_]+)=(.*)$/);
-			if (match(line, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/))
+			if (mac && kv)
+				all[mac][kv[1]] ??= kv[2];
+		};
+		for (let line in split(output(`${cli} all_sta 2>/dev/null`), '\n'))
+			if (match(line, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/)) {
+				twice ||= !!all[line];
 				all[mac = line] = {};
-			else if (mac && kv)
-				all[mac][kv[1]] = kv[2];
-			else if (mac && index(line, 'flags=') == 0)
-				all[mac].flags = line;
-		}
+			} else
+				part(line);
+		// A name with line breaks in it can look like another station (monitor.uc).
+		if (twice)
+			for (mac in keys(all)) {
+				all[mac] = {};
+				for (let line in split(output(`${cli} sta ${mac} 2>/dev/null`), '\n'))
+					part(line);
+			}
 		for (let mac, s in all) {
 			if (index(s.flags ?? '', '[AUTHORIZED]') < 0)
 				continue;

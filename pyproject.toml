@@ -27,7 +27,7 @@ build-backend = "hatchling.build"
 path = "src/lcc/__init__.py"
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/examples", "/docs", "/tests", "/README.md", "/CHANGELOG.md", "/SECURITY.md", "/LICENSE", "/requirements.txt", "/requirements.yml"]
+include = ["/src", "/examples", "/docs", "/tests", "/README.md", "/CHANGELOG.md", "/SECURITY.md", "/LICENSE", "/requirements.txt", "/requirements-build.txt", "/requirements.yml"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/lcc"]

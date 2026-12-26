@@ -144,13 +144,21 @@ function stations() {
 		let name = fs.basename(path), mac;
 		if (name == 'global' || !match(name, /^[A-Za-z0-9_.-]+$/))
 			continue;
-		for (let l in split(output(`hostapd_cli -p ${CTL} -i ${name} all_sta 2>/dev/null`), '\n')) {
+		let here = {}, said = output(`hostapd_cli -p ${CTL} -i ${name} all_sta 2>/dev/null`);
+		// Where they come with a user name nobody has a password of their own. And that
+		// name is what a device says before it is let in: with line breaks in it, it can
+		// look like another station (monitor.uc).
+		if (match(said, /(^|\n)dot1xAuthSessionUserName=/))
+			continue;
+		for (let l in split(said, '\n')) {
 			let kv = match(l, /^(keyid|flags|inactive_msec|connected_time)=(.*)$/);
 			if (match(l, regexp(`^${MAC}$`)))
-				all[mac = l] = {};
+				here[mac = l] = {};
 			else if (mac && kv)
-				all[mac][kv[1]] = kv[2];
+				here[mac][kv[1]] = kv[2];
 		}
+		for (let m, s in here)
+			all[m] = s;
 	}
 	for (let mac, s in all)
 		if (index(s.flags ?? '', '[AUTHORIZED]') < 0)

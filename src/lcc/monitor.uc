@@ -221,22 +221,37 @@ for (let obj in conn.list() ?? []) {
 	// Which password or user a station came with, and the VLAN that gave it:
 	// only hostapd's own socket tells.
 	if (want.logins && match(obj, /^hostapd\.[A-Za-z0-9_.-]+$/)) {
-		let mac = null;
-		for (let line in split(output(`hostapd_cli -p /var/run/hostapd -i ${substr(obj, 8)} all_sta 2>/dev/null`) ?? '', '\n')) {
-			let kv = match(line, /^(keyid|dot1xAuthSessionUserName|vlan_id)=(.+)$/);
-			if (match(line, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/))
+		let cli = `hostapd_cli -p /var/run/hostapd -i ${substr(obj, 8)}`, mac = null, twice = false;
+		let part = (line) => {
+			let kv = match(line, /^(keyid|dot1xAuthSessionUserName|vlan_id)=(.*)$/);
+			if (mac && kv)
+				login[mac][kv[1]] ??= kv[2];
+		};
+		for (let line in split(output(`${cli} all_sta 2>/dev/null`) ?? '', '\n'))
+			if (match(line, /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/)) {
+				twice ||= !!login[line];
 				login[mac = line] = {};
-			else if (mac && kv)
-				login[mac][kv[1]] = kv[2];
-		}
+			} else
+				part(line);
+		// The name a station gives itself may have line breaks in it, and look like
+		// what is said about another one. Then each is asked for on its own.
+		if (twice)
+			for (mac in keys(login)) {
+				login[mac] = {};
+				for (let line in split(output(`${cli} sta ${mac} 2>/dev/null`) ?? '', '\n'))
+					part(line);
+			}
 	}
 	// hostapd's keys (ubus.c, hostapd_bss_get_clients): signal, bytes.rx/tx.
 	for (let mac, c in cl.clients ?? {}) {
 		let sig = c.signal;
 		if (sig != null && sig > 2147483647)
 			sig -= 4294967296;      // a u32 holding a negative dBm
-		push(stations, { mac: lc(mac), signal: sig, rx: c.bytes?.rx, tx: c.bytes?.tx, authorized: c.authorized,
-			key: login[lc(mac)]?.keyid, user: login[lc(mac)]?.dot1xAuthSessionUserName, vlan: +(login[lc(mac)]?.vlan_id ?? 0) || null });
+		// Until it is let in, its name is only what it says. And with a name it has no
+		// password of its own, whatever that name looks like.
+		let came = c.authorized ? login[lc(mac)] : null;
+		push(stations, { mac: lc(mac), signal: sig, rx: c.bytes?.rx, tx: c.bytes?.tx, authorized: !!c.authorized,
+			key: came?.dot1xAuthSessionUserName != null ? null : came?.keyid, user: came?.dot1xAuthSessionUserName, vlan: +(came?.vlan_id ?? 0) || null });
 	}
 	push(out.wifi, {
 		iface: substr(obj, 8), ssid: st.ssid, bssid: st.bssid, freq: st.freq, channel: st.channel,

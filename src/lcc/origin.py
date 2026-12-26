@@ -45,10 +45,11 @@ class Origin:
         the lock whoever changes them holds, and nobody holds it who calls
         here; `in_use` names commits that are on their way to devices."""
         self.valid, self.sites, self.in_use, self.vault = valid, sites, in_use, vault
+        self.book: Any = None              # who made which commit here (access.Accounts)
         self.why: str | None = None        # what the server said last, if it was no good
         self.since: float | None = None
         self.split = False                 # both sides changed, and it does not fit together
-        self._again = 0.0
+        self._again, self._plain = 0.0, False
         self._lock = threading.RLock()
 
     # --- git -----------------------------------------------------------------
@@ -74,6 +75,16 @@ class Origin:
         out = self._here(d, "for-each-ref", "--format=%(refname) %(objectname)", under)
         return {ref[len(under):]: sha for ref, sha in (line.split() for line in out.splitlines())}
 
+    def _made(self, d: Path) -> None:
+        """The newest commit is the controller's own, and nobody's change."""
+        if self.book:
+            self.book.made({self._here(d, "rev-parse", "HEAD"): ""})
+
+    def _ours(self, d: Path) -> list[tuple[str, str]]:
+        """(commit, what stays the same when it is put on top of another one) of what is only here."""
+        rows = self._here(d, "log", "--format=%H%x1f%an%x1f%at%x1f%B%x1e", "@{u}..HEAD").split("\x1e")
+        return [(sha, rest) for sha, _, rest in (r.strip().partition("\x1f") for r in rows) if sha]
+
     def _apart(self, d: Path) -> tuple[int, int]:
         """How many commits only we have, and how many only they."""
         a, b = self._here(d, "rev-list", "--left-right", "--count", "HEAD...@{u}").split()
@@ -90,6 +101,9 @@ class Origin:
 
     def ready(self, d: Path) -> None:
         """Raises if nothing may be changed here."""
+        if not self._plain:                            # a link in the repository stays a text: it could lead to any file here
+            state.git(d, "config", "core.symlinks", "false")
+            self._plain = True
         if state.git(d, "rev-parse", "@{u}").returncode:
             raise RuntimeError("--git-push, but the repository has no upstream branch")
         if state.git(d, "status", "--porcelain", "--untracked-files=no").stdout.strip():
@@ -157,15 +171,22 @@ class Origin:
         if by_object:
             new = self._here(d, *_identity(d), "commit-tree", "-p", "HEAD", "-p", "@{u}", "-m", JOINED, tree)
             self._here(d, "reset", "-q", "--hard", new)
+            self._made(d)
             return
         # Ours on top of theirs reads best. But a commit that a device runs
         # has to stay the one it is.
         used = {*self._refs(d, f"{state.REF}/").values(), *self._refs(d, f"{state.DONE}/").values(), *self.in_use()}
         if not used & set(self._here(d, "rev-list", "@{u}..HEAD").split()):
+            was = self._ours(d)
             if state.git(d, *_identity(d), "rebase", "-q", "@{u}").returncode == 0:
+                if self.book:                          # the same changes under other names
+                    known = self.book.makers(c for c, _ in was)
+                    by = {same: known[c] for c, same in was if c in known} if len({same for _, same in was}) == len(was) else {}
+                    self.book.made({c: by[same] for c, same in self._ours(d) if same in by})
                 return
             state.git(d, "rebase", "--abort")
         self._here(d, *_identity(d), "merge", "-q", "-m", JOINED, "@{u}")
+        self._made(d)
 
     def _by_object(self, top: Path, tree: str, clash: list[str]) -> str | None:
         """The tree with what clashes line by line joined object by object;
@@ -286,3 +307,4 @@ class Origin:
             self._here(d, "reset", "-q", "--hard", new)
         else:
             raise ValueError("here or there")
+        self._made(d)

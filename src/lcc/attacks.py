@@ -24,7 +24,7 @@ LINE = re.compile(r'^snort\[\d+\]: \[(?:1|7):(?P<sid>\d+):\d+\] "(?:(?P<cut>Cut 
 LISTED = re.compile(r"^banIP/outbound/\w+/(?!blocklist|allowlist)([\w-]+)\.v[46]")
 MALWARE = ("MALWARE", "EXPLOIT-KIT", "INDICATOR-COMPROMISE", "PUA")
 TRIAL = 24017                              # the rule that "Test the detection" sets off (trial.py)
-AGAIN, MOST = 6 * 3600, 20                 # seconds until the same is told again; messages an hour, whoever scans
+AGAIN, MOST, EACH = 6 * 3600, 20, 8        # seconds until the same is told again; messages an hour, whoever scans; about one of ours
 
 
 def _end(text: str) -> tuple[str, int]:
@@ -95,14 +95,18 @@ def _outside(address: str) -> bool:
 
 class Told:
     def __init__(self) -> None:
-        self._last: dict[tuple[str, str, int | str], float] = {}
+        self._last: dict[tuple[str, str, int | str, bool], float] = {}
         self._lock = threading.Lock()
 
-    def new(self, site: Site, ip: str, what: int | str, now: float) -> bool:
-        key = (site.id, ip, what)
+    def new(self, site: Site, ip: str, what: int | str, now: float, outside: bool = False) -> bool:
+        """Whether to tell it. `outside`: somebody out there tried something. That
+        never ends, and must not use up what there is for our own devices; nor
+        may one of those make so much noise that the others go unheard."""
+        key = (site.id, ip, what, outside)
         with self._lock:
             self._last = {k: t for k, t in self._last.items() if t > now - AGAIN}
-            if key in self._last or sum(k[0] == site.id and t > now - 3600 for k, t in self._last.items()) >= MOST:
+            lately = [k for k, t in self._last.items() if k[0] == site.id and k[3] == outside and t > now - 3600]
+            if key in self._last or len(lately) >= (MOST if outside else 2 * MOST) or not outside and sum(k[1] == ip for k in lately) >= EACH:
                 return False
             self._last[key] = now
         return True
@@ -114,7 +118,7 @@ class Told:
                            "bad", p["mac"] or None, now, ip=p["src"], other=p["dst"], list=name)
 
     def tell(self, site: Site, store: Store, f: dict, now: float) -> dict | None:
-        if not self.new(site, f["ip"], f["sid"], now):
+        if not self.new(site, f["ip"], f["sid"], now, not f["from_inside"]):
             return None
         return store.event("attack", words(f), "bad", f["mac"], now, sid=f["sid"], ip=f["ip"], other=f["other"])
 

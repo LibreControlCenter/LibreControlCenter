@@ -48,7 +48,7 @@ from . import adopt as adoption
 from . import actions
 from . import doc as sitedoc
 from . import state
-from . import across, advice, agree, air, allowance, apart, apps, attacks, backup, config, credentials, ddns, doors, drift, exits, figures, findings, firmware, inside, join, learn, links, lists, logs, mesh, month, moves, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, signed_in, start, stolen, syslog, trial, unused, vouchers
+from . import across, advice, agree, air, allowance, apart, apps, attacks, backup, config, credentials, ddns, doors, drift, exits, figures, findings, firmware, inside, join, learn, links, lists, logs, mesh, month, moves, names, oidc, paper, people, privacy, remember, report, rogue, rollouts, second, signatures, signed_in, start, stolen, syslog, trial, unused, visit, vouchers
 from .model import Connect
 from .monitor import Monitor
 from .store import Store
@@ -59,6 +59,7 @@ from .transport import Result, Ssh, asking, bootstrap, forget_key, gather_facts,
 
 LOOK = 300                               # seconds between two looks at the git server
 APPLYING = "applying"                    # in the store: the apply that is under way
+THERE = "put there"                      # in the store: which commit this controller put onto each device
 INGRESS_PROXY = "172.30.32.2"
 
 
@@ -78,6 +79,7 @@ class Config:
     second_factor: bool = False           # everybody with a password needs one
     partner: str | None = None            # the address of the other controller (lcc.second)
     partner_ca: str | None = None         # who signed its certificate, if that is the company's own
+    token_role: str = "everything"        # look | everyday | home | everything (access.program)
 
 
 @dataclass
@@ -137,10 +139,12 @@ class Controller:
         self.accounts = access.Accounts(None if cfg.demo and not accounts.exists() else accounts)
         self.company = oidc.Company(oidc.read(cfg.oidc)) if cfg.oidc else None
         self.accounts.by_company = bool(self.company)
+        self.origin.book = self.accounts
         self.monitor = Monitor(self.site_names,
                                lambda n: moves.overlay(load_site(self.site_dir(n), cfg.vault_password_file), self.store(n)),
                                self.busy_devices, cfg.ssh, cfg.monitor_interval, poll, self.store,
                                daily=self.daily, onward=self.pass_on, settle=self.after_poll, moved=self.moved)
+        self.supervisor = visit.Supervisor()
         self.signatures = signatures.Signatures(None if cfg.demo else self.data)
         self.monitor.refused = self.signatures.said
         self.lists = self.monitor.lists = lists.Lists(None if cfg.demo else self.data)
@@ -325,8 +329,26 @@ class Controller:
 
     def mark_applied(self, d: Path, devices: list[str], commit: str) -> None:
         with self._edit:
+            mine = self._put_there(d) | dict.fromkeys(devices, commit)
             state.record(d, devices, commit)
+            self.store(d.name).note(THERE, json.dumps(mine))
         self._hand_over(d)
+
+    def _put_there(self, d: Path) -> dict[str, str]:
+        """device → the commit this controller put onto it. The git server has its
+        own word for that, and whoever may push there can change it."""
+        store = self.store(d.name)
+        if (had := store.note(THERE)) is None:             # from before this was written down
+            store.note(THERE, json.dumps(had := state.runs(d)))
+            return had
+        return json.loads(had)
+
+    def _sure(self, d: Path) -> dict[str, str] | None:
+        return self._put_there(d) if self.cfg.git_push and state.in_repo(d) else None
+
+    def waits(self, name: str, d: Path, devices: list[str]) -> dict:
+        """What the next apply changes, for whoever has to say yes to it."""
+        return state.pending(d, devices, self.cfg.vault_password_file, self._sure(d))
 
     def copy(self, name: str) -> dict:
         """How the copy on the git server is doing."""
@@ -374,14 +396,15 @@ class Controller:
         with self._edit:
             self._ready(d)
             site = load_site(d, self.cfg.vault_password_file)
-            b = state.base(d, [x.name for x in site.devices])
+            there = self._sure(d) if agree.rule(self, name) else None
+            b = state.base(d, [x.name for x in site.devices], there)
             if b is None:
                 raise ValueError("nothing has been applied yet, so there is nothing to go back to")
             old_doc = state.doc_at(d, b)
             files = ["site.yml"]
             pw = self.cfg.vault_password_file
             if objects is None or any("secret" in o for o in objects):
-                access.check(user, name, [c for c in state.pending(d, [x.name for x in site.devices], pw)["changes"]
+                access.check(user, name, [c for c in state.pending(d, [x.name for x in site.devices], pw, there)["changes"]
                                           if objects is None or "secret" in c], "This takes back")
             if objects is None:
                 put_whole(d / "site.yml", state.file_at(d, b, "site.yml"))
@@ -459,7 +482,9 @@ class Controller:
                             "-m", message, "--", *files], capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError("git commit failed: " + r.stderr.strip())
-        return git("rev-parse", "HEAD").stdout.strip()
+        new = git("rev-parse", "HEAD").stdout.strip()
+        self.accounts.made({new: user})
+        return new
 
     def history(self, name: str, limit: int) -> list[dict]:
         d = self.site_dir(name)
@@ -544,13 +569,13 @@ class Controller:
             commit = state.head(d) if state.in_repo(d) else None
             if not check and (text := agree.gate(self, name, d, site, user, " ".join((alone or "").split()))):
                 told.append(text)
-        names = self._devices(site, devices)
-        if not check and isinstance(user, access.Person) and not user.may(name, "everything"):
-            # Everything that waits goes along, whoever changed it.
-            waits = state.pending(d, [x.name for x in site.devices], self.cfg.vault_password_file)
-            if waits["never_applied"]:
-                raise PermissionError("The first time, somebody has to apply who may do everything on this site.")
-            access.check(user, name, waits["changes"], "What waits to be applied also changes")
+            names = self._devices(site, devices)
+            if not check and isinstance(user, access.Person) and not user.may(name, "everything"):
+                # Everything that waits goes along, whoever changed it.
+                waits = self.waits(name, d, [x.name for x in site.devices])
+                if waits["never_applied"]:
+                    raise PermissionError("The first time, somebody has to apply who may do everything on this site.")
+                access.check(user, name, waits["changes"], "What waits to be applied also changes")
 
         if self.sim:
             def simulated(job: Job) -> dict:
@@ -841,8 +866,13 @@ def create_app(cfg: Config) -> FastAPI:
     async def answer(request: Request, call_next):
         if not request.url.path.startswith("/api/"):
             return await call_next(request)          # the UI's files hold no site data
-        user = await run_in_threadpool(_user, ctl, request)
+        try:
+            user, why = await run_in_threadpool(_user, ctl, request), None
+        except PermissionError as e:
+            user, why = None, str(e)
         if user is None and access.ROUTES.get(f"{request.method} {request.url.path}") != access.OPEN:
+            if why:
+                return JSONResponse({"detail": why}, status_code=403)
             return JSONResponse({"detail": "not authorised", "accounts": ctl.accounts.used()}, status_code=401)
         request.state.user = user or access.Person("", {})
         if request.url.path == second.PATH:
@@ -968,7 +998,8 @@ def create_app(cfg: Config) -> FastAPI:
     def pending(site: str, request: Request) -> dict:
         d = ctl.site_dir(site)
         devices = [x["name"] for x in state.plain_now(d).get("devices", [])]
-        waits = state.pending(d, devices, cfg.vault_password_file)
+        # Where a second person has to agree, everybody sees what they agree to.
+        waits = ctl.waits(site, d, devices) if agree.rule(ctl, site) else state.pending(d, devices, cfg.vault_password_file)
         return seen_by(request, site, waits) | {"agree": agree.look(ctl, site, d, waits, user(request))}
 
     @app.post("/api/sites/{site}/discard")
@@ -1362,10 +1393,11 @@ def _describe(o: dict) -> str:
 
 
 def _user(ctl: Controller, request: Request) -> access.Person | None:
+    """Raises where no login would be needed, but not like this."""
     cfg, acc = ctl.cfg, ctl.accounts
     given = request.headers.get("authorization", "").removeprefix("Bearer ")
     if cfg.token and hmac.compare_digest(given.encode(), cfg.token.encode()):
-        return access.anybody("api")
+        return access.program(cfg.token_role)
     accounts = acc.used()
     if accounts and given and (who := acc.who(given)):
         return who
@@ -1375,8 +1407,12 @@ def _user(ctl: Controller, request: Request) -> access.Person | None:
         if accounts:                                       # known by the name nobody can change for themselves
             who = acc.person(name) if name and not acc.is_company(name) else None
             return who and access.Person(who, who.rights, login=name)
+        visit.administrator(request, ctl.supervisor)
         return access.anybody(said("x-remote-user-display-name") or name or "Home Assistant user", name or None)
-    return access.anybody("local") if cfg.loopback and not (accounts or cfg.token or cfg.ingress) else None
+    if not cfg.loopback or accounts or cfg.token or cfg.ingress:
+        return None
+    visit.at_this_computer(request)
+    return access.anybody("local")
 
 
 def _note(ctl: Controller, request: Request, status: int) -> None:

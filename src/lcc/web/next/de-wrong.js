@@ -53,6 +53,19 @@ export const WRONG = [
     "The first account has to be your own in Home Assistant, and that has no login name.",
     "Das erste Konto muss dein eigenes in Home Assistant sein, und das hat keinen Anmeldenamen.",
   ],
+  [
+    "Without accounts the page only answers at localhost. Make an account first to reach it under another name.",
+    "Ohne Konten antwortet die Seite nur unter localhost. Leg zuerst ein Konto an, um sie unter einem anderen Namen zu erreichen.",
+  ],
+  ["This came from another web page, and was refused.", "Das kam von einer anderen Webseite und wurde abgelehnt."],
+  [
+    "Home Assistant does not say who is an administrator. Update its Supervisor to 2026.10.4 or newer.",
+    "Home Assistant sagt nicht, wer Administrator ist. Aktualisiere seinen Supervisor auf 2026.10.4 oder neuer.",
+  ],
+  [
+    "Until there are accounts, only administrators of Home Assistant get in here.",
+    "Solange es keine Konten gibt, kommen hier nur Administratoren von Home Assistant herein.",
+  ],
   ["{0} has no second factor", "{0} hat keinen zweiten Faktor"],
   [
     "{0} comes from the company's login. What they may do is set there",
@@ -431,6 +444,9 @@ export const WRONG = [
     "{0} ist keine DNS-Adresse wie https://dns.quad9.net/dns-query",
   ],
   ["{0} is not a web address", "{0} ist keine Webadresse"],
+  ["not a web address", "keine Webadresse"],
+  ["it sends us on to an address without encryption", "die Adresse leitet auf eine unverschlüsselte weiter"],
+  ["{0}: no line breaks or control characters in it", "{0}: Zeilenumbrüche und Steuerzeichen gehen hier nicht"],
   ["{0} is not an option name", "{0} ist kein Name einer Option"],
   ["{0}: {1} is not a configuration name", "{0}: {1} ist kein Name einer Konfiguration"],
   ["{0}: {1} is not the name of a port", "{0}: {1} ist kein Name eines Ports"],
@@ -667,6 +683,10 @@ export const WRONG = [
   ["a password has at least 8 characters", "ein Passwort hat mindestens 8 Zeichen"],
   ["the password for a backup has at least 8 characters", "das Passwort für eine Sicherung hat mindestens 8 Zeichen"],
   ["this is not a backup of LibreControlCenter", "das ist keine Sicherung von LibreControlCenter"],
+  [
+    "the logins in this backup are not as this program writes them. Nothing was restored",
+    "die Anmeldungen in dieser Sicherung sind nicht so, wie dieses Programm sie schreibt. Nichts wurde zurückgespielt",
+  ],
   ["this file does not open with that password", "diese Datei öffnet sich nicht mit dem Passwort"],
   ["there is no address to send to yet", "es gibt noch keine Adresse, an die gesendet wird"],
   ["{0} has no state {1}", "{0} hat keinen Stand {1}"],
@@ -866,6 +886,7 @@ export const WRONG = [
   ["the rules could not be fetched ({0})", "die Regeln konnten nicht geholt werden ({0})"],
   ["it does not say what its SSH keys are", "es sagt nicht, was seine SSH-Schlüssel sind"],
   ["the setup did not work", "die Einrichtung ging schief"],
+  ["its answer makes no sense", "seine Antwort ergibt keinen Sinn"],
   [
     "DEFAULT is everybody to the RADIUS server. Take another name",
     "DEFAULT heißt für den RADIUS-Server jeder. Nimm einen anderen Namen",

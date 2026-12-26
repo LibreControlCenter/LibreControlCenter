@@ -24,13 +24,21 @@ CUT = "/etc/lcc/cut.sh"
 OFF_WIFI = 600                         # seconds a banned one is kept from joining; the ban itself has no end
 
 
+def _only_macs(macs: list[str]) -> list[str]:
+    """They stand in a command. Some come from what a device reported."""
+    for m in macs:
+        if not MAC.match(m):
+            raise ValueError(f"{m!r} is not a MAC address")
+    return macs
+
+
 def kick_command(macs: list[str], seconds: int) -> str:
-    say = [shlex.quote('{"addr":"%s","reason":5,"deauth":true,"ban_time":%d}' % (m, seconds * 1000)) for m in macs]
+    say = [shlex.quote('{"addr":"%s","reason":5,"deauth":true,"ban_time":%d}' % (m, seconds * 1000)) for m in _only_macs(macs)]
     return "for o in $(ubus list 'hostapd.*' 2>/dev/null); do " + "; ".join(f"ubus call $o del_client {x}" for x in say) + "; done; echo sent"
 
 
 def cut_command(what: str, macs: list[str], seconds: int = 0) -> str:
-    args = " ".join(macs)
+    args = " ".join(_only_macs(macs))
     return f"[ -x {CUT} ] || {{ echo 'not there yet'; exit 9; }}; {CUT} {what} {str(seconds) + ' ' if what in ('pause', 'spent') else ''}{args} && echo done"
 
 
@@ -41,7 +49,7 @@ def lasts(minutes: int) -> str:
 
 def add(app: FastAPI, ctl: Any) -> None:
     @app.post("/api/sites/{site}/who")
-    def who(site: str, request: Request, do: str = Body(...), macs: list[str] = Body(...),
+    def who(site: str, request: Request, do: str = Body(...), macs: list[str] = Body(..., max_length=200),
             minutes: int = Body(0, ge=0, le=43200), name: str | None = Body(None, max_length=60)) -> dict:
         s = ctl.running(site)
         macs = [m.lower() for m in macs]

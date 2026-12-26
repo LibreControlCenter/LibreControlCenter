@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
@@ -35,13 +35,46 @@ WPA2_PERSONAL = {"psk2+ccmp", "psk2", "psk-mixed"}
 KEY = re.compile(rb"[^\x00-\x1f]{8,63}|[0-9a-fA-F]{64}")
 
 
+CONTROL, NOT_IN_A_LINE = re.compile(r"[\x00-\x1f\x7f]"), re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+LINES = {"text", "note", "content"}        # may be longer than one line
+
+
+def _strings(value: Any):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _strings(v)
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            yield from _strings(k)
+            yield from _strings(v)
+
+
 class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)      # it may be a password, and errors end up in logs
+    _several_lines: ClassVar = False       # so may all of its values
+
+    @model_validator(mode="after")
+    def _one_line(self):
+        """Most of it ends up in files where a new line is a new setting: in those of
+        OpenWrt, and in what its services make of them."""
+        for name, value in self.__dict__.items():
+            bad = NOT_IN_A_LINE if name in LINES or type(self)._several_lines else CONTROL
+            if any(bad.search(x) for x in _strings(value)):
+                raise ValueError(f"{name}: no line breaks or control characters in it")
+        return self
 
 
 # What a person calls a thing; never used on a device.
 # As the kernel allows them. They stand in scripts and rules on the device.
 PORT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@-]{0,14}\Z")
+# Parts of a command or of a line with several words in it.
+HOST = r"^[A-Za-z0-9:][A-Za-z0-9.:_-]{0,252}(%[A-Za-z0-9._-]{1,15})?$"
+Host = Annotated[str, Field(pattern=HOST)]
+Topic = Annotated[str, Field(pattern=r"^[^\s+#$\"'`\\\x00-\x1f\x7f]+$")]       # of MQTT, without the signs that stand for several
+Package = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9+._-]*$")]
+Hash = Annotated[str, Field(pattern=r"^[^:\s]+$")]                              # of a password, as in /etc/shadow
 Title = Annotated[str, Field(min_length=1, max_length=60, pattern=r"^[^\x00-\x1f\x7f]+$")]
 
 
@@ -63,7 +96,7 @@ class Zone(Strict):
 class Dhcp(Strict):
     start: int = 100                       # the first address given out, counted from the start of the network
     limit: int = 150                       # how many
-    leasetime: str = "12h"
+    leasetime: str = Field("12h", pattern=r"^([0-9]+[smhdw]?|infinite)$")
     # Raw dnsmasq DHCP options, e.g. "42,10.0.0.1" (NTP server).
     options: list[str] = []
 
@@ -626,12 +659,12 @@ class DnsFor(Strict):
 
 
 class Dns(Strict):
-    domain: str = "lan"                    # what comes after a client's name
+    domain: Annotated[str, AfterValidator(_host)] = "lan"    # what comes after a client's name
     names: list[DnsName] = []
     # Where the router asks. Empty: whatever the uplink says.
-    servers: list[str] = []
+    servers: list[Annotated[str, Field(pattern=r"^[A-Za-z0-9./#:@%_-]+$")]] = []
     # Names allowed to resolve to private addresses (dnsmasq rebind protection).
-    rebind_allow: list[str] = []
+    rebind_allow: list[Annotated[str, AfterValidator(_host)]] = []
     cachesize: int = 1000                  # names
     special: list[DnsFor] = []
     # Ask over HTTPS instead, so the provider cannot read along (web addresses).
@@ -973,6 +1006,7 @@ class Alerts(Strict):
 
 class Section(Strict):
     """OpenWrt's own configuration, for whatever has no setting here."""
+    _several_lines: ClassVar = True
     type: str = Field(pattern=r"^[A-Za-z0-9_-]+$")
     name: str | None = Field(None, pattern=r"^[A-Za-z0-9_]+$")
     index: int = Field(0, ge=0, le=999)    # without a name: which of its type
@@ -1018,7 +1052,7 @@ class Priority(Strict):
 
 class Counter(Strict):
     """A firewall rule whose drops are counted and published."""
-    topic: str                             # after `topic_prefix`
+    topic: Topic                           # after `topic_prefix`
     rule: str                              # the rule's id
 
 
@@ -1027,13 +1061,16 @@ class HomeAssistant(Strict):
     ha-openwrt a read-only rpcd login, and lets HA block clients."""
     client: str                            # the HA host, a client name
     mqtt_port: int = 1883
+    # Encrypted, and only to the broker whose certificate has this name. The port is
+    # usually 8883 then. The certificate has to come from an authority that browsers know.
+    mqtt_tls: Host | None = None
     mqtt_user: str
     mqtt_password: str
-    topic_prefix: str                      # of everything it says over MQTT
+    topic_prefix: Topic                    # of everything it says over MQTT
     counter_interval: int = 60             # seconds
     counters: list[Counter] = []
-    rpcd_user: str = "homeassistant"
-    rpcd_password_hash: str                # a crypt hash
+    rpcd_user: str = Field("homeassistant", pattern=r"^[A-Za-z0-9_.-]+$")
+    rpcd_password_hash: Hash               # a crypt hash
     blocking: bool = True                  # it may cut off a client
     # A client not in the list that joins one of these networks is reported
     # (event/unknown).
@@ -1045,13 +1082,13 @@ class Integrations(Strict):
 
 
 class Packages(Strict):
-    install: list[str] = []
-    remove: list[str] = []
+    install: list[Package] = []
+    remove: list[Package] = []
 
 
 class Access(Strict):
     ssh_keys: list[str] = []
-    root_password_hash: str                # a crypt hash, for the console; over SSH only keys count
+    root_password_hash: Hash               # a crypt hash, for the console; over SSH only keys count
 
 
 class LogServer(Strict):
@@ -1066,9 +1103,9 @@ class LogServer(Strict):
 
 
 class SystemSettings(Strict):
-    timezone: str = "UTC"                  # as OpenWrt writes it: "CET-1CEST,M3.5.0,M10.5.0/3"
-    zonename: str = "UTC"                  # "Europe/Berlin"
-    ntp_servers: list[str] = [
+    timezone: str = Field("UTC", pattern=r"^[A-Za-z0-9+,./:<>_-]+$")                  # as OpenWrt writes it: "CET-1CEST,M3.5.0,M10.5.0/3"
+    zonename: str = Field("UTC", pattern=r"^[A-Za-z0-9+/_ -]+$")                  # "Europe/Berlin"
+    ntp_servers: list[Host] = [
         "0.openwrt.pool.ntp.org", "1.openwrt.pool.ntp.org",
         "2.openwrt.pool.ntp.org", "3.openwrt.pool.ntp.org",
     ]
@@ -1082,7 +1119,7 @@ class ApplySettings(Strict):
     still works before confirming."""
     deadman_seconds: int = 300             # an apply that takes longer goes back by itself
     confirm_seconds: int = 240             # the device waits this long for the controller to get through again, or goes back
-    internet_check_url: str = "https://downloads.openwrt.org/"
+    internet_check_url: str = Field("https://downloads.openwrt.org/", pattern=r"^https?://[^\s'\"\\]+$")
 
 
 # --- Devices -------------------------------------------------------------------
@@ -1146,8 +1183,8 @@ class Wan(Strict):
     username: str | None = None            # PPPoE
     password: str | None = None
     address: ipaddress.IPv4Interface | None = None   # with `static`, with prefix
-    gateway: str | None = None
-    dns: list[str] = []
+    gateway: Host | None = None
+    dns: list[Host] = []
     mac: str | None = None                 # shown to the provider instead of its own
     mtu: int | None = Field(None, ge=576, le=9200)
     ipv6: bool = True                      # DHCPv6 with prefix delegation
@@ -1191,9 +1228,6 @@ class SecondWan(Wan):
 
 
 # A name or an address, and nothing that ssh or a shell could take for more.
-HOST = r"^[A-Za-z0-9:][A-Za-z0-9.:_-]{0,252}(%[A-Za-z0-9._-]{1,15})?$"
-
-
 class Connect(Strict):
     """How the controller reaches a device, when not at its address on port 22
     (a port forward, or through another device as an SSH jump host)."""
@@ -1211,7 +1245,7 @@ class Device(Strict):
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$")        # short, also its name in the API and of its files
     role: Role
     hardware: str | None = None            # the model, only to be read
-    hostname: str | None = None
+    hostname: str | None = Field(None, pattern=r"^[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$")
     # Where the controller reaches it: on an AP its fixed address in the
     # management network, on the gateway that network's router address.
     address: str
@@ -1232,7 +1266,7 @@ class Device(Strict):
     # A cable that leads back into the same device, or a second one between two:
     # one of the ports is closed instead of the network going round and round.
     loops: bool = False
-    mqtt_broker: str | None = None         # default: the HA client's address
+    mqtt_broker: Host | None = None        # default: the HA client's address
     # config → sections laid over what the controller writes: an existing
     # section gets the options (null takes one out), a new one is added.
     extra: dict[str, list[Section]] = {}

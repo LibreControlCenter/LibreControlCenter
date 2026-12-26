@@ -16,14 +16,13 @@ import re
 import threading
 import time
 import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
 from fastapi import FastAPI
 
 from . import names, transport
-from .fetched import Daily
+from .fetched import Daily, opened
 from .model import Site
 from .render import choices, named_sets, no_for
 
@@ -51,7 +50,7 @@ def read(raw: bytes) -> list[str]:
             for m in filter(None, map(RULE.match, x["rules"])):
                 no.append(m[1])
                 if (m[2] or "").startswith("denyallow="):
-                    but += m[2].partition("=")[2].split("|")
+                    but += [n for n in m[2].partition("=")[2].split("|") if re.fullmatch(r"[a-z0-9_-]+(\.[a-z0-9_-]+)*", n)]
             if no and re.fullmatch(r"[a-z0-9_]{1,40}", x["id"]):
                 out.append(json.dumps({"id": x["id"], "name": str(x["name"])[:60], "group": str(x.get("group") or ""), "no": no, "but": but}))
     except (ValueError, KeyError, TypeError):
@@ -65,7 +64,7 @@ def fetch(what: str) -> list[str]:
     if what != APPS:
         return names.fetch(what)
     try:
-        with urllib.request.urlopen(urllib.request.Request(what, headers={"User-Agent": "LibreControlCenter"}), timeout=60) as r:
+        with opened(what, 60) as r:
             return read(r.read(BIG))
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"the server answers {e.code}") from None

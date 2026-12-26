@@ -260,7 +260,8 @@ def add(app: FastAPI, ctl: Any) -> None:
                 have = sitedoc.to_json(doc.get("detection") or {})
                 new = {"kind": f["kind"], **({"who": who} if who and f["role"] != "stranger" else {}), "what": f["subject"], "note": f["who"][:200]}
                 sitedoc.set_section(doc, "detection", have | {"fine": [*have.get("fine", []), new]})
-            ctl.edit(site, change, f"Fine here: {f['who']}, {f['kind']}", request.state.user)
+            who_ = request.state.user                      # what it writes is ours, not something they sent
+            ctl.edit(site, change, f"Fine here: {f['who']}, {f['kind']}", str(who_) if who_.fine else who_)
         return {"id": number, "state": "fine"}
 
     @app.post("/api/sites/{site}/findings")

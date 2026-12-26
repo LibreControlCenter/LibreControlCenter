@@ -77,9 +77,16 @@ def applied(d: Path, devices: list[str]) -> dict[str, dict | None]:
     return out
 
 
-def base(d: Path, devices: list[str]) -> str | None:
-    """The oldest applied commit; None if a device has never been applied."""
-    shas = [a["commit"] for a in applied(d, devices).values() if a] if devices else []
+def runs(d: Path) -> dict[str, str]:
+    """device → the commit that is said to be on it."""
+    r = git(d, "for-each-ref", "--format=%(refname:lstrip=-1) %(objectname)", f"{REF}/{Path(d).resolve().name}/")
+    return dict(line.split() for line in r.stdout.splitlines())
+
+
+def base(d: Path, devices: list[str], sure: dict[str, str] | None = None) -> str | None:
+    """The oldest applied commit; None if a device has never been applied.
+    `sure`: per device the commit it has, instead of what the repository says."""
+    shas = [a["commit"] for a in applied(d, devices).values() if a] if devices and sure is None else [sure[x] for x in devices if x in sure] if sure else []
     if not devices or len(shas) < len(devices):
         return None
     r = git(d, "merge-base", "--octopus", *shas)
@@ -203,9 +210,9 @@ def same_as_now(d: Path, rev: str, vault_password_file: str | None = None) -> bo
                        _secret_digests(now.read_bytes() if now.exists() else None, vault_password_file))
 
 
-def pending(d: Path, devices: list[str], vault_password_file: str | None = None) -> dict:
+def pending(d: Path, devices: list[str], vault_password_file: str | None = None, sure: dict[str, str] | None = None) -> dict:
     """What would go out on the next apply, compared with what the devices have."""
-    b = base(d, devices) if in_repo(d) else None
+    b = base(d, devices, sure) if in_repo(d) else None
     new_doc = plain_now(d)
     new_secrets = _secret_digests((Path(d) / "secrets.yml").read_bytes()
                                   if (Path(d) / "secrets.yml").exists() else None, vault_password_file)
@@ -220,4 +227,17 @@ def pending(d: Path, devices: list[str], vault_password_file: str | None = None)
     for line in r.stdout.splitlines():
         sha, author, date, subject = line.split("\x1f", 3)
         out["commits"].append({"commit": sha, "author": author, "date": date, "subject": subject})
+    return out
+
+
+def touched(d: Path, since: str | None) -> list[str]:
+    """Every commit since then that has a part in how the site is now, a merge
+    as well that says something else than one of the two it joins."""
+    span = f"{since}..HEAD" if since else "HEAD"
+    out = git(d, "rev-list", "--full-history", span, "--", ".").stdout.split()
+    here = f":{_rel(d)}"
+    for m in git(d, "rev-list", "--merges", span).stdout.split():
+        sides = {git(d, "rev-parse", "--verify", "-q", f"{x}{here}").stdout for x in (m, *git(d, "rev-parse", f"{m}^@").stdout.split())}
+        if m not in out and len(sides) > 1:
+            out.append(m)
     return out

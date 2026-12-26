@@ -13,12 +13,11 @@ import re
 import threading
 import time
 import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
 from . import findings
-from .fetched import Daily
+from .fetched import Daily, opened
 from .model import Site
 
 # Servers that answer the same questions, encrypted. Whoever asks them is not seen here.
@@ -66,7 +65,7 @@ def read(text: str) -> list[str]:
 
 def fetch(url: str, seconds: float = 60) -> list[str]:
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "LibreControlCenter"}), timeout=seconds) as r:
+        with opened(url, seconds) as r:
             raw = r.read(BIG + 1)
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"the server answers {e.code}") from None

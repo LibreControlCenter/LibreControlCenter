@@ -9,7 +9,7 @@ import pytest
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
-from lcc import access, cli, server, state
+from lcc import access, cli, server, state, visit
 from lcc.server import Config, create_app
 
 DEMO = Path(__file__).parent.parent / "examples" / "demo"
@@ -312,10 +312,11 @@ def test_serve_says_who_can_reach_it(tmp_path, monkeypatch):
     assert got == [True, False]
 
 
-def test_the_first_account_in_home_assistant_is_ones_own(tmp_path):
+def test_the_first_account_in_home_assistant_is_ones_own(tmp_path, monkeypatch):
+    monkeypatch.setattr(visit, "version", lambda: visit.SINCE)
     shutil.copytree(DEMO, tmp_path / "s" / "demo")
     c = TestClient(create_app(Config(tmp_path / "s", data=tmp_path / "d", ingress=True)), client=(server.INGRESS_PROXY, 1))
-    c.headers.update({"x-remote-user-name": "kim müller".encode(), "x-remote-user-display-name": "Kim"})
+    c.headers.update({"x-remote-user-name": "kim müller".encode(), "x-remote-user-display-name": "Kim", "x-remote-user-groups": "system-admin"})
     me = c.get("/api/me").json()
     all_of_it = {"rights": {"*": "everything"}}
     assert me["name"] == "Kim" and me["homeassistant"] == "kim müller"

@@ -66,7 +66,7 @@ def test_what_is_picked():
 
 @pytest.mark.parametrize("bad, why", [(pack(more=10), "only"), (b"no archive", "BadGzipFile"), (pack()[:20_000], "EOFError")])
 def test_what_is_no_pack(bad, why, monkeypatch):
-    monkeypatch.setattr(signatures.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(bad))
+    monkeypatch.setattr(signatures, "opened", lambda *a: io.BytesIO(bad))
     with pytest.raises(RuntimeError, match=why) as e:
         signatures.fetch(KEY)
     assert KEY not in str(e.value) and e.value.__cause__ is None
@@ -79,10 +79,10 @@ def test_a_pack_without_an_end(monkeypatch):
 
 
 def test_a_key_that_is_not_taken(monkeypatch):
-    def no(q, timeout):
-        assert q.full_url.endswith(KEY)
-        raise urllib.error.HTTPError(q.full_url, 422, "Unprocessable", {}, None)
-    monkeypatch.setattr(signatures.urllib.request, "urlopen", no)
+    def no(url, seconds):
+        assert url.endswith(KEY)
+        raise urllib.error.HTTPError(url, 422, "Unprocessable", {}, None)
+    monkeypatch.setattr(signatures, "opened", no)
     with pytest.raises(RuntimeError) as e:
         signatures.fetch(KEY)
     assert str(e.value) == "snort.org does not take the key"

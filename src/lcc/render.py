@@ -1586,11 +1586,15 @@ def _toggles(site: Site) -> list[dict]:
 
 def mqtt_options(c: Ctx) -> str:
     ha = c.site.integrations.homeassistant
-    broker = c.dev.mqtt_broker or c.site.client_ip(ha.client)
-    return f"-h {broker}\n-p {ha.mqtt_port}\n-u {ha.mqtt_user}\n-P {ha.mqtt_password}\n"
+    broker = ha.mqtt_tls or c.dev.mqtt_broker or c.site.client_ip(ha.client)
+    tls = "--cafile /etc/ssl/certs/ca-certificates.crt\n" if ha.mqtt_tls else ""
+    return f"-h {broker}\n-p {ha.mqtt_port}\n-u {ha.mqtt_user}\n-P {ha.mqtt_password}\n{tls}"
 
 
 def acl_json(c: Ctx) -> str:
+    """Nothing that answers with a password: `network.wireless status` and
+    `luci-rpc getWirelessDevices` have the ones of the Wi-Fis in them, and the
+    settings `network` and `wireless` those and the keys of the VPN."""
     ha = c.site.integrations.homeassistant
     return _json({ha.rpcd_user: {
         "description": "Home Assistant (ha-openwrt): nur lesen",
@@ -1599,17 +1603,16 @@ def acl_json(c: Ctx) -> str:
                 "system": ["info", "board"],
                 "network.interface": ["dump", "status"],
                 "network.device": ["status"],
-                "network.wireless": ["status"],
                 "iwinfo": ["devices", "info", "assoclist"],
                 "dhcp": ["ipv4leases", "ipv6leases"],
                 "hostapd.*": ["get_clients", "get_status"],
                 "luci-rpc": ["getHostHints", "getDHCPLeases", "getNetworkDevices",
-                             "getWirelessDevices", "getBoardJSON"],
+                             "getBoardJSON"],
                 "service": ["list"],
                 "rc": ["list"],
                 "uci": ["get"],
             },
-            "uci": ["dhcp", "network", "wireless", "system"],
+            "uci": ["dhcp", "system"],
         },
     }})
 
@@ -1786,6 +1789,9 @@ def packages(site: Site, role: str) -> tuple[list[str], list[str]]:
         install, remove = _whole_hostapd(install, remove)
     if role == "gateway" and (_named(site) or _go(site)[0]) and "dnsmasq-full" not in install:      # the small one knows no sets
         install, remove = [*install, "dnsmasq-full"], [*remove, *(p for p in ("dnsmasq", "dnsmasq-dhcpv6") if p not in remove)]
+    if site.integrations.homeassistant and site.integrations.homeassistant.mqtt_tls and "mosquitto-client-nossl" in install:
+        install = [*dict.fromkeys("mosquitto-client-ssl" if p == "mosquitto-client-nossl" else p for p in install), "ca-bundle"]
+        remove = [*remove, "mosquitto-client-nossl"]
     # The check brings ip-tiny along, and only one of the two fits.
     if "ip-full" in install and "ip-tiny" not in remove:
         remove.append("ip-tiny")

@@ -93,12 +93,12 @@ def test_reading_a_list():
 @pytest.mark.parametrize("answer, why", [
     (urllib.error.HTTPError("u", 404, "", None, None), "answers 404"), (OSError("x"), "could not be fetched"), (b"<html>\n", "no names"), (b"a.example\n" * 100, "bigger")])
 def test_a_list_that_is_none(answer, why, monkeypatch):
-    def urlopen(*a, **k):
+    def opened(*a, **k):
         if isinstance(answer, Exception):
             raise answer
         return io.BytesIO(answer)
     monkeypatch.setattr(names, "BIG", 500)
-    monkeypatch.setattr(names.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(names, "opened", opened)
     with pytest.raises(RuntimeError, match=why):
         names.fetch("https://lists.example/x")
 

@@ -8,6 +8,10 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+from starlette.testclient import TestClient
+
+# Without accounts the API only answers at the name of this computer (lcc.visit).
+TestClient.__init__.__defaults__ = tuple("http://localhost" if x == "http://testserver" else x for x in TestClient.__init__.__defaults__)
 
 
 def share(tests: dict[str, str], part: int, of: int, took: dict[str, int]) -> list[str]:

@@ -20,10 +20,16 @@ const BASE = new URL("../api/", new URL(".", location.href));
 // --- API ---------------------------------------------------------------------------
 
 // A server on the LAN wants a token; it comes once in the link (#t=…).
+// Whoever is in already stays who they are, as long as that is good: a link from
+// somebody else must not make them work under another name without noticing.
 const given = location.hash.match(/^#t=([^/]+)/);
+/** @type {string | null} */
+let spare = null;
 
 if (given) {
-  localStorage.setItem("lcc.token", decodeURIComponent(given[1]));
+  const t = decodeURIComponent(given[1]);
+  if (localStorage.getItem("lcc.token")) spare = t;
+  else localStorage.setItem("lcc.token", t);
   history.replaceState(null, "", location.pathname + location.search);
 }
 
@@ -73,6 +79,11 @@ export async function api(method, path, body) {
   const data = await r.json().catch(() => null);
   // Without an answer of ours it was Home Assistant that refused: its session ends with a restart.
   // And a wrong password somewhere on the page is no reason to close all of it.
+  if (r.status === 401 && data && "accounts" in data && spare) {
+    setToken(spare);
+    spare = null;
+    return api(method, path, body);
+  }
   if (r.status === 401 && (!data || "accounts" in data))
     set({ locked: !data ? "session" : data.accounts ? "account" : "token" });
   if (!r.ok) {

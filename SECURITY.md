@@ -31,6 +31,19 @@ release cannot be made while one is open.
 - The controller reaches each device as root, with its SSH key. Whoever has the
   machine the controller runs on has the network. Keep it for that alone, and see
   `docs/operating.md` for its firewall, its backup and its accounts.
+- As an add-on it stands beside everything else in Home Assistant, on one machine and at
+  one web address. Whoever is an administrator there, an add-on with full access and a card
+  with a script of its own can then get to the devices as root. That is a fair trade for a
+  home where only its own people get in, with a second factor at Home Assistant's login. For
+  a company, or with Home Assistant on the internet and no second factor, run the controller
+  on a machine of its own.
+- Whoever may push to the git server of the sites can change what goes onto the devices.
+  With the rule for a second person (`docs/operating.md`) two others have to agree to what
+  did not come from the controller; without it only the plan shows it.
+- An access point is not trusted further than it has to be. In other hands it still has the
+  Wi-Fi's passwords and the names of its users, and can say who is with it. One that takes
+  over for the router has what the router has. What to do when one is gone: `docs/operating.md`,
+  "An access point was stolen".
 - Whoever may do everything on a site is root on its devices, with files and
   settings of their own. On the controller and on other sites that gives them
   nothing (`tests/test_boundary.py`). What it does give them: the controller calls

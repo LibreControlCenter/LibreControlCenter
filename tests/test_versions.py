@@ -198,12 +198,12 @@ def test_the_older_version_goes_on_where_this_one_stopped(tmp_path, v043, capsys
     login = "import sys\nfrom pathlib import Path\nfrom lcc.access import Accounts\nprint(bool(Accounts(Path(sys.argv[1])).login('ben', 'another long password', '192.0.2.1')))"
     assert cli.main(ask) == 0
     assert "ben gets in with the password alone" in (said := capsys.readouterr().out) and "ben cannot sign in with a passkey" in said and "Nothing is changed yet" in said
-    assert sqlite3.connect(data / "accounts.db").execute("pragma user_version").fetchone() == (2,)
+    assert sqlite3.connect(data / "accounts.db").execute("pragma user_version").fetchone() == (len(ACCOUNTS),)
     assert cli.main([*ask, "--do"]) == 0
     assert "True" in run(v043, login, str(data / "accounts.db"))
     assert "since the update" in run(v043, "import sys\nfrom pathlib import Path\nfrom lcc.store import Store\nprint(Store(Path(sys.argv[1])).db.execute('select text from events').fetchall())", str(data / "home.db"))
     # How it was is beside it, and this version takes it up again.
-    assert sqlite3.connect(data / "accounts.db.v2").execute("select factor from users where name = 'ben'").fetchone() == ("x",)
+    assert sqlite3.connect(data / f"accounts.db.v{len(ACCOUNTS)}").execute("select factor from users where name = 'ben'").fetchone() == ("x",)
     assert Accounts(data / "accounts.db").login("ben", "another long password", "192.0.2.1")
 
 

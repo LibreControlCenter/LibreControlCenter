@@ -4,6 +4,73 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
+## 0.8.1 (2026-12-26)
+
+Closes several ways in. Update soon if you have access points, if you use the add-on without
+accounts, if you start `lcc serve` on your own computer without accounts, or if several
+people can push to your git server.
+
+After the update there are changes to apply to every device, and two of the ways in are only
+closed then: what a name with line breaks in it could do on the device itself, and that Home
+Assistant's login could read passwords. No Wi-Fi restarts for them.
+
+Before you update: the add-on's `api_token` is for everyday things from now on, and for saying
+that a finding is fine; a program that does more with it needs `api_token_role: everything`.
+Without accounts the add-on needs Home Assistant's Supervisor from 2026.10.4
+on. An account whose password an administrator sets anew has to make its tokens and passkeys
+again. And if you run `lcc serve` without accounts behind a proxy, make an account or use
+`--token-file` first: under any name but `localhost` it is closed otherwise.
+
+- An access point in other hands could run commands as root on the router. The controller took
+  the hardware address of a device as the access point reported it, and put it into a command
+  for the router. That needed individual Wi-Fi passwords or the site's own RADIUS server, and a
+  network where new devices wait for a yes. A rule of the firewall for a user had the same
+  fault. Now everything a device reports is checked first, and the commands check again.
+- Nonsense from one device no longer keeps the controller from looking at the others.
+- `lcc serve` without accounts took orders from any web page that was open on the same
+  computer, and such a page could also read and change the settings. It answers only at
+  `localhost` now, and refuses what comes from another page. `lcc start` was not affected.
+- In the add-on without accounts, everybody with a login at Home Assistant could do everything
+  if its Supervisor was older than 2026.10.2. Now only its administrators get in.
+- With `--git-push`, whoever may push to the git server could write another name onto a commit
+  and so be their own second person. They could also say that the devices have a commit
+  already, and then it went onto them with the next apply, whoever made that, without a second
+  person and beyond the rights of an everyday account. Now the controller keeps its own book of who changed what
+  and what it put onto which device. What came from elsewhere needs two people who agree.
+  Changes that wait from before the update count as from elsewhere, once.
+- A link in the repository of the sites is not followed any more.
+- Home Assistant's read-only login on the router (`rpcd_user`) could read the passwords of the
+  Wi-Fis and the keys of the VPN. It cannot any more. An integration that shows the Wi-Fi
+  settings with it shows less now.
+- `--token-role` says what the token of `--token-file` may do.
+- What is wrong in a site file is said without the value, which may be a password: it could
+  stand in the log. And a new `secrets.yml` is closed to others from its first moment.
+- In a Wi-Fi with user names, a device that only claimed a name at the login, without the
+  password, counted as signed in until it was turned away, and a firewall rule for that user
+  let it through. A name with line breaks in it could also pass as another device, or give a
+  device the address and the rules of another client. Only who was let in counts now.
+- An access point says only what an access point can know. It could speak for the router
+  before, about attacks, lists and names, and stop the controller from looking at the site.
+- When the controller cannot look at the devices of a site three times in a row, that is told.
+- Many attacks from outside in an hour no longer use up the alerts about your own devices.
+- No setting takes line breaks or control characters any more, and what becomes part of a
+  command or of a line on the device is checked for its form. A site with such a value is
+  refused, with the name of the setting.
+- A list or a package that is fetched over https is refused if the server leads on to an
+  address without encryption.
+- `mqtt_tls` in `integrations.homeassistant`: the router talks to the broker over TLS and
+  checks its certificate. It needs `mosquitto-client-ssl`, which is put in place of the other.
+- A password that somebody else sets for an account also ends its tokens and passkeys.
+- The logins in a backup are checked before they are restored, and a repository in a backup
+  brings no settings of git along.
+- The monthly report runs no scripts, whatever stands in it. Accounts that may only look no
+  longer get the findings by way of the API.
+- A link with a token in it no longer replaces the login of whoever opens it.
+- Connections that say nothing can no longer use up what the controller has open at a time.
+  Until now one device in the network could keep everybody out that way, and the controller
+  from its devices.
+- What the images are built from is fixed by its checksums.
+
 ## 0.8.0 (2026-12-26)
 
 Before you update: after the update there are changes to apply. No Wi-Fi restarts for them.

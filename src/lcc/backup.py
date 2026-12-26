@@ -137,6 +137,8 @@ def pack_sites(tar: tarfile.TarFile, sites: Path, tmp: Path, about: dict) -> Non
 
 
 def unpack_sites(to: Path, about: dict) -> None:
+    if (to / "sites/.git").exists() or (to / "sites/.git").is_symlink():       # never packed; git would do what its settings say
+        raise RuntimeError("there is a git repository in it that LibreControlCenter did not put there")
     if about["git"]:
         d, bundle = to / "sites", to / "sites.bundle"
         _git(d, "init", "-q")

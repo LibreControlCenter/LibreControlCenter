@@ -14,12 +14,11 @@ import hashlib
 import ipaddress
 import threading
 import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
 from . import transport
-from .fetched import Daily
+from .fetched import Daily, opened
 from .model import AddressList, Site
 
 BIG = 20 << 20                             # bytes: what a list may be at most
@@ -51,7 +50,7 @@ def read(text: str) -> list[str]:
 def _get(url: str, seconds: float) -> str | None:
     """None: there is no such page."""
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "LibreControlCenter"}), timeout=seconds) as r:
+        with opened(url, seconds) as r:
             raw = r.read(BIG + 1)
     except urllib.error.HTTPError as e:
         if e.code == 404:

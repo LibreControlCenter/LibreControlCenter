@@ -42,10 +42,18 @@ def rule(ctl: Any, site: str) -> str | None:
     return need if need in NEEDS else None
 
 
-def _authors(d: Path, waits: dict) -> set[str]:
+def _authors(ctl: Any, d: Path, waits: dict) -> tuple[set[str], bool]:
+    """Who changed it, and whether some of it came from somewhere else. What
+    came over the git server has whatever name whoever pushed it wrote there."""
+    if not state.in_repo(d):
+        return set(), False
+    if ctl.cfg.git_push:
+        commits = state.touched(d, waits["base"])
+        made = ctl.accounts.makers(commits)
+        return set(made.values()), not commits or len(made) < len(commits)
     if waits["never_applied"]:
-        return set(state.git(d, "log", "--format=%an", "--", ".").stdout.splitlines()) if state.in_repo(d) else set()
-    return {c["author"] for c in waits["commits"]}
+        return set(state.git(d, "log", "--format=%an", "--", ".").stdout.splitlines()), False
+    return {c["author"] for c in waits["commits"]}, False
 
 
 def _people(acc: Any, authors: set[str]) -> set[str]:
@@ -69,16 +77,18 @@ def look(ctl: Any, site: str, d: Path, waits: dict, who: str) -> dict | None:
     if need == "big" and not waits["never_applied"] and not access.beyond(waits["changes"]):
         return None
     acc, now = ctl.accounts, digest(d)
-    authors = _people(acc, _authors(d, waits))
+    names, foreign = _authors(ctl, d, waits)
+    authors = _people(acc, names)
     said = [{"user": u, "at": at, "yes": bool(y), "note": n} for u, at, y, n in
             acc._all("select user, at, yes, note from agreed where site = ? and digest = ? order by at", site, now)]
     # A yes counts as long as whoever gave it could still give it.
     good = {x["user"] for x in said if x["yes"] and (p := acc.person(x["user"])) and _could(p, site, waits)}
-    helps = lambda name: bool(not authors or authors - {name})       # noqa: E731
+    helps = lambda name: bool(foreign or not authors or authors - {name})       # noqa: E731
     people = [p for u in acc.users() if (p := acc.person(u["name"])) and _could(p, site, waits) and helps(p)]
     asked = acc._all("select user, at, note from asked where site = ? and digest = ?", site, now)
     person = acc.person(who)
-    return {"needs": need, "digest": now, "enough": bool(good) and all(good - {a} for a in authors) and all(x["yes"] for x in said), "said": said, "authors": sorted(authors),
+    return {"needs": need, "digest": now, "enough": len(good) > foreign and all(good - {a} for a in authors) and all(x["yes"] for x in said), "said": said, "authors": sorted(authors),
+            "foreign": foreign,                          # nobody knows whose it is, so whoever made it may be one of two
             "asked": dict(zip(("user", "at", "note"), asked[0])) if asked else None,
             "people": sorted(p for p in people if p != str(who) and p not in {x["user"] for x in said}),
             "may": bool(person and person in people),
@@ -89,7 +99,7 @@ def gate(ctl: Any, name: str, d: Path, site: Any, who: str, alone: str | None) -
     """Before an apply. Raises, or says what everybody has to hear."""
     if rule(ctl, name) is None:
         return None
-    waits = state.pending(d, [x.name for x in site.devices], ctl.cfg.vault_password_file)
+    waits = ctl.waits(name, d, [x.name for x in site.devices])
     now = look(ctl, name, d, waits, who)
     if now is None or now["enough"]:
         return None
@@ -104,7 +114,7 @@ def add(app: FastAPI, ctl: Any) -> None:
     def standing(site: str, who: Person) -> tuple[Path, Any, dict]:
         d = ctl.synced(site)
         s = load_site(d, ctl.cfg.vault_password_file)
-        now = look(ctl, site, d, state.pending(d, [x.name for x in s.devices], ctl.cfg.vault_password_file), who)
+        now = look(ctl, site, d, ctl.waits(site, d, [x.name for x in s.devices]), who)
         if now is None:
             raise ValueError("Nothing waits here for a second person.")
         return d, s, now

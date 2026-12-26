@@ -78,6 +78,7 @@
   ["none of the lists looks at what goes out", "keine der Listen achtet auf das, was hinausgeht"],
   ["refused connections are not logged", "abgewiesene Verbindungen werden nicht protokolliert"],
   ["Messages by mail do not get through", "Meldungen per Mail kommen nicht durch"],
+  ["The controller cannot look at the devices of this site: {0}", "Der Controller kann sich die Geräte dieses Standorts nicht ansehen: {0}"],
   ["Messages to the web address do not get through", "Meldungen an die Webadresse kommen nicht durch"],
   ["Messages by mail get through again. Lost: {0}", "Meldungen per Mail kommen wieder durch. Verloren: {0}"],
   ["Messages to the web address get through again. Lost: {0}", "Meldungen an die Webadresse kommen wieder durch. Verloren: {0}"],

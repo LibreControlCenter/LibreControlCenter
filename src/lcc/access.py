@@ -46,6 +46,8 @@ from .db import prepare
 
 ROLES = ("look", "everyday", "everything")
 ALL = "*"
+HOME = "home"                                            # of the token only
+FINE = "/api/sites/{site}/findings/{number}/fine"
 OPEN, SELF, CONTROLLER = "open", "self", "controller"    # no login; any account; everything everywhere
 
 ROUTES = {
@@ -234,6 +236,8 @@ create table second (site text primary key, needs text not null);
 create table asked (site text primary key, digest text not null, user text not null, at int not null, note text not null);
 create table agreed (site text not null, digest text not null, user text not null, at int not null, yes int not null, note text not null, primary key (site, digest, user));
 create table passkeys (id text primary key, user text not null, label text not null, key text not null, origin text not null, count int not null, made int not null, used int);
+""", """
+create table made (id text primary key, user text not null) without rowid;
 """]
 BACK = ["""
 drop table passkeys;
@@ -245,6 +249,8 @@ drop index users_company;
 alter table users drop column seen;
 alter table users drop column company;
 alter table users drop column factor;
+""", """
+drop table made;
 """]
 PASSKEY = "passkey"                                      # how a session began, where it matters
 RECORD = 730                                             # days the record is kept unless somebody says otherwise
@@ -264,6 +270,7 @@ class Person(str):
     login: str | None                      # in Home Assistant, for who comes in through it
     alone = False                          # signed in with a password alone
     program = False                        # came with a token, not with a login
+    fine = False                           # may say of a finding that it is meant to be like that
 
     def __new__(cls, name: str, rights: dict[str, str], session: str | None = None, login: str | None = None) -> Person:
         p = super().__new__(cls, name)
@@ -286,6 +293,14 @@ class Person(str):
 def anybody(name: str, login: str | None = None) -> Person:
     """Whoever comes in while there are no accounts."""
     return Person(name, {ALL: "everything"}, login=login)
+
+
+def program(role: str) -> Person:
+    """Whoever comes with the controller's own token. `home`: everyday things,
+    and answers to findings; what Home Assistant needs, and no more."""
+    p = Person("api", {ALL: "everyday" if role == HOME else role})
+    p.fine = role == HOME
+    return p
 
 
 # --- what a change changes ---------------------------------------------------
@@ -410,7 +425,7 @@ class Accounts:
         return [{"name": n, "rights": json.loads(r), "password": bool(p), "made": m, "factor": bool(f) and json.loads(f)["on"], "company": bool(c), "seen": s, "passkeys": k}
                 for n, p, r, m, f, c, s, k in self._all("select name, password, rights, made, factor, company, seen, (select count(*) from passkeys where user = name) from users order by name")]
 
-    def put(self, name: str, rights: dict[str, str] | None = None, password: str | None = None) -> bool:
+    def put(self, name: str, rights: dict[str, str] | None = None, password: str | None = None, own: bool = False) -> bool:
         """Makes or changes one. Returns True if it is new. Without a password
         it only comes in through Home Assistant, under the same name."""
         if not NAME.fullmatch(name) or not name.isprintable():
@@ -436,6 +451,11 @@ class Accounts:
             if packed:
                 self._do("update users set password = ? where name = ?", packed, name)
                 self._do("delete from sessions where user = ? and kind = 'login'", name)
+                if not own:
+                    # Somebody else gives it a new one because the old one is lost or in
+                    # other hands: then nothing that was made with it may go on.
+                    self._do("delete from sessions where user = ?", name)
+                    self._do("delete from passkeys where user = ?", name)
             return False
 
     def drop(self, name: str) -> None:
@@ -666,6 +686,21 @@ class Accounts:
             p.alone = p.alone and how != PASSKEY         # that is two factors in one
         return p
 
+    # --- the commits made here
+
+    def made(self, commits: dict[str, str]) -> None:
+        """Commit → who made it here, "" for the controller itself. In git
+        anybody can write any name onto one, so only what is in here counts."""
+        try:
+            with self.lock, self.db:
+                self.db.executemany("replace into made (id, user) values (?, ?)", [(c, str(u)) for c, u in commits.items()])
+        except sqlite3.Error as e:                       # then nobody knows whose it is, and two have to agree
+            print(f"who made {', '.join(commits)}: {e}", file=sys.stderr)
+
+    def makers(self, commits: Iterable[str]) -> dict[str, str]:
+        """Those of them that were made here."""
+        return {c: u for x in commits for c, u in self._all("select id, user from made where id = ?", x)}
+
     # --- the record
 
     def note(self, user: str, address: str, site: str | None, what: str, args: dict, status: int) -> None:
@@ -789,6 +824,8 @@ def allow(request: Request) -> None:
     site = request.path_params["site"]
     if request.path_params.get("action") in ONLY_EVERYTHING:
         need = "everything"
+    if who.fine and getattr(route, "path", "") == FINE:
+        need = "everyday"
     if who.role(site) is None:
         raise KeyError(f"no site {site!r}")              # nor that there is one
     if not who.may(site, need):
@@ -885,7 +922,7 @@ def add(app: FastAPI, ctl: Any) -> None:
         good(new)
         who = str(request.state.user)
         acc.right(who, old, address(request))
-        acc.put(who, password=new)
+        acc.put(who, password=new, own=True)
         return {k: v for k, v in acc._session(who, "login", "", int(time.time()) + LONGEST).items() if k != "id"}
 
     @app.post("/api/me/factor")

@@ -64,6 +64,7 @@ from .transport import Ssh, asking, bootstrap, gather_facts, push, read_fresh
 
 
 def cmd_render(args) -> int:
+    os.umask(0o077)                        # every password is in it
     site = load_site(args.site, args.vault_password_file)
     facts = load_facts(args.facts or args.site)
     names = args.device or [d.name for d in site.devices]
@@ -292,9 +293,12 @@ def cmd_serve(args) -> int:
         print("lcc serve: without --token-file, --ingress, or accounts together with --cert it only listens on loopback",
               file=sys.stderr)
         return 1
+    if host not in LOOPBACK and not args.ingress and not args.cert:
+        print("lcc serve: without --cert everything goes over the network unencrypted, the token as well. Only behind a proxy that encrypts, or for a try", file=sys.stderr)
     cfg = Config(Path(args.sites), Ssh(args.ssh_key, args.ssh_arg or []),
                  args.vault_password_file, token, args.ingress, args.git_push, args.monitor_interval,
-                 args.data and Path(args.data), host in LOOPBACK, args.demo, args.oidc and Path(args.oidc), args.second_factor, args.partner, args.partner_ca)
+                 args.data and Path(args.data), host in LOOPBACK, args.demo, args.oidc and Path(args.oidc), args.second_factor, args.partner, args.partner_ca,
+                 token_role=args.token_role)
     if args.oidc:
         from pydantic import ValidationError
         from .across import plain
@@ -440,6 +444,8 @@ def _parser() -> argparse.ArgumentParser:
     s.add_argument("sites", help="folder with one directory per site")
     s.add_argument("--listen", default="127.0.0.1:8740")
     s.add_argument("--token-file")
+    s.add_argument("--token-role", choices=("everything", "home", "everyday", "look"), default="everything",
+                   help="what may be done with it; home: everyday things, and saying that a finding is fine")
     s.add_argument("--ingress", action="store_true", help="trust Home Assistant's ingress proxy")
     s.add_argument("--cert", metavar="FILE", help="its certificate, PEM: HTTPS")
     s.add_argument("--key", metavar="FILE", help="the certificate's key")

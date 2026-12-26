@@ -52,7 +52,7 @@ docker compose -f deploy/compose.yaml logs          # the first account and its 
 
 Then open https://localhost:8740 and connect a router that is fresh from the box with OpenWrt; the page asks for the first site. Without a container, `lcc start FOLDER` does the same. [docs/operating.md](docs/operating.md) goes on from there.
 
-In Home Assistant, add `https://github.com/LibreControlCenter/LibreControlCenter` as a repository in the add-on store and install LibreControlCenter from there. It starts with a made-up site, so you can look around before it touches a router.
+In Home Assistant, add `https://github.com/LibreControlCenter/LibreControlCenter` as a repository in the add-on store and install LibreControlCenter from there. It starts with a made-up site, so you can look around before it touches a router. Whoever is an administrator in Home Assistant can then do everything on the network; for a company, run it on a machine of its own ([SECURITY.md](SECURITY.md)).
 
 ## On the command line
 
@@ -81,7 +81,7 @@ How to look after a network with the page is in [docs/using.md](docs/using.md). 
 
 A site can follow another one in some of its parts (`follows: {site: main, parts: ["wlans:guest", dns]}`). `GET /api/across` says for every site what is new there, `POST /api/across/bring` copies it over, passwords included, one commit per site. `POST /api/rollouts` applies changes or updates firmware on many sites in waves, or on one at a set time, and stops when something goes wrong.
 
-Without `--token-file`, `--ingress` or accounts it listens on loopback only.
+Without `--token-file`, `--ingress` or accounts it listens on loopback only, and answers only at `localhost`, `127.0.0.1` and `[::1]`, not to a web page from elsewhere. Behind a proxy it needs accounts or a token. `--token-role home` limits the token to everyday things and to saying that a finding is fine.
 
 Accounts are optional: `lcc user add <folder> NAME --role look|everyday|everything [--site NAME]`. With the first one everybody needs one, on loopback too. `look` changes nothing. `everyday` keeps devices (also which network one belongs to), groups (also those that rules name), bans, logins for people and the hours of a Wi-Fi, and applies exactly such changes. It is for somebody who is trusted to let devices in; if a firewall rule of somebody else waits as well, it is refused. `everything` on all sites also covers the accounts and the copy on the git server. `POST /api/login` answers with a token that ends after a week without use; `POST /api/tokens` makes one for a program. A password is only taken over HTTPS (`--cert`, `--key`, or a proxy in front) or on loopback. The first account made through Home Assistant has to be one's own there. An account made with `--homeassistant` has no password and belongs to the Home Assistant login of the same name. Every change, and everything that was refused, is written down with who, when, from where and how it ended (`GET /api/sites/<site>/record`), never with what was sent. An account can have a second factor (`--second-factor` asks it of everybody), and with `--oidc FILE` people sign in with the company's own login, with rights that follow their groups there (`docs/operating.md`). With `--partner` a second controller keeps a copy of everything and can take over.
 
@@ -91,7 +91,7 @@ While it runs, the server asks every device every 30 seconds (`--monitor-interva
 
 How much each client used and what happened is kept in the data folder (`--data`, default under `~/.local/state/lcc/`), which also holds the accounts, the record, and the passwords and the CA key LCC made itself. Back it up and keep it private. None of it goes into the site's repository.
 
-`addon/` packages it as a Home Assistant add-on with ingress. `addon/build.sh push` builds the image for both arches with podman and pushes it to ghcr.io; the host only pulls. With an `api_token` in its options other programs on that host may call the API at port 8740 with it, and do everything. It starts in demo mode; with `demo` off it clones the sites repository, makes its own two SSH keys on first start (one for the devices, one as a deploy key) and prints their public halves in its log.
+`addon/` packages it as a Home Assistant add-on with ingress. Until there are accounts, Home Assistant's administrators may do everything in it and nobody else gets in; that needs its Supervisor from 2026.10.4 on. `addon/build.sh push` builds the image for both arches with podman and pushes it to ghcr.io; the host only pulls. With an `api_token` in its options other programs on that host may call the API at port 8740 with it, and do everything. It starts in demo mode; with `demo` off it clones the sites repository, makes its own two SSH keys on first start (one for the devices, one as a deploy key) and prints their public halves in its log.
 
 ## Tests
 

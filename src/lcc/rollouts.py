@@ -125,7 +125,7 @@ class Rollouts:
         """Whoever began it, with what they may do today."""
         acc = self.ctl.accounts
         if r["by"] == "token":
-            return access.anybody(r["user"]) if self.ctl.cfg.token else None
+            return access.program(self.ctl.cfg.token_role) if self.ctl.cfg.token else None
         return acc.person(r["user"]) if acc.used() else access.anybody(r["user"])
 
     def _by(self, who: Person) -> str:

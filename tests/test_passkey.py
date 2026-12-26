@@ -193,5 +193,6 @@ def test_the_way_back_takes_them_out(tmp_path):
     db = sqlite3.connect(tmp_path / "a.db")
     for step in access.STEPS:
         db.executescript(step)
-    db.executescript(access.BACK[-1])
+    for step in reversed(access.BACK):
+        db.executescript(step)
     assert not db.execute("select 1 from sqlite_master where name = 'passkeys'").fetchone()

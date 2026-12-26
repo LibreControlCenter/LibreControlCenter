@@ -1,5 +1,5 @@
 name: LibreControlCenter
-version: "0.8.0"
+version: "0.8.1"
 slug: librecontrolcenter
 description: Controller for OpenWrt networks
 url: https://github.com/LibreControlCenter/LibreControlCenter
@@ -19,6 +19,7 @@ options:
   vault_password: ""
   git_push: true
   api_token: ""
+  api_token_role: home
 schema:
   demo: bool
   repo: str?
@@ -27,3 +28,4 @@ schema:
   vault_password: password?
   git_push: bool
   api_token: password?
+  api_token_role: list(home|everyday|look|everything)?

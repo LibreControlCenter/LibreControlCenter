@@ -130,7 +130,7 @@ def paper(site: Site, facts: dict, *, waiting: int | None, commit: str | None, n
     day = time.strftime("%Y-%m-%d %H:%M", time.localtime(now))
     line = f"As of {day}" + (f", version {commit[:8]}" if commit else "")
     late = "<p><b>None of this was on the devices yet.</b></p>" if waiting is None else f"<p><b>{waiting} {'change' if waiting == 1 else 'changes'} in here {'was' if waiting == 1 else 'were'} not on the devices yet.</b></p>" if waiting else ""
-    return f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>{name}: the network</title><style>{STYLE}</style>
+    return f"""<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv=Content-Security-Policy content="default-src 'none'; style-src 'unsafe-inline'"><meta name=viewport content="width=device-width,initial-scale=1"><title>{name}: the network</title><style>{STYLE}</style>
 <h1>{name}: the network</h1><p>{line}. No passwords are in here.</p>{late}
 <h2>When it is down</h2>
 <p>The network does not need the controller (LibreControlCenter) to run. The router and the access points keep their settings, also over a power cut.</p>

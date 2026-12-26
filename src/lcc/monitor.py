@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import logging
 import re
 import shlex
 import shutil
@@ -33,7 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from . import air, detect, findings, flows, health, learn, limit, moves, names as looked
+from . import air, detect, findings, flows, health, heard, learn, limit, moves, names as looked
 from .alerts import Watch
 from .checks import PROBE
 from .credentials import login_wlans, name_them, needs
@@ -45,6 +46,7 @@ from .render import MESH
 from .store import Store
 from .transport import OTHER_KEY, Ssh, plain, target
 
+log = logging.getLogger("lcc")
 SCRIPT = (Path(__file__).parent / "monitor.uc").read_bytes()
 # ucode cannot read its program from a pipe, so it goes through a temp file.
 REMOTE = 'f=$(mktemp); cat > "$f"; ucode "$f" %s; rc=$?; rm -f "$f"; exit $rc'
@@ -131,6 +133,7 @@ class Monitor:
         self.daily, self.settle, self.onward, self.moved = daily, settle, onward, moved
         self._nameless: dict[str, dict[str, dict]] = {}      # site → strangers that did not say a name yet
         self._polled: dict[str, float] = {}
+        self._broken: dict[str, int] = {}       # site → polls in a row that came to nothing
         self._round = time.monotonic()          # when the one who starts the polls last came by
         self.state: dict[str, dict[str, DeviceState]] = {}
         self.history: dict[str, deque] = {}
@@ -148,6 +151,7 @@ class Monitor:
         site = self.load(name)
         skip = self.busy(name)
         names = [d.name for d in site.devices if d.name not in skip]
+        routers = {site.gateway.name, *([site.spare.name] if site.spare else [])}
         results: dict[str, dict | Exception] = {}
         for n in names:
             if (site.id, n) not in self._read:
@@ -157,7 +161,7 @@ class Monitor:
                 futures = {n: ex.submit(self._poll, site, n) for n in names}
                 for n, f in futures.items():
                     try:
-                        results[n] = f.result()
+                        results[n] = heard.checked(f.result(), n in routers)
                     except Exception as e:  # noqa: BLE001 - a dead device is a state, not a crash
                         results[n] = e
         now = time.time()
@@ -343,7 +347,19 @@ class Monitor:
             with one:
                 if not self._stop.is_set():
                     self.poll_site(name)
-        except Exception:  # noqa: BLE001 - a broken site must not stop the others
+            self._broken.pop(name, None)
+        except Exception as e:  # noqa: BLE001 - a broken site must not stop the others
+            self._blind(name, e)
+
+    def _blind(self, name: str, e: Exception) -> None:
+        """Nobody looks at this site, and nothing else would say so. Once, with the third time in a row."""
+        was = self._broken[name] = self._broken.get(name, 0) + 1
+        if was != 3 or self._stop.is_set():
+            return
+        log.error("%s: nobody looks at its devices", name, exc_info=e)
+        try:
+            self.watch.tell(self.load(name), [self.store(name).event("blind", f"The controller cannot look at the devices of this site: {type(e).__name__}", "bad", detector="monitor")])
+        except Exception:  # noqa: BLE001 - its settings may be what is broken
             pass
 
     def start(self) -> None:

@@ -27,7 +27,14 @@ export function Paper() {
         </button>
       </div>
       <${Err}>${error}<//>
-      ${got && html`<iframe class="paper" title=${tr`${store.site} on paper`} srcdoc=${got.html}></iframe>`}
+      ${got && (
+        html`<iframe
+          class="paper"
+          title=${tr`${store.site} on paper`}
+          sandbox="allow-same-origin allow-modals"
+          srcdoc=${got.html}
+        ></iframe>`
+      )}
     `
   );
 }
