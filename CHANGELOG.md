@@ -4,7 +4,9 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
-## 0.8.0 (not released)
+## 0.8.0 (2026-12-26)
+
+Before you update: after the update there are changes to apply. No Wi-Fi restarts for them.
 
 - "Only what it needs" on the page of a client: it is watched for 14 days, then the page lists
   which websites and addresses it needed, and "Take these rules" allows those and refuses
@@ -27,7 +29,7 @@ sites; the way back is in `docs/operating.md`, "A new version".
   itself, but only if no setting depends on it: anybody can take a name. That is for the page
   and the history. Its fixed address and its rules still go by the MAC address.
 - Clients in networks with individual passwords get their address from another file on the
-  router than before, so the first plan shows them.
+  router than before, so the first plan shows them. The addresses stay the same.
 
 ## 0.7.0 (2026-12-25)
 

@@ -5,7 +5,7 @@ a router with OpenWrt. As of December 2026.
 
 What others offer comes from their own pages and from search results, and was not tried. "Possible"
 comes from reading the programs' source and OpenWrt's package list, and was not tried either,
-unless LibreControlCenter does it already. "Today" is 0.7.0, tried on virtual routers and mostly not
+unless LibreControlCenter does it already. "Today" is 0.8.0, tried on virtual routers and mostly not
 yet on a real one. If something here is wrong, please open an issue.
 
 ## Threats
@@ -18,7 +18,7 @@ yet on a real one. If something here is wrong, please open an issue.
 | Bad names, made-up names, data hidden in names | Palo Alto, Sophos, Fortinet, for a fee | yes, by lists and simple rules | |
 | Decoy | UniFi | yes | |
 | Isolate a device | Fortinet at the switch and the access point, Sophos through its program on the PC | yes, for a time, also inside its network. On a cable beside others it still reaches those | |
-| Learn how a device behaves | Palo Alto for things, Firewalla from 30 or 180 days | one device at a time, for 14 days, and then rules to look at. Of all others only uploads and regular calls to an address without a name | a page for it |
+| Learn how a device behaves | Palo Alto for things, Firewalla from 30 or 180 days | one device at a time, for 14 days, and then rules to look at. Of all others only uploads and regular calls to an address without a name | |
 | Foreign access points | Meraki, Aruba, Mist | yes | |
 | Say when the detection itself does not work | not found, not looked for specially | yes | |
 
