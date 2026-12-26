@@ -212,6 +212,14 @@ function Addresses({ n }) {
             label="Lease time"
             value=${lease}
             options=${[...new Set([...LEASE, lease])].map((x) => [x, x])}
+            other=${[
+              "45m, 3d, infinite",
+              (v) => {
+                if (!/^(\d+[smhdw]|infinite)$/.test(v))
+                  throw new Error(tr("A number and m, h, d or w, like 45m. Or infinite."));
+                return v;
+              },
+            ]}
             onSave=${setLease}
           />
           <${Items}

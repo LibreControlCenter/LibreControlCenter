@@ -122,6 +122,8 @@ export function Field({
   );
 }
 
+const OTHER = "another…";
+
 export const whole = (v, min, max, what = tr("It")) => {
   if (!/^\d+$/.test(v) || +v < min || +v > max) throw new Error(tr`${what} is a whole number from ${min} to ${max}.`);
   return +v;
@@ -154,8 +156,24 @@ export function Switch({ label, on, onSave, hint, sub, disabled }) {
   );
 }
 
-export function Pick({ label, value, options, onSave, hint }) {
-  const s = useSaver();
+// For a choice that is not the end of it: `other` is [what to type, how to read it].
+function Other({ label, other, onSave, close }) {
+  return (
+    html`<${Field}
+      label=${tr`${label}, another`}
+      value=""
+      placeholder=${other[0]}
+      onSave=${async (v) => {
+        if (v) await onSave(other[1](v));
+        close();
+      }}
+    />`
+  );
+}
+
+export function Pick({ label, value, options, onSave, hint, other }) {
+  const s = useSaver(),
+    [typing, setTyping] = useState(false);
   const known = options.some(([v]) => String(v ?? "") === String(value ?? ""));
   return (
     html`<div class=${"f" + (s.error ? " bad" : "") + (s.busy ? " busy" : "")}>
@@ -166,6 +184,10 @@ export function Pick({ label, value, options, onSave, hint }) {
             aria-label=${label}
             value=${value ?? ""}
             onChange=${async (e) => {
+              if (e.target.value === OTHER) {
+                e.target.value = value ?? "";
+                return setTyping(true);
+              }
               const o = options.find(([v]) => String(v ?? "") === e.target.value);
               if (!(await s.run(() => onSave(o[0])))) e.target.value = value ?? "";
             }}
@@ -180,9 +202,11 @@ export function Pick({ label, value, options, onSave, hint }) {
                 ${l}
               </option>`
             ))}
+            ${other && html`<option value=${OTHER}>Another…</option>`}
           </select>
         </span>
       </label>
+      ${typing && html`<${Other} label=${label} other=${other} onSave=${onSave} close=${() => setTyping(false)} />`}
       ${hint && html`<p class="hint">${hint}</p>`}
       <${Err} onReset=${s.error && s.clear}>${s.error}<//>
     </div>`
@@ -190,8 +214,9 @@ export function Pick({ label, value, options, onSave, hint }) {
 }
 
 // A few choices, all in sight. `multi` lets several be on.
-export function Choice({ label, value, options, onSave, hint, multi }) {
-  const s = useSaver();
+export function Choice({ label, value, options, onSave, hint, multi, other }) {
+  const s = useSaver(),
+    [typing, setTyping] = useState(false);
   const on = (v) => (multi ? (value || []).includes(v) : value === v);
   const next = (v) =>
     !multi ? v : on(v) ? value.filter((x) => x !== v) : options.map(([o]) => o).filter((o) => o === v || on(o));
@@ -209,7 +234,13 @@ export function Choice({ label, value, options, onSave, hint, multi }) {
             ${l}
           </button>`
         ))}
+        ${other && (
+          html`<button type="button" aria-expanded=${typing} onClick=${() => setTyping(!typing)}>
+            Another…
+          </button>`
+        )}
       </div>
+      ${typing && html`<${Other} label=${label} other=${other} onSave=${onSave} close=${() => setTyping(false)} />`}
       ${hint && html`<p class="hint">${hint}</p>`}
       <${Err} onReset=${s.error && s.clear}>${s.error}<//>
     </div>`

@@ -22,7 +22,7 @@ SCRIPT = (Path(__file__).parent / "air.uc").read_text()
 REMOTE = 'f=$(mktemp); cat > "$f"; ucode "$f"; rc=$?; rm -f "$f"; exit $rc'
 # Where a channel is looked for: on 2.4 GHz the three that do not touch, on
 # 5 GHz the start of each 80 MHz block, on 6 GHz the ones clients search first.
-START = {"2g": [1, 6, 11], "5g": [36, 52, 100, 116, 132, 149], "6g": [5, 21, 37, 53, 69, 85]}
+START = {"2g": [1, 6, 11], "5g": [36, 52, 100, 116, 132, 149], "6g": list(range(5, 230, 16))}
 RADAR = range(52, 145)                    # shared with weather radar
 MOST = 20                                 # strangers one scan tells about: anybody can send a thousand names
 
@@ -108,7 +108,7 @@ def judge(site: Site, raw: dict, now: int, own: set[str] | None = None) -> dict:
                 heard.append({**{k: n.get(k) for k in ("ssid", "bssid", "channel", "signal", "open")}, "ours": n.get("ssid") in names and not foreign(n), "foreign": foreign(n), "span": spread(band, n)})
                 heard[-1]["_"] = n
         score = lambda c: crowd(band, c, width, [h["_"] for h in heard])   # noqa: E731, B023
-        fits = lambda c: not allowed or all(x in allowed for x in range(c, c + max(1, width // 20 if band != "2g" else 1) * 4, 4))   # noqa: E731, B023
+        fits = lambda c: (band != "6g" or c < 94) if not allowed else all(x in allowed for x in range(c, c + max(1, width // 20 if band != "2g" else 1) * 4, 4))   # noqa: E731, B023
         strong = lambda c: _strength(band, c, width, r)      # noqa: E731, B023
         mesh = site.wifi.mesh if site.wifi else None
         channels = [{"channel": c, "crowd": score(c), "radar": band == "5g" and any(x in RADAR for x in range(c, c + width // 5, 4)), "power": strong(c)} for c in START[band] if fits(c)]

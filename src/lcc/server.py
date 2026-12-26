@@ -984,6 +984,11 @@ def create_app(cfg: Config) -> FastAPI:
             response.headers["LCC-Commit"] = head
         return seen_by(request, site, state.plain_now(ctl.site_dir(site)))
 
+    @app.get("/api/zones")
+    def zones() -> dict[str, str]:
+        """The time zones there are, and how OpenWrt writes each."""
+        return start.zones()
+
     @app.get("/api/schema")
     def schema() -> dict:
         from typing import get_args

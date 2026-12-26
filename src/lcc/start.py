@@ -8,17 +8,20 @@ have, and `lcc bootstrap` (or the page) sets the router up when it is there.
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import ipaddress
 import re
 import secrets as random
 import shutil
 import subprocess
 import tempfile
+import zoneinfo
 from pathlib import Path
 from typing import Any
 
 from fastapi import Body, FastAPI, Request
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
 from . import adopt, state
 from .load import _rt, dump_site, load_site, pack_secrets
@@ -68,13 +71,19 @@ class NewSite(Strict):
     router: str = Field("router", pattern=r"^[a-z0-9][a-z0-9-]{0,30}$")
     password: str = Field(min_length=8, max_length=200)             # for root on the devices' console
     address: str = "192.168.1.1/24"                                 # the router's own, in the first network
-    country: str = Field("DE", pattern=r"^[A-Z]{2}$")
+    country: str | None = Field(None, pattern=r"^[A-Z]{2}$")        # asked for, not guessed: what may be sent on which channel is its law
     zonename: str = "UTC"
     timezone: str = "UTC"
     ssid: str | None = None                                         # empty: no Wi-Fi yet
     key: str | None = None                                          # empty: one is made up
     host: str | None = Field(None, pattern=HOST)       # where the fresh router is now; empty: it is not there yet
     port: int = Field(22, ge=1, le=65535)
+
+    @model_validator(mode="after")
+    def _where_it_sends(self) -> "NewSite":
+        if self.ssid and not self.country:
+            raise ValueError("a Wi-Fi needs the country it is in, two letters")
+        return self
 
     @field_validator("address")
     @classmethod
@@ -95,6 +104,17 @@ def posix(zone: str) -> str:
         return (Path("/usr/share/zoneinfo") / zone).read_bytes().rstrip(b"\n").rpartition(b"\n")[2].decode()
     except OSError:
         raise ValueError(f"no time zone {zone!r} is known here, like Europe/Berlin") from None
+
+
+@functools.cache
+def zones() -> dict[str, str]:
+    """Every time zone this computer knows, as OpenWrt writes them."""
+    out = {"UTC": "UTC"}
+    for z in sorted(zoneinfo.available_timezones()):
+        if "/" in z and not z.startswith(("Etc/", "SystemV/", "US/")):
+            with contextlib.suppress(ValueError):
+                out[z] = posix(z)
+    return out
 
 
 def key_of(ssh: Ssh) -> str:

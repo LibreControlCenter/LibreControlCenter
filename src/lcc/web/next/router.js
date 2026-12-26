@@ -36,7 +36,7 @@ import { Mine } from "./mine.js";
 import { Box, BoxSettings, Face, FaceKey, Tools } from "./box.js";
 import { Ddns, ddnsWords } from "./ddns.js";
 import { Inside } from "./inside.js";
-import { Internet, SecondLine, Shaping, Spare, spare, ZONES, ip, lineWords, shape } from "./internet.js";
+import { Internet, SecondLine, Shaping, Spare, spare, ip, lineWords, shape, useZones } from "./internet.js";
 import { ByMail, Phone, Tell, mailWords, tellWords } from "./log.js";
 import { Look, lookWords } from "./looks.js";
 import { use } from "./map.js";
@@ -122,7 +122,8 @@ function Leave() {
 }
 
 function System({ part }) {
-  const d = store.doc,
+  const zones = useZones(),
+    d = store.doc,
     sys = d.system || {},
     acc = d.access || {},
     ap = d.apply || {},
@@ -134,11 +135,11 @@ function System({ part }) {
         <${Pick}
           label="Time zone"
           value=${zone}
-          options=${Object.keys(ZONES).map((z) => [z, z.replace("_", " ")])}
+          options=${Object.keys(zones).map((z) => [z, z.replaceAll("_", " ")])}
           onSave=${(z) =>
             save((doc) => {
               put(doc, "system.zonename", z);
-              put(doc, "system.timezone", ZONES[z]);
+              put(doc, "system.timezone", zones[z]);
               return [{ op: "section", section: "system", value: doc.system }];
             }, "Change time zone")
           }

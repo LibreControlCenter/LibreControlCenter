@@ -88,6 +88,7 @@ ROUTES = {
     "GET /api/sites": SELF,                              # those somebody may see
     "POST /api/sites": CONTROLLER,                       # a new one
     "GET /api/schema": SELF,
+    "GET /api/zones": SELF,
     "GET /api/actions": SELF,
     "GET /api/jobs": SELF,                               # of those sites
     "GET /api/jobs/{job}": SELF,

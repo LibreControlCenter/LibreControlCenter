@@ -16,7 +16,7 @@ import {
   useState,
   waitJob,
 } from "./base.js";
-import { ZONES, ip } from "./internet.js";
+import { ip, useZones } from "./internet.js";
 import { tr } from "./lang.js";
 
 const slug = (s) =>
@@ -43,14 +43,16 @@ export function NewSite() {
       there: true,
       host: "192.168.1.1",
       address: "192.168.1.1/24",
-      zonename: here in ZONES ? here : "UTC",
-      country: (navigator.language.split("-")[1] || "DE").toUpperCase().slice(0, 2),
+      zonename: here,
+      country: ((navigator.language.match(/-([A-Za-z]{2})\b/) || [])[1] || "").toUpperCase(),
       ssid: "",
       key: "",
       password: "",
     }),
     [made, setMade] = useState(null), // the site is there, its router not set up yet
     s = useSaver(),
+    zones = useZones(),
+    zone = v.zonename in zones ? v.zonename : "UTC",
     up = (k) => (x) => setV({ ...v, [k]: x });
   const go = () =>
     s.run(async () => {
@@ -65,8 +67,8 @@ export function NewSite() {
           password: v.password,
           address: v.address,
           country: v.country,
-          zonename: v.zonename,
-          timezone: ZONES[v.zonename],
+          zonename: zone,
+          timezone: zones[zone],
           ssid: v.ssid || null,
           key: v.key || null,
           host: v.there ? v.host : null,
@@ -117,11 +119,16 @@ export function NewSite() {
       <div class="two">
         <${Pick}
           label="Time zone"
-          value=${v.zonename}
-          options=${Object.keys(ZONES).map((z) => [z, z.replace("_", " ")])}
+          value=${zone}
+          options=${Object.keys(zones).map((z) => [z, z.replaceAll("_", " ")])}
           onSave=${up("zonename")}
         />
-        <${Field} label="Country" value=${v.country} onSave=${(x) => up("country")(x.toUpperCase())} />
+        <${Field}
+          label="Country"
+          value=${v.country}
+          placeholder=${tr("Two letters, like DE.")}
+          onSave=${(x) => up("country")(x.trim().toUpperCase())}
+        />
       </div>
       <${Err} onReset=${s.clear}>${s.error}<//>
       <button type="button" class="btn go wide" disabled=${s.busy} onClick=${go}>

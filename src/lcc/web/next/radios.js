@@ -1,24 +1,29 @@
 // The radios the Wi-Fis share.
-import { Choice, Field, Pick, Switch, editSection, get, html, item, save, store, useState } from "./base.js";
+import { Choice, Field, Pick, Switch, editSection, get, html, item, save, store, useState, whole } from "./base.js";
 import { Air, Scan, useAir } from "./air.js";
 import { BAND } from "./join.js";
 import { Sheet } from "./parts.js";
 import { tr } from "./lang.js";
 
+// All there are. Which of them a radio can do and the country allows, the device says.
 const WIDTHS = {
   "2g": ["HE20", "HE40", "EHT20", "EHT40", "HT20", "HT40"],
-  "5g": ["HE20", "HE40", "HE80", "HE160", "EHT80", "EHT160", "VHT80"],
-  "6g": ["HE80", "HE160", "EHT160", "EHT320"],
+  "5g": [
+    ...["HE20", "HE40", "HE80", "HE160"],
+    ...["EHT20", "EHT40", "EHT80", "EHT160"],
+    ...["VHT20", "VHT40", "VHT80", "VHT160"],
+    ...["HT20", "HT40"],
+  ],
+  "6g": ["HE20", "HE40", "HE80", "HE160", "EHT20", "EHT40", "EHT80", "EHT160", "EHT320"],
   "60g": ["NOHT"],
 };
 
+const from = (a, b, step) => Array.from({ length: Math.floor((b - a) / step) + 1 }, (_, i) => a + i * step);
 const EVERY = {
-  "2g": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
-  "5g": [
-    36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165,
-  ],
-  "6g": [...Array(24).keys()].map((i) => 1 + i * 4),
-  "60g": [1, 2, 3, 4],
+  "2g": from(1, 14, 1),
+  "5g": [...from(36, 64, 4), ...from(100, 144, 4), ...from(149, 177, 4)],
+  "6g": from(1, 233, 4),
+  "60g": from(1, 6, 1),
 };
 
 const POWER = [
@@ -29,6 +34,9 @@ const POWER = [
   [10, tr("10 dBm, a tenth")],
   [5, tr("5 dBm, one room")],
 ];
+
+const powers = (now) => (POWER.some(([p]) => p === (now ?? undefined)) ? POWER : [...POWER, [now, `${now} dBm`]]);
+const DBM = [tr("dBm, from 0 to 40"), (v) => whole(v.replace(/\s*dBm$/i, ""), 0, 40)];
 
 export const CHANNELS = { "2g": [1, 6, 11], "5g": [36, 52, 100, 116, 132, 149], "6g": [5, 37, 69], "60g": [2] };
 
@@ -75,7 +83,13 @@ export function RadioSheet({ band }) {
         ])}
         onSave=${(v) => editSection(`wifi.radios.${band}.htmode`, v)}
       />
-      <${Pick} label="Power" value=${r.power} options=${POWER} onSave=${(v) => editSection(`wifi.radios.${band}.power`, v)} />
+      <${Pick}
+        label="Power"
+        value=${r.power}
+        options=${powers(r.power)}
+        other=${DBM}
+        onSave=${(v) => editSection(`wifi.radios.${band}.power`, v)}
+      />
       ${store.doc.devices
         .filter((d) => d.role !== "switch" && (!Object.keys(d.radios || {}).length || d.radios[band]))
         .map((d) => (
@@ -127,7 +141,8 @@ function Own({ d, band }) {
             <${Pick}
               label="Its power"
               value=${o.power}
-              options=${[[undefined, tr("Like the others")], ...POWER.slice(1)]}
+              options=${[[undefined, tr("Like the others")], ...powers(o.power).slice(1)]}
+              other=${DBM}
               onSave=${(v) => set({ power: v })}
             />
           </div>

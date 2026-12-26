@@ -61,7 +61,8 @@ def walk(phone, lang):
 
 def test_everything_it_says_can_be_translated(phone):
     """With brackets around all that goes through lang.js, only names are left outside of them."""
-    data = json.dumps([phone.api(), phone.api("/live"), phone.api("/events?limit=200"), json.load(urllib.request.urlopen(phone.base + "api/apps"))]).lower()
+    data = json.dumps([phone.api(), phone.api("/live"), phone.api("/events?limit=200"), json.load(urllib.request.urlopen(phone.base + "api/apps")),
+                       json.load(urllib.request.urlopen(phone.base + "api/zones"))]).lower()
     left = {}
     for where, texts in walk(phone, "xx").items():
         for s in texts:

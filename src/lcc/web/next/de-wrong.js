@@ -836,6 +836,7 @@ export const WRONG = [
     "the controller's key for the devices cannot be read: {0}",
     "der Schlüssel des Controllers für die Geräte lässt sich nicht lesen: {0}",
   ],
+  ["a Wi-Fi needs the country it is in, two letters", "ein WLAN braucht das Land, in dem es steht, zwei Buchstaben"],
   ["no time zone {0} is known here, like Europe/Berlin", "die Zeitzone {0} ist hier nicht bekannt, wie Europe/Berlin"],
   ["git init failed: {0}", "git init ging schief: {0}"],
   [

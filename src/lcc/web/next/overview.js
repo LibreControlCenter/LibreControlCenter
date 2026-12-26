@@ -1,5 +1,6 @@
 // What wants a look, how the site is plugged together, and what goes through it.
 import {
+  Net,
   bytes,
   color,
   href,
@@ -9,13 +10,13 @@ import {
   lasted,
   line,
   may,
-  Net,
   netName,
   nick,
   rate,
   store,
   tint,
   useApi,
+  useState,
 } from "./base.js";
 import { place, seen } from "./log.js";
 import { netOf, strangers } from "./map.js";
@@ -157,11 +158,12 @@ function useWants() {
 }
 
 const Wants = () => {
-  const l = useWants();
+  const l = useWants(),
+    [all, setAll] = useState(false);
   return (
     html`<div class="att">
       ${l.length > 0 ? (
-        l.slice(0, 6).map((x) => (
+        l.slice(0, all || l.length === 7 ? l.length : 6).map((x) => (
           html`<a href=${x.to} key=${x.what}>
             <i class=${x.bad ? "bad" : x.bad === null ? "later" : ""}></i>
             <b>${x.what}</b>
@@ -175,46 +177,44 @@ const Wants = () => {
           <span>Events</span>
         </a>`
       )}
+      ${!all && l.length > 7 && (
+        html`<button type="button" class="link" onClick=${() => setAll(true)}>${tr`${l.length - 6} more`}</button>`
+      )}
     </div>`
   );
 };
 
-// What hangs on the router: every access point, and its own Wi-Fi and sockets.
+// What hangs on the router: the networks with who is in them there, and every access point.
 function branches() {
   const live = store.live || { devices: {}, clients: [] },
     gw = store.doc.devices.find((d) => d.role === "gateway"),
-    on = (f) => live.clients.filter((c) => c.via && f(c.via)),
-    sum = (l) => l.reduce((a, c) => a + (c.down_bps || 0) + (c.up_bps || 0), 0),
-    by = (at) => href("devices") + "?by:at:" + encodeURIComponent(at),
-    row = (id, name, l, off = false, c = "") => ({ id, name, n: l.length, bps: sum(l), off, c, href: by(id) });
-  const own = [...new Set(on((v) => v.device === gw.name && v.ssid).map((c) => c.via.ssid))];
+    row = (id, name, l, rest) => ({
+      id,
+      name,
+      n: l.length,
+      bps: l.reduce((a, c) => a + (c.down_bps || 0) + (c.up_bps || 0), 0),
+      ...rest,
+    }),
+    at = (d) => live.clients.filter((c) => c.via && c.via.device === d.name);
   return {
     hub: { name: gw.name, href: line("box", gw.name), off: (live.devices[gw.name] || {}).reachable === false },
     rows: [
-      ...own.map((s) =>
+      ...items("networks").map((n) =>
         row(
-          s,
-          s,
-          on((v) => v.device === gw.name && v.ssid === s),
-          false,
-          color((items("wlans").find((w) => w.ssid === s) || {}).network),
+          "net " + n.name,
+          netName(n.name),
+          at(gw).filter((c) => c.network === n.name),
+          { c: color(n.name), href: href("devices") + "?by:net:" + encodeURIComponent(n.name) },
         ),
-      ),
-      row(
-        "cable",
-        tr("Cable"),
-        on((v) => v.device === gw.name && !v.ssid),
       ),
       ...store.doc.devices
         .filter((d) => d !== gw)
         .map((d) => {
           const l = live.devices[d.name] || {};
-          return row(
-            d.name,
-            d.name,
-            on((v) => v.device === d.name),
-            !!l.polled && !l.reachable,
-          );
+          return row(d.name, d.name, at(d), {
+            off: !!l.polled && !l.reachable,
+            href: href("devices") + "?by:at:" + encodeURIComponent(d.name),
+          });
         }),
     ],
   };
@@ -257,7 +257,10 @@ function Traffic({ got }) {
   }
   if (!got) return html`<div style="height:116px"></div>`;
   if (!got.down.some(Boolean)) return html`<p class="hint">Nothing counted yet.</p>`;
-  const nets = byNet(got);
+  // Those without a colour of their own stay the grey that is left open.
+  const all = byNet(got),
+    nets = all.filter(([n]) => tint(n.name) && color(n.name) !== "var(--ink)"),
+    plain = all.length - nets.length;
   return (
     html`
       <${Strip}
@@ -276,6 +279,11 @@ function Traffic({ got }) {
             <${Net} name=${n.name} />
           </a>`
         ))}
+        ${plain > 0 && (
+          html`<a href=${href("networks")}>
+            <span class="of-net" style="--c:var(--mark)">${tr`${plain} more`}</span>
+          </a>`
+        )}
       </p>
     `
   );
@@ -295,7 +303,7 @@ export function Overview() {
     html`<${Page} title="Overview" side=${html`<${Span} />`}>
       <div class="stage">
         <${Wants} />
-        <${Topo} ...${branches()} off=${!!down} />
+        <${Topo} ...${branches()} more=${href("networks")} off=${!!down} />
       </div>
       <p class="speed">
         <a href=${line("internet")}>

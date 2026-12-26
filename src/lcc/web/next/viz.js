@@ -100,8 +100,15 @@ export function Uptime({ since, until, gone, w = 150 }) {
   );
 }
 
-const cutTo = (t, px) =>
-  String(t).length * 7.6 > px ? String(t).slice(0, Math.max(3, Math.floor(px / 7.6) - 1)) + "…" : t;
+// As much of a name as fits, by how wide its letters are and not by how many it has.
+const pen = /** @type {CanvasRenderingContext2D} */ (document.createElement("canvas").getContext("2d"));
+const wide = (t) => ((pen.font = "560 14px Atkinson, system-ui, sans-serif"), pen.measureText(t).width);
+const cutTo = (t, px) => {
+  const l = [...String(t)];
+  if (wide(l.join("")) <= px) return t;
+  while (l.length > 1 && wide(l.join("") + "…") > px) l.pop();
+  return l.join("").trimEnd() + "…";
+};
 
 // One way through the network, step by step, and where it ends.
 export const Way = ({ steps, c = "var(--ink)" }) => (
@@ -157,10 +164,34 @@ export const Way = ({ steps, c = "var(--ink)" }) => (
   <//>`
 );
 
-// The site as it is plugged together. A thicker line is more traffic, a bigger
-// dot more clients. `rows`: {id, name, n, off, bps, href}, `hub` the router.
-export function Topo({ hub, rows, off, small }) {
-  const rowH = 30,
+// A site can have two networks or fifty. So many lines a picture has at most; what is
+// left over is one line together. What is broken stays, then whoever has most.
+const LINES = 8;
+export function fewer(rows, more) {
+  if (rows.length <= LINES) return rows;
+  const stay = new Set(
+      [...rows].sort((a, b) => Number(!!b.off) - Number(!!a.off) || b.n - a.n || b.bps - a.bps).slice(0, LINES - 1),
+    ),
+    rest = rows.filter((r) => !stay.has(r)),
+    sum = (k) => rest.reduce((a, r) => a + (r[k] || 0), 0);
+  return [
+    ...rows.filter((r) => stay.has(r)),
+    {
+      id: "more",
+      name: tr`${rest.length} more`,
+      n: sum("n"),
+      bps: sum("bps"),
+      off: rest.some((r) => r.off),
+      href: more,
+    },
+  ];
+}
+
+// What hangs on the router. A thicker line is more traffic, a bigger dot more
+// clients. `rows`: {id, name, n, off, bps, href}, `hub` the router, `more` where all of them are.
+export function Topo({ hub, rows: all, more, off, small }) {
+  const rows = fewer(all, more),
+    rowH = 30,
     H = Math.max(86, rows.length * rowH + 14);
   return (
     html`<${Fit} h=${H} label="The network" cls="topo" role="group">
@@ -222,42 +253,68 @@ export function Topo({ hub, rows, off, small }) {
   );
 }
 
+// The heights of a flow: everybody gets enough for a name, and what is left over is shared
+// by how much it is. So nobody is without a height, however many there are and however uneven.
+const REST = "\n",
+  LOW = 14,
+  GAP = 8,
+  SHARED = 40;
+export function flowOf(all, h) {
+  const sums = (l, k) => {
+      /** @type {Record<string, number>} */
+      const m = {};
+      l.forEach((p) => (m[p[k]] = (m[p[k]] || 0) + p[2]));
+      return Object.entries(m).sort((a, b) => Number(a[0] === REST) - Number(b[0] === REST) || b[1] - a[1]);
+    },
+    [f, t] = [0, 1].map((k) => {
+      const l = sums(all, k).map(([n]) => n);
+      return {
+        stay: new Set(l.length > LINES ? l.slice(0, LINES - 1) : l),
+        rest: l.length > LINES ? l.length - LINES + 1 : 0,
+      };
+    }),
+    to = {};
+  for (const [a, b, v] of all) {
+    const key = [f.stay.has(a) ? a : REST, t.stay.has(b) ? b : REST];
+    (to[key.join("\t")] ??= [...key, 0])[2] += v;
+  }
+  const pairs = Object.values(to),
+    sum = pairs.reduce((a, p) => a + p[2], 0) || 1,
+    side = (k) => {
+      const l = sums(pairs, k),
+        room = Math.max(h - GAP * (l.length - 1), LOW * l.length + SHARED) - LOW * l.length;
+      let y = 0;
+      /** @type {Record<string, any>} */
+      const out = {};
+      for (const [n, v] of l) {
+        const high = LOW + (v / sum) * room;
+        out[n] = { y, h: high, v, used: 0 };
+        y += high + GAP;
+      }
+      return out;
+    },
+    sides = [side(0), side(1)];
+  return {
+    pairs,
+    from: sides[0],
+    to: sides[1],
+    rest: [f.rest, t.rest],
+    h: Math.ceil(Math.max(...sides.flatMap((s) => Object.values(s).map((r) => r.y + r.h)), 0)),
+  };
+}
+
 // Who was refused on the way to where, as streams. pairs: [[from, to, times], …]
 export function Flow({
-  pairs,
+  pairs: all,
   h = 124,
   onPick,
   name = (x) => x,
   tint = /** @type {(n: string) => string} */ (() => ""),
 }) {
-  if (!pairs.length) return html`<p class="hint">Nothing was refused.</p>`;
-  const sum = pairs.reduce((a, p) => a + p[2], 0),
-    side = (k) => {
-      const m = {};
-      pairs.forEach((p) => (m[p[k]] = (m[p[k]] || 0) + p[2]));
-      const l = Object.entries(m).sort((a, b) => b[1] - a[1]),
-        gap = 8,
-        room = h - gap * (l.length - 1),
-        min = 14,
-        big = l.filter(([, v]) => (v / sum) * room > min),
-        left = room - min * (l.length - big.length),
-        all = big.reduce((a, [, v]) => a + v, 0) || 1;
-      let y = 0;
-      /** @type {Record<string, any>} */
-      const out = {};
-      for (const [n, v] of l) {
-        const t = (v / sum) * room > min ? (v / all) * left : min;
-        out[n] = { y, h: t, v, used: 0 };
-        y += t + gap;
-      }
-      return [out, y - gap];
-    };
-  /** @type {any} */
-  const [from, h1] = side(0);
-  /** @type {any} */
-  const [to, h2] = side(1);
-  const H = Math.ceil(Math.max(h1, h2, 30)),
-    press = (f, t) => (onPick ? { onClick: () => onPick(f, t) } : {});
+  if (!all.length) return html`<p class="hint">Nothing was refused.</p>`;
+  const { pairs, from, to, rest, h: H } = flowOf(all, h),
+    called = (n, k) => (n === REST ? tr`${rest[k]} more` : name(n)),
+    press = (f, t) => (onPick && f !== REST && t !== REST ? { onClick: () => onPick(f, t) } : {});
   return (
     html`<${Fit} h=${H} label="Who was refused on the way to where" cls="flow">
       ${(W) => {
@@ -287,7 +344,7 @@ export function Flow({
                   d=${`M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2},${y2} L${x2},${y2 + d2} C${mid},${y2 + d2} ${mid},${y1 + d1} ${x1},${y1 + d1}Z`}
                 >
                   <title>
-                    ${name(f)} to ${name(t)}: ${v.toLocaleString(loc)} refused
+                    ${called(f, 0)} to ${called(t, 1)}: ${v.toLocaleString(loc)} refused
                   </title>
                 </path>`
               );
@@ -309,7 +366,7 @@ export function Flow({
                     class="v-c"
                   />
                   <text x=${tx} y=${r.y + r.h / 2 + 5} text-anchor=${end}>
-                    ${cutTo(name(n), 76)}
+                    ${cutTo(called(n, k), 76)}
                   </text>
                 </g>`
               )),

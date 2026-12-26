@@ -53,6 +53,19 @@ export const limitWords = (ref) => {
   );
 };
 
+// "90", "1:30", "2 h" or "3 days" as minutes.
+export const typedTime = (min, max) => [
+  tr("90 min, 2 h or 3 days"),
+  (v) => {
+    const c = v.match(/^(\d+):([0-5]\d)$/),
+      m = v.match(/^(\d+(?:[.,]\d+)?)\s*(?:(m|min|minutes?|minuten?)|(h|hours?|std|stunden?)|(d|days?|tage?n?))?\.?$/i),
+      n = c ? +c[1] * 60 + +c[2] : m ? Math.round(+m[1].replace(",", ".") * (m[3] ? 60 : m[4] ? 1440 : 1)) : NaN;
+    if (!(n >= min && n <= max))
+      throw new Error(tr`A time like 90 min, 2 h or 3 days, from ${span(min)} to ${span(max)}.`);
+    return n;
+  },
+];
+
 const TIMES = [30, 60, 90, 120, 180, 240, 360].map((m) => [m, span(m)]);
 
 export function Limits({ who: ref, together }) {
@@ -103,6 +116,7 @@ export function Limits({ who: ref, together }) {
           ...TIMES,
           ...(x.minutes && !TIMES.some(([m]) => m === x.minutes) ? [[x.minutes, span(x.minutes)]] : []),
         ]}
+        other=${typedTime(1, 1439)}
         onSave=${(v) => setLimit(ref, { minutes: v })}
         hint=${tr`${together ? tr("For all of them together. ") : ""}Counts while the internet is in use, starts again at midnight.`}
       />

@@ -17,7 +17,7 @@ import {
   useSaver,
   useState,
 } from "./base.js";
-import { span } from "./limits.js";
+import { span, typedTime } from "./limits.js";
 import { copy } from "./route.js";
 import { endWords } from "./logins.js";
 import { tr } from "./lang.js";
@@ -25,6 +25,7 @@ import { tr } from "./lang.js";
 const DAY = 1440;
 const lasts = (m) => (m % DAY ? span(m) : `${m / DAY} ${m === DAY ? "day" : tr("days")}`);
 const RUNS = [60, 180, 360, DAY, 2 * DAY, 3 * DAY, 7 * DAY, 14 * DAY, 30 * DAY].map((m) => [m, lasts(m)]);
+const typedHours = [typedTime(60, 43200)[0], (v) => Math.round(typedTime(60, 43200)[1](v) / 60)];
 const HOURS = [1, 4, 12, 24, 72, 168, 720].map((h) => [h, lasts(h * 60)]);
 
 const kind = (n) => (!n.welcome ? "off" : n.welcome.vouchers ? "vouchers" : "terms");
@@ -68,7 +69,8 @@ function Make({ n, onMade }) {
       <${Pick}
         label="Runs for"
         value=${v.minutes}
-        options=${RUNS}
+        options=${RUNS.some(([m]) => m === v.minutes) ? RUNS : [...RUNS, [v.minutes, lasts(v.minutes)]]}
+        other=${typedTime(10, 525600)}
         onSave=${(minutes) => setV({ ...v, minutes })}
         hint="Counted from its first use."
       />
@@ -192,7 +194,13 @@ export function Welcome({ n }) {
           />
           <${Text} w=${w} onSave=${(text) => set({ text })} />
           ${!w.vouchers && (
-            html`<${Pick} label="Accepted for" value=${w.hours || 24} options=${HOURS} onSave=${(hours) => set({ hours })} />`
+            html`<${Pick}
+              label="Accepted for"
+              value=${w.hours || 24}
+              options=${HOURS.some(([h]) => h === (w.hours || 24)) ? HOURS : [...HOURS, [w.hours, lasts(w.hours * 60)]]}
+              other=${typedHours}
+              onSave=${(hours) => set({ hours })}
+            />`
           )}
         `
       )}

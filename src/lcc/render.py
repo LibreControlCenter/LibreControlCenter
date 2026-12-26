@@ -155,6 +155,17 @@ def _fw_rules(site: Site, r) -> list[tuple[str, dict]]:
     return [(r.id if v == 4 else f"{r.id}_V6", o | {"family": f"ipv{v}", "ipset": name % v}) for v in _versions(r)]
 
 
+def _leaves(c: Ctx, o: dict) -> dict:
+    """fw4 writes the line of a rule before it looks where the packet is going, and only refuses
+    after that. Without the device it would say so of everything that passes the rule."""
+    if str(o.get("log") or "0") == "0" or not o.get("src") or {"device", "direction"} & set(o):
+        return {}
+    to = next((f"br-lan.{n.vlan}" for n in c.site.networks if n.name == o.get("dest")), None)
+    if o.get("dest") == "wan" and len(ways := [*c.dev.ways, *ways_out(c.site)]) == 1:
+        to = ways[0]
+    return {"device": to, "direction": "out"} if to else {}
+
+
 def _versions(r) -> list[int]:
     """Also what the addresses in it are: clients are known by their IPv4 address."""
     said = [str(x) for k in ("src_ip", "dest_ip", "src_dip") if (v := r.options.get(k)) for x in (v if isinstance(v, list) else [v])]
@@ -1180,7 +1191,7 @@ def firewall(c: Ctx) -> list[dict]:
         if not _names_nobody(site, r):
             # By name: the zone alone would not say which rule it was.
             own = {"log": f"{r.id}: ", "log_limit": LIMIT} if log and r.options.get("target") in ("DROP", "REJECT") and "log" not in r.options else {}
-            out += [{"type": "rule", "name": ident, "options": o | own} for ident, o in _fw_rules(site, r)]
+            out += [{"type": "rule", "name": ident, "options": o | own | _leaves(c, o | own)} for ident, o in _fw_rules(site, r)]
     out += _dns_redirects(site)
     for r in site.firewall.redirects:
         if not _names_nobody(site, r):

@@ -21,6 +21,18 @@ def key(tmp_path):
     return f
 
 
+def test_a_site_can_be_anywhere(tmp_path, key):
+    """There were thirteen time zones to pick from, and whoever said no country got Germany's channels."""
+    root = tmp_path / "sites"
+    root.mkdir()
+    with TestClient(create_app(Config(root, monitor_interval=0, ssh=Ssh(str(key))))) as api:
+        zones = api.get("/api/zones").json()
+        assert zones["Europe/Berlin"] == NEW["timezone"] and zones["America/Sao_Paulo"] == "<-03>3" and zones["UTC"] == "UTC" and len(zones) > 300
+        r = api.post("/api/sites", json={k: v for k, v in NEW.items() if k != "country"})
+        assert r.status_code >= 400 and "a Wi-Fi needs the country it is in" in r.text
+        assert api.post("/api/sites", json={k: v for k, v in NEW.items() if k not in ("country", "ssid")}).status_code == 201
+
+
 def log(root):
     return subprocess.run(["git", "-C", str(root), "log", "--format=%an %s"], capture_output=True, text=True).stdout.splitlines()
 
@@ -83,7 +95,7 @@ def test_what_the_router_says_about_itself(monkeypatch, tmp_path, key):
 
 def test_on_the_command_line(tmp_path, key, monkeypatch, capsys):
     import io
-    args = ["new", str(tmp_path / "sites"), "office", "--ssh-key", str(key), "--wifi", "Office", "--zone", "Europe/Berlin", "--password-stdin"]
+    args = ["new", str(tmp_path / "sites"), "office", "--ssh-key", str(key), "--wifi", "Office", "--country", "DE", "--zone", "Europe/Berlin", "--password-stdin"]
     monkeypatch.setattr("sys.stdin", io.StringIO("correct horse\n"))
     assert main(args) == 0
     out = capsys.readouterr().out
