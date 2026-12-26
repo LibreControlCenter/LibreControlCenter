@@ -10,11 +10,29 @@ import json
 import os
 import threading
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 DAY = 86400
 AGAIN = 3600                               # after one that failed
+
+
+class _Closed(urllib.request.HTTPRedirectHandler):
+    """Whoever begins with https stays with it: what is sent on to an address without
+    encryption could be changed on the way, and it ends up on a router."""
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        if req.type == "https" and not newurl.lower().startswith("https://"):
+            raise urllib.error.URLError("it sends us on to an address without encryption")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def opened(url: str, seconds: float) -> Any:
+    """An answer to read from. Raises what urllib does."""
+    if not url.lower().startswith(("https://", "http://")):
+        raise ValueError("not a web address")
+    return urllib.request.build_opener(_Closed).open(urllib.request.Request(url, headers={"User-Agent": "LibreControlCenter"}), timeout=seconds)
 
 
 class Daily:

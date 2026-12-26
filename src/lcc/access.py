@@ -425,7 +425,7 @@ class Accounts:
         return [{"name": n, "rights": json.loads(r), "password": bool(p), "made": m, "factor": bool(f) and json.loads(f)["on"], "company": bool(c), "seen": s, "passkeys": k}
                 for n, p, r, m, f, c, s, k in self._all("select name, password, rights, made, factor, company, seen, (select count(*) from passkeys where user = name) from users order by name")]
 
-    def put(self, name: str, rights: dict[str, str] | None = None, password: str | None = None) -> bool:
+    def put(self, name: str, rights: dict[str, str] | None = None, password: str | None = None, own: bool = False) -> bool:
         """Makes or changes one. Returns True if it is new. Without a password
         it only comes in through Home Assistant, under the same name."""
         if not NAME.fullmatch(name) or not name.isprintable():
@@ -451,6 +451,11 @@ class Accounts:
             if packed:
                 self._do("update users set password = ? where name = ?", packed, name)
                 self._do("delete from sessions where user = ? and kind = 'login'", name)
+                if not own:
+                    # Somebody else gives it a new one because the old one is lost or in
+                    # other hands: then nothing that was made with it may go on.
+                    self._do("delete from sessions where user = ?", name)
+                    self._do("delete from passkeys where user = ?", name)
             return False
 
     def drop(self, name: str) -> None:
@@ -917,7 +922,7 @@ def add(app: FastAPI, ctl: Any) -> None:
         good(new)
         who = str(request.state.user)
         acc.right(who, old, address(request))
-        acc.put(who, password=new)
+        acc.put(who, password=new, own=True)
         return {k: v for k, v in acc._session(who, "login", "", int(time.time()) + LONGEST).items() if k != "id"}
 
     @app.post("/api/me/factor")

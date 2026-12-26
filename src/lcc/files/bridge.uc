@@ -269,7 +269,7 @@ function nft_counter(chain, comment) {
 }
 
 function last_drop(prefix) {
-	let p = fs.popen(`logread -l 200 -e '${prefix}' 2>/dev/null | tail -n 1`, 'r');
+	let p = fs.popen(`logread -l 200 -e '${replace(prefix, "'", "'\\''")}' 2>/dev/null | tail -n 1`, 'r');
 	let line = p ? p.read('all') : '';
 	if (p)
 		p.close();

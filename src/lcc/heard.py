@@ -8,7 +8,7 @@ What is not becomes nothing, or its entry goes if it is about nothing else;
 the rest of the answer stays. An answer without any sense is no answer.
 
 Only what every device says is held against this. The rest is asked of the
-router alone, and that one is the network.
+router alone, and that one is the network; from any other it goes.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from .model import MAC
 
 FACE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:@+-]{0,31}\Z")        # what a network device can be called
 MOST = 1e18
+LONG, MANY = 1000, 20_000                      # characters of a text, entries of a list
 
 
 class Nonsense(ValueError):
@@ -66,7 +67,7 @@ def whole(x: Any) -> int:
 def words(x: Any) -> str:
     if not isinstance(x, str):
         raise Nonsense
-    return x
+    return x[:LONG]
 
 
 def maybe(shape: Shape, instead: Any = None) -> Shape:
@@ -85,7 +86,7 @@ def each(shape: Shape) -> Shape:
         if not isinstance(x, list):
             raise Nonsense
         out = []
-        for e in x:
+        for e in x[:MANY]:
             try:
                 out.append(shape(e))
             except Nonsense:
@@ -100,7 +101,7 @@ def under(key: Shape, shape: Shape) -> Shape:
         if not isinstance(x, dict):
             raise Nonsense
         out = {}
-        for k, e in x.items():
+        for k, e in [*x.items()][:MANY]:
             try:
                 out[key(k)] = shape(e)
             except Nonsense:
@@ -130,6 +131,11 @@ def row(*shapes: Shape) -> Shape:
     return fit
 
 
+def let_in(stations: Any) -> list:
+    """Whoever only knocks at a Wi-Fi is not in it, whatever name it gives."""
+    return [x for x in each(one(mac=mac, signal=_n, rx=_n, tx=_n, connected=_n, key=_s, user=_s, vlan=_n))(stations) if x.get("authorized") is not False]
+
+
 _n, _s, _mac = maybe(number), maybe(words), maybe(mac)
 _space = maybe(one(total=_n, available=_n, free=_n), {})
 
@@ -141,18 +147,20 @@ SAID: dict[str, Shape] = {
     "netdevs": maybe(under(face, one(mac=_mac, rx=_n, tx=_n, speed=_n)), {}),
     "fdb": maybe(under(face, each(one(mac=mac, port=maybe(face), age=number))), {}),
     "wifi": maybe(each(one(iface=maybe(face), ssid=_s, band=_s, bssid=_mac, freq=_n, channel=_n,
-                           stations=maybe(each(one(mac=mac, signal=_n, rx=_n, tx=_n, connected=_n, key=_s, user=_s, vlan=_n)), []))), []),
+                           stations=maybe(let_in, []))), []),
     "doors": maybe(under(face, one(mac=_mac, user=_s, vlan=_n)), {}),
     "mesh": maybe(each(one(mac=mac, signal=_n, quiet=_n)), []),
     "interfaces": maybe(under(words, one(device=maybe(face), uptime=_n, ipv4=maybe(each(words), []))), {}),
     "leases": maybe(each(one(expires=_n, mac=mac, ip=ip, name=_s)), []),
     "neighbours": maybe(each(one(mac=mac, ip=ip, device=maybe(face))), []),
     "apart": maybe(one(macs=maybe(under(mac, number), {}), ports=maybe(under(face, bool), {})), {}),
-    "standing": _n, "credentials": _s, "asker": maybe(ip),
+    "standing": _n, "credentials": _s, "asker": maybe(ip), "not_apart": maybe(each(face)),
 }
+# What only the router is asked for, and what the monitor itself writes into.
+ROUTER: dict[str, Shape] = {"intrusion": maybe(one()), "sets": maybe(under(words, words)), "apps": maybe(under(words, words))}
 
 
-def checked(snap: Any) -> dict:
+def checked(snap: Any, router: bool = True) -> dict:
     """The answer of `monitor.uc`, without what cannot be."""
     try:
         if not isinstance(snap, dict):
@@ -160,4 +168,5 @@ def checked(snap: Any) -> dict:
         number(snap.get("time"))
     except Nonsense:
         raise RuntimeError("its answer makes no sense") from None
-    return snap | {k: shape(snap[k]) for k, shape in SAID.items() if k in snap}
+    rest = snap if router else {"time": snap["time"]}
+    return rest | {k: shape(snap[k]) for k, shape in (SAID | ROUTER if router else SAID).items() if k in snap}

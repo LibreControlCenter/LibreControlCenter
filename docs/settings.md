@@ -658,6 +658,7 @@ ha-openwrt a read-only rpcd login, and lets HA block clients.
 |---|---|---|---|
 | `client` | text | must | the HA host, a client name |
 | `mqtt_port` | number | `1883` |  |
+| `mqtt_tls` | text |  | Encrypted, and only to the broker whose certificate has this name. The port is usually 8883 then. The certificate has to come from an authority that browsers know. |
 | `mqtt_user` | text | must |  |
 | `mqtt_password` | text | must |  |
 | `topic_prefix` | text | must | of everything it says over MQTT |

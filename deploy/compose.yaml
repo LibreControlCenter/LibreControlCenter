@@ -3,7 +3,7 @@ services:
   lcc:
     build: {context: .., dockerfile: deploy/Dockerfile}
     command: ["start", "/data", "--name", "lcc.example.com", "--backup-to", "/backups"]
-    ports: ["8740:8740"]
+    ports: ["8740:8740"]      # on every address of this machine; on one of them alone: "192.168.1.5:8740:8740"
     volumes:
       - lcc:/data
       - backups:/backups      # best a folder of another machine

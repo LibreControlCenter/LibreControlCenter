@@ -49,7 +49,7 @@ def lasts(minutes: int) -> str:
 
 def add(app: FastAPI, ctl: Any) -> None:
     @app.post("/api/sites/{site}/who")
-    def who(site: str, request: Request, do: str = Body(...), macs: list[str] = Body(...),
+    def who(site: str, request: Request, do: str = Body(...), macs: list[str] = Body(..., max_length=200),
             minutes: int = Body(0, ge=0, le=43200), name: str | None = Body(None, max_length=60)) -> dict:
         s = ctl.running(site)
         macs = [m.lower() for m in macs]

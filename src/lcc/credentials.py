@@ -333,13 +333,27 @@ def pack(store: Any) -> dict:
     return {"list": store.credentials(), "revoked": store.revoked(), "notes": {k: v for k in NOTES if (v := store.note(k))}}
 
 
+def _sound(c: Any) -> bool:
+    """One that could have been made here. What it says ends up as lines on the router."""
+    try:
+        return (c["kind"] in KINDS and bool(re.fullmatch(r"[a-z][0-9a-f]{1,32}", c["id"])) and bool((NAME if c["kind"] == "password" else USER).match(c["name"])) and c["name"] != "DEFAULT"
+                and (c["key"] == "" if c["kind"] == "certificate" else bool(PASSWORD.match(c["key"]))) and bool(re.fullmatch(r"[a-z0-9_]{0,64}", c["wlan"]))
+                and bool(re.fullmatch(r"[0-9a-f]{0,64}", c["serial"])) and all(type(c[k]) is int and c[k] >= 0 for k in ("vlan", "until", "made", "seen"))
+                and all(re.fullmatch(r"[\w. -]{0,64}", c.get(k) or "") for k in ("network", "client")))
+    except (KeyError, TypeError, AttributeError):
+        return False
+
+
 def unpack(store: Any, got: dict | None) -> bool:
     """Only into a controller that has none: a backup must not bring back
     what was revoked since."""
     if not got or store.credentials() or store.note("ca_cert"):
         return False
-    for k, v in got["notes"].items():
-        store.note(k, v)
+    if not all(_sound(c) for c in got["list"]) or not all(re.fullmatch(r"[0-9a-f]{1,64}", s) for s, _ in got["revoked"]):
+        raise ValueError("the logins in this backup are not as this program writes them. Nothing was restored")
+    for k in NOTES:
+        if v := got["notes"].get(k):
+            store.note(k, str(v))
     for serial, at in got["revoked"]:
         store.revoke(serial, at)
     for c in got["list"]:

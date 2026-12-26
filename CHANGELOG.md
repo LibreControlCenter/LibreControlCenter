@@ -13,7 +13,8 @@ people can push to your git server.
 Before you update: the add-on's `api_token` is for everyday things from now on, and for saying
 that a finding is fine; a program that does more with it needs `api_token_role: everything`.
 Without accounts the add-on needs Home Assistant's Supervisor from 2026.10.4
-on. And if you run `lcc serve` without accounts behind a proxy, make an account or use
+on. An account whose password an administrator sets anew has to make its tokens and passkeys
+again. And if you run `lcc serve` without accounts behind a proxy, make an account or use
 `--token-file` first: under any name but `localhost` it is closed otherwise.
 
 - An access point in other hands could run commands as root on the router. The controller took
@@ -40,6 +41,28 @@ on. And if you run `lcc serve` without accounts behind a proxy, make an account 
 - `--token-role` says what the token of `--token-file` may do.
 - What is wrong in a site file is said without the value, which may be a password: it could
   stand in the log. And a new `secrets.yml` is closed to others from its first moment.
+- In a Wi-Fi with user names, a device that only claimed a name at the login, without the
+  password, counted as signed in until it was turned away, and a firewall rule for that user
+  let it through. A name with line breaks in it could also pass as another device, or give a
+  device the address and the rules of another client. Only who was let in counts now.
+- An access point says only what an access point can know. It could speak for the router
+  before, about attacks, lists and names, and stop the controller from looking at the site.
+- When the controller cannot look at the devices of a site three times in a row, that is told.
+- Many attacks from outside in an hour no longer use up the alerts about your own devices.
+- No setting takes line breaks or control characters any more, and what becomes part of a
+  command or of a line on the device is checked for its form. A site with such a value is
+  refused, with the name of the setting.
+- A list or a package that is fetched over https is refused if the server leads on to an
+  address without encryption.
+- `mqtt_tls` in `integrations.homeassistant`: the router talks to the broker over TLS and
+  checks its certificate. It needs `mosquitto-client-ssl`, which is put in place of the other.
+- A password that somebody else sets for an account also ends its tokens and passkeys.
+- The logins in a backup are checked before they are restored, and a repository in a backup
+  brings no settings of git along.
+- The monthly report runs no scripts, whatever stands in it. Accounts that may only look no
+  longer get the findings by way of the API.
+- A link with a token in it no longer replaces the login of whoever opens it.
+- What the images are built from is fixed by its checksums.
 
 ## 0.8.0 (2026-12-26)
 

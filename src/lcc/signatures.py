@@ -19,12 +19,11 @@ import re
 import tarfile
 import threading
 import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import IO, Any, Callable, Iterable
 
 from . import transport
-from .fetched import Daily
+from .fetched import Daily, opened
 from .model import Site
 
 URL = "https://www.snort.org/rules/Talos_LightSPD.tar.gz?oinkcode="
@@ -132,7 +131,7 @@ def pick(rules: list[tuple[Version, str]], snort: Version) -> list[str]:
 def fetch(key: str, seconds: float = 60) -> list[tuple[Version, str]]:
     """The key stands in the address, so nothing of that may get into a message."""
     try:
-        with urllib.request.urlopen(urllib.request.Request(URL + key, headers={"User-Agent": "LibreControlCenter"}), timeout=seconds) as r:
+        with opened(URL + key, seconds) as r:
             return read(r)
     except urllib.error.HTTPError as e:
         why = "snort.org does not take the key" if e.code in (401, 403, 404, 422) else "snort.org says: later" if e.code == 429 else f"snort.org answers {e.code}"

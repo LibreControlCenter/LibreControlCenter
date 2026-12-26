@@ -30,7 +30,7 @@ of() {
     code) not='(src/lcc/web|addon|deploy|docs|tools|tests)/|CHANGELOG' ;;      # what the routers get to see
     *) echo "no such part: $1" >&2; return 2 ;;
   esac
-  { git ls-tree -r HEAD -- src addon deploy docs examples tests tools pyproject.toml README.md LICENSE CHANGELOG.md requirements.txt requirements.yml | grep -vP "\t($not)"
+  { git ls-tree -r HEAD -- src addon deploy docs examples tests tools pyproject.toml README.md LICENSE CHANGELOG.md requirements.txt requirements-build.txt requirements.yml | grep -vP "\t($not)"
     [ "$1" = code ] || git ls-tree HEAD -- tests/conftest.py tools/gate.sh; } | sha256sum | cut -c1-16
 }
 store=${XDG_STATE_HOME:-$HOME/.local/state}/lcc-gate

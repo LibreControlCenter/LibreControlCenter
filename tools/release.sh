@@ -25,7 +25,7 @@ rm -rf "$out"
 mkdir -p "$out"
 SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) uv build -q --out-dir "$out" .
 rm -f "$out/.gitignore"
-cp requirements.txt requirements.yml "$out/"
+cp requirements.txt requirements-build.txt requirements.yml "$out/"
 cp "$images" "$out/images.txt"
 apk=$(mktemp)
 trap 'rm -f "$apk"' EXIT

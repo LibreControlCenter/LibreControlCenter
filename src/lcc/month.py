@@ -70,7 +70,7 @@ def paper(site: Site, store: Store, month: str, now: float) -> str:
     name = escape(getattr(site, "title", None) or site.name)
     looks = [d for d, on in (("known attacks", site.intrusion.mode != "off"), ("addresses on blocklists", site.threat_blocking.enabled), ("dangerous names", site.detection.names),
                              ("connections", site.detection.connections), ("decoys", bool(site.detection.decoys)), ("refused connections", site.firewall.log)) if on]
-    return f"""<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>{name}: findings in {month}</title><style>{STYLE}</style>
+    return f"""<!doctype html><html lang=en><meta charset=utf-8><meta http-equiv=Content-Security-Policy content="default-src 'none'; style-src 'unsafe-inline'"><meta name=viewport content="width=device-width,initial-scale=1"><title>{name}: findings in {month}</title><style>{STYLE}</style>
 <h1>{name}: findings in {month}</h1><p>As of {time.strftime('%Y-%m-%d %H:%M', time.localtime(now))}{', the month is not over yet' if now < until else ''}. Names and addresses of devices are in here.</p>{gone}
 <p>{len(all_of)} in all: {count(severity='sure')} sure, {count(severity='likely')} likely, {count(severity='look')} worth a look. {count(state='open')} still open.</p>
 <h2>What was found</h2>{_table(["How sure", "Who", "What", "First seen", "Times", "Now"], rows, "Nothing.")}
@@ -102,9 +102,11 @@ def add(app: FastAPI, ctl: Any) -> None:
 
     @app.get("/api/findings")
     def at_several(request: Request, days: int = 30) -> dict:
-        """What is open at more than one of the sites that somebody may see."""
+        """What is open at more than one of the sites whose findings somebody may see."""
         since, got = int(time.time()) - max(1, min(days, 400)) * 86400, {}
         for n in access.sites_of(request.state.user, ctl.site_names()):
+            if not request.state.user.may(n, "everyday"):          # as for the findings of one site
+                continue
             try:
                 s = ctl.running(n)
             except Exception:  # noqa: BLE001 - a broken site must not hide the others

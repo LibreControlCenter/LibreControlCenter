@@ -2855,6 +2855,20 @@ def test_a_rule_for_one_who_dials_in(home):
     assert reaches(None) == [False, False]
 
 
+# Somebody without a login, who tries again and again.
+KNOCKS = r"""PHY=$(for p in /sys/class/ieee80211/*; do readlink "$p/device" | grep -q 'hwsim2$' && echo "${p##*/}"; done)
+ip netns list | grep -q '^c' || { ip netns add c; iw phy "$PHY" set netns name c; }
+[ -n "$PHY" ] || PHY=$(ip netns exec c iw phy | sed -n 's/^Wiphy //p' | head -1)
+in_c() { ip netns exec c "$@"; }
+in_c iw dev w9 del 2>/dev/null
+in_c iw phy "$PHY" interface add w9 type managed
+in_c ip link set w9 address @MAC@; in_c ip link set w9 up
+printf 'network={\n\tssid="Demo-Office"\n\tscan_ssid=1\n\tkey_mgmt=WPA-EAP WPA-EAP-SHA256\n\tieee80211w=1\n\teap=PEAP\n\tphase2="auth=MSCHAPV2"\n\tca_cert="/tmp/lab.ca"\n\tanonymous_identity=@SAYS@\n\tidentity="nobody"\n\tpassword="not-the-password"\n}\n' > /tmp/k.conf
+ip netns exec c wpa_supplicant -i w9 -c /tmp/k.conf > /tmp/k.log 2>&1 < /dev/null &
+echo $! > /tmp/k.pid
+"""
+
+
 # Somebody with a user name joins and stays, with an address of his own choice.
 SIGNS_IN = r"""PHY=$(for p in /sys/class/ieee80211/*; do readlink "$p/device" | grep -q 'hwsim2$' && echo "${p##*/}"; done)
 ip netns list | grep -q '^c' || { ip netns add c; iw phy "$PHY" set netns name c; }
@@ -2898,6 +2912,22 @@ def test_a_rule_for_a_user(home):
         while not what() and time.time() < end:
             time.sleep(2)
         return what()
+    # Somebody without a password, who calls himself Anna and with line breaks in the name
+    # makes up a second device as well: as long as he knocks he is nobody.
+    made = "x\n02:00:00:00:00:d0\nflags=[AUTHORIZED]\ndot1xAuthSessionUserName=anna\nkeyid=" + ids["anna"]
+    for says, mac in (('"anna"', "02:00:00:00:00:c0"), (made.encode().hex(), "02:00:00:00:00:c1")):
+        r.ssh(KNOCKS.replace("@SAYS@", says).replace("@MAC@", mac))
+        heard, polls = False, 0
+        for _ in range(25):
+            here = r.ssh("for i in /var/run/hostapd/*; do [ ${i##*/} = global ] || hostapd_cli -p /var/run/hostapd -i ${i##*/} all_sta; done", check=False)
+            heard |= "dot1xAuthSessionUserName=anna" in here
+            live = [c for c in home.api("GET", "/live")["clients"] if c["mac"] in (mac, "02:00:00:00:00:d0")]
+            polls += 1
+            assert not [c for c in live if c.get("login")], live
+            assert not re.search("02:00:00:00:00:(c0|c1|d0)", r.ssh("nft list set inet fw4 who_hers; cat /var/run/lcc-moves 2>/dev/null", check=False))
+            time.sleep(1)
+        assert heard and polls == 25, r.ssh("tail -20 /tmp/k.log", check=False)       # else this has tried nothing
+        r.ssh("kill $(cat /tmp/k.pid); sleep 1; ip netns exec c iw dev w9 del", check=False)
     comes("ben", "anna", "02:00:00:00:00:b0")
     assert soon(lambda: any(c["mac"] == "02:00:00:00:00:b0" and (c.get("login") or {}).get("name") == "ben" for c in home.api("GET", "/live")["clients"])), there()
     time.sleep(12)

@@ -203,7 +203,7 @@ def test_the_older_version_goes_on_where_this_one_stopped(tmp_path, v043, capsys
     assert "True" in run(v043, login, str(data / "accounts.db"))
     assert "since the update" in run(v043, "import sys\nfrom pathlib import Path\nfrom lcc.store import Store\nprint(Store(Path(sys.argv[1])).db.execute('select text from events').fetchall())", str(data / "home.db"))
     # How it was is beside it, and this version takes it up again.
-    assert sqlite3.connect(data / "accounts.db.v2").execute("select factor from users where name = 'ben'").fetchone() == ("x",)
+    assert sqlite3.connect(data / f"accounts.db.v{len(ACCOUNTS)}").execute("select factor from users where name = 'ben'").fetchone() == ("x",)
     assert Accounts(data / "accounts.db").login("ben", "another long password", "192.0.2.1")
 
 
