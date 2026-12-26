@@ -35,6 +35,7 @@ ELSEWHERE = {
     "Exit.private_key": "comes with the provider's file",
     "Links.private_key": "made by the controller, never shown",
     "Counter.topic": "named after its rule",
+    "HomeAssistant.mqtt_tls": "in the site file only, for now",
 }
 
 

@@ -683,7 +683,10 @@ export const WRONG = [
   ["a password has at least 8 characters", "ein Passwort hat mindestens 8 Zeichen"],
   ["the password for a backup has at least 8 characters", "das Passwort für eine Sicherung hat mindestens 8 Zeichen"],
   ["this is not a backup of LibreControlCenter", "das ist keine Sicherung von LibreControlCenter"],
-  ["the logins in this backup are not as this program writes them. Nothing was restored", "die Anmeldungen in dieser Sicherung sind nicht so, wie dieses Programm sie schreibt. Nichts wurde zurückgespielt"],
+  [
+    "the logins in this backup are not as this program writes them. Nothing was restored",
+    "die Anmeldungen in dieser Sicherung sind nicht so, wie dieses Programm sie schreibt. Nichts wurde zurückgespielt",
+  ],
   ["this file does not open with that password", "diese Datei öffnet sich nicht mit dem Passwort"],
   ["there is no address to send to yet", "es gibt noch keine Adresse, an die gesendet wird"],
   ["{0} has no state {1}", "{0} hat keinen Stand {1}"],

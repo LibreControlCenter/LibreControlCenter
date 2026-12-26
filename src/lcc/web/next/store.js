@@ -23,6 +23,7 @@ const BASE = new URL("../api/", new URL(".", location.href));
 // Whoever is in already stays who they are, as long as that is good: a link from
 // somebody else must not make them work under another name without noticing.
 const given = location.hash.match(/^#t=([^/]+)/);
+/** @type {string | null} */
 let spare = null;
 
 if (given) {
