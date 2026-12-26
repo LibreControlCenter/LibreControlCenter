@@ -612,9 +612,14 @@ class Controller:
             job.error = "; ".join(f"{n}: {e}" for n, e in r.errors.items())
         done = [n for n in job.devices if n not in r.errors]
         if not check:
+            gw = site.gateway.name
+            ran = state.runs(d).get(gw) if commit and gw in done else None
+            was = state.doc_at(d, ran) if ran else None                # before it is marked
             if commit and done:
                 self.mark_applied(d, done, commit)
             self.noted(job.site, site, r.plans, job.error, user)
+            if was:
+                job.log += people.fetch_again(self, job.site, was, site)
             drift.forget(self, job.site, list(r.errors))
             drift.settle(self, job.site, site, done)
             if done:

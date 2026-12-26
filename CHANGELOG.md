@@ -11,8 +11,9 @@ Wi-Fi restarts for them.
 
 - The firewall log said that something was refused although it had gone through. A rule that
   keeps one network out of another and writes that down wrote a line for everything that
-  passed it on its way to somewhere else. Now it only writes what it refuses, and lines from
-  before are left out where they are about something else.
+  passed it on its way to somewhere else. Now it only writes what it refuses, and until
+  the changes are applied the wrong lines are left out. Those already in the log stay until
+  they are too old.
 - The picture on the overview shows the networks with how many are in them, and every access
   point. Before it showed the Wi-Fi names and "Cable".
 - The pictures of what goes where fit any number of networks with names of any length. With
@@ -24,6 +25,9 @@ Wi-Fi restarts for them.
 - Time limits, lease times, sending power, and how long vouchers and the page for guests count
   take any value. "Another…" is at the end of what is offered.
 - All channels and widths there are can be picked, also in the 6 GHz band above channel 93.
+- After a network got another address, everybody on its Wi-Fi is made to join again, so they have
+  an address that works at once. Before they were without internet until their lease ran out.
+  Devices on a cable are named in the log, they have to be unplugged for a moment.
 - Lists on the overview and of packages say when there is more than they show.
 
 ## 0.8.1 (2026-12-26)

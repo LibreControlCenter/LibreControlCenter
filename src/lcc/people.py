@@ -8,6 +8,7 @@ device. A pause runs out by itself and is nobody's setting.
 
 from __future__ import annotations
 
+import ipaddress
 import shlex
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -85,6 +86,36 @@ def add(app: FastAPI, ctl: Any) -> None:
                  "kick": "was thrown out of the Wi-Fi", "allow": "is let in"}[do]
         ctl.store(site).event("applied", f"{name} {words}", "info", macs[0], user=user)
         return {"now": not failed, "failed": failed, "words": f"{name} {words}"}
+
+
+def readdressed(was: Any, site: Site) -> set[str]:
+    """The networks whose own address is another one than in `was`, an older site.yml.
+    One that only got another name is known by its VLAN."""
+    old = [(n.get("name"), n.get("vlan"), str(n.get("address"))) for n in (was or {}).get("networks") or []]
+    out = set()
+    for n in site.networks:
+        had = next((a for name, _, a in old if name == n.name), None) or next((a for _, vlan, a in old if vlan == n.vlan), None)
+        if had and ipaddress.ip_interface(had) != n.address:
+            out.add(n.name)
+    return out
+
+
+def fetch_again(ctl: Any, name: str, was: Any, site: Site) -> str:
+    """After a network got another address: whoever is in it keeps the old one until its
+    lease runs out, and reaches nothing with it. On the Wi-Fi they are sent away for a
+    moment, and ask anew when they come back. One on a cable cannot be told: it is named."""
+    nets = readdressed(was, site)
+    if not nets:
+        return ""
+    there = [c for c in ctl.monitor.live(name, site)["clients"] if c.get("network") in nets]
+    air = [c["mac"] for c in there if "ssid" in (c.get("via") or {})]
+    known = {m: c.title or c.name for c in site.clients for m in site.macs_of(c)}
+    wired = sorted({known.get(c["mac"]) or c.get("hostname") or c["mac"] for c in there if c["mac"] not in air})
+    failed = run(ctl, site, [(d.name, kick_command(air, 0)) for d in site.devices if not d.is_switch]) if air else {}
+    if wired:
+        ctl.store(name).event("applied", f"Their network has another address now. Unplug them for a moment: {', '.join(wired)}", "warn")
+    return f"another address: {', '.join(sorted(nets))}; {len(air)} on the Wi-Fi asked to join again, {len(wired)} on a cable\n" + "".join(
+        f"{d}: {e}\n" for d, e in failed.items())
 
 
 def run(ctl: Any, site: Site, jobs: list[tuple[str, str]]) -> dict[str, str]:

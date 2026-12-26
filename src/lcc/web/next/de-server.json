@@ -196,6 +196,7 @@
   ["The controller is backed up again", "Die Steuerung ist wieder gesichert"],
   ["OpenWrt {0} is there for {1}", "OpenWrt {0} ist da für {1}"],
   ["Changes are on {0}", "Änderungen sind auf {0}"],
+  ["Their network has another address now. Unplug them for a moment: {0}", "Ihr Netz hat jetzt eine andere Adresse. Zieh kurz ihr Kabel: {0}"],
   ["{0} still allows WPA and TKIP, which can be broken and also slows down the whole Wi-Fi.", "{0} erlaubt noch WPA und TKIP. Das lässt sich knacken und bremst das ganze WLAN."],
   ["{0} still allows TKIP, which can be broken and also slows down the whole Wi-Fi.", "{0} erlaubt noch TKIP. Das lässt sich knacken und bremst das ganze WLAN."],
   ["{0} has no encryption. Anybody nearby can read along; OWE would prevent that without a password.", "{0} ist unverschlüsselt. In der Nähe kann jeder mitlesen; Enhanced Open verhindert das, ohne Passwort."],
