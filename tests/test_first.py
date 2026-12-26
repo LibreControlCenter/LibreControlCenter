@@ -63,7 +63,7 @@ def test_an_empty_folder_becomes_a_controller(tmp_path):
             assert (home / f).stat().st_mode & 0o77 == 0, f
         me = r.get("login", {"name": "admin", "password": password})["token"]
         assert r.get("sites", token=me) == []
-        got = r.get("sites", {"id": "office", "password": "correct horse", "ssid": "Office"}, me)
+        got = r.get("sites", {"id": "office", "password": "correct horse", "ssid": "Office", "country": "GB"}, me)
         assert got["ssid"] == "Office"
         assert (home / "sites/office/secrets.yml").read_text().startswith("$ANSIBLE_VAULT")
         with pytest.raises(urllib.error.HTTPError):

@@ -502,6 +502,7 @@ function Packages({ d, got, q }) {
           );
         })}
       </div>
+      ${l.length > 60 && html`<p class="hint">${tr`${l.length - 60} more. Type a bit more.`}</p>`}
       ${q.length > 1 && !found && html`<p class="hint">Asking OpenWrt…</p>`}
       <${Err} onReset=${s.clear}>${s.error}<//>
     `

@@ -186,6 +186,8 @@ def refused(site: Site, rnd: random.Random) -> str:
     others = [n for n in site.networks if n.name != c.network]
     if rule or not others:
         why, out, dst = (f"{rule.options.get('log') or rule.id + ': '}" if rule else "reject wan out: "), wan, rnd.choice(["9.9.9.9", "192.0.2.80", "198.51.100.7"])
+        if rule and (to := next((n for n in site.networks if n.name == rule.options.get("dest")), None)):
+            out, dst = f"br-lan.{to.vlan}", str(to.address.network.network_address + rnd.randint(10, 40))
     else:
         to = rnd.choice(others)
         why, out, dst = f"reject {to.name} out: ", f"br-lan.{to.vlan}", str(to.address.network.network_address + rnd.randint(10, 40))

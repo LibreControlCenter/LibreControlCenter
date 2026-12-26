@@ -4,6 +4,35 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
+## 0.8.2 (2026-12-26)
+
+After the update there are changes to apply to the router: the lines its firewall writes, and
+how it listens to Home Assistant. No Wi-Fi restarts for them.
+
+- The firewall log said that something was refused although it had gone through. A rule that
+  keeps one network out of another and writes that down wrote a line for everything that
+  passed it on its way to somewhere else. Now it only writes what it refuses, and until
+  the changes are applied the wrong lines are left out. Those already in the log stay until
+  they are too old.
+- A switch in Home Assistant for the guest Wi-Fi or for blocking somebody was carried out
+  several times at once on the router, once more with every restart of the service that listens
+  for it. Now there is one that listens, and the first start ends those left over.
+- The picture on the overview shows the networks with how many are in them, and every access
+  point. Before it showed the Wi-Fi names and "Cable".
+- The pictures of what goes where fit any number of networks with names of any length. With
+  many networks parts were drawn on top of each other or cut off. Beyond eight, the small ones
+  are put together as "N more".
+- Every time zone there is can be chosen, not only 13 of them.
+- A new site no longer takes Germany for granted. The country of the Wi-Fi is asked for:
+  `lcc new --wifi` and `POST /api/sites` need it now.
+- Time limits, lease times, sending power, and how long vouchers and the page for guests count
+  take any value. "Another…" is at the end of what is offered.
+- All channels and widths there are can be picked, also in the 6 GHz band above channel 93.
+- After a network got another address, everybody on its Wi-Fi is made to join again, so they have
+  an address that works at once. Before they were without internet until their lease ran out.
+  Devices on a cable are named in the log, they have to be unplugged for a moment.
+- Lists on the overview and of packages say when there is more than they show.
+
 ## 0.8.1 (2026-12-26)
 
 Closes several ways in. Update soon if you have access points, if you use the add-on without

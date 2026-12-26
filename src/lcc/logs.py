@@ -63,6 +63,9 @@ def packet(site: Site, text: str) -> dict | None:
         rule, act = OWN[why]
     elif r := rules.get(why):
         rule, act = r.id, str(r.options.get("target") or "accept").lower()
+        # Written before fw4 looked where the packet is going (render._leaves): the rule is not about this one.
+        if r in site.firewall.rules and r.options.get("dest") not in (None, "*", to := _net(site, m["out"])) and to in ("wan", *(n.name for n in site.networks)):
+            act = "past"
     elif why.startswith("dns_tls_"):
         rule, act = "DNS over TLS", "reject"
     else:
@@ -131,6 +134,8 @@ class Logs:
             if at < now - (uptime or 0) - 3600:              # from before the device knew the time
                 at = now - (uptime or 0)
             p = packet(site, text)
+            if p and p["act"] == "past":
+                continue
             if p:
                 # A rule writes its line and the zone writes the same packet again.
                 same = (text.partition("IN=")[2], p["why"].startswith(("reject ", "drop ")))

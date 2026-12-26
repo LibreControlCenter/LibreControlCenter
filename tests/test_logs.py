@@ -6,11 +6,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from lcc.alerts import Watch
 from lcc.load import load_facts, load_site
 from lcc.logs import MANY, Logs, own_key, packet, story
+from lcc.model import Site
 from lcc.monitor import Monitor
 from lcc.render import render
 from lcc.server import Config, create_app
@@ -66,6 +68,24 @@ def test_every_way_of_naming_a_rule_is_found_again(site):
         why = part.split("option log '")[1].split("'")[0]
         assert packet(site, line(why))["rule"] == r.id, r.id
         assert packet(site, line(why))["act"] == r.options["target"].lower()
+
+
+def test_a_rule_only_speaks_of_what_goes_where_it_refuses(tmp_path):
+    """fw4 writes the line before it looks at the way out: something on its way to the internet was
+    in the log as refused by a rule about another network."""
+    site = Site.model_validate((d := yaml.safe_load((DEMO / "site.yml").read_text().replace("!secret ", ""))) | {"firewall": d["firewall"] | {"rules": [
+        *d["firewall"]["rules"], {"id": "apart", "name": "Things-stay-out", "src": "things", "dest": "visitors", "proto": ["all"], "target": "REJECT"}]}})
+    r = next(r for r in site.firewall.rules if r.id == "apart")
+    fw = next(f for f in render(site, "gw", load_facts(DEMO)["gw"]) if f.dest == "/etc/config/firewall").content
+    part = fw.split(f"config rule '{r.id}'")[1].split("\nconfig ")[0]
+    vlan = next(n.vlan for n in site.networks if n.name == r.options["dest"])
+    assert f"option device 'br-lan.{vlan}'" in part and "option direction 'out'" in part
+    # And of a device that has not got that yet, it is not believed.
+    store, now, why = Store(tmp_path / "x.db"), time.time(), part.split("option log '")[1].split("'")[0]
+    there = OUT.replace("OUT=wan", f"OUT=br-lan.{vlan}")
+    assert there != OUT
+    take(site, store, line(why, OUT.replace("SPT=50000", "SPT=50001")), line("reject wan out: "), line(why, there), now=now)
+    assert sorted((p["rule"], p["dest"]) for p in store.packets(0, int(now) + 9)["rows"]) == [("", "wan"), (r.id, r.options["dest"])]
 
 
 def test_logging_is_on_everywhere_and_can_be_switched_off(site):

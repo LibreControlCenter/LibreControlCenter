@@ -1,0 +1,15 @@
+pragma user_version = 3;
+BEGIN TRANSACTION;
+CREATE TABLE agreed (site text not null, digest text not null, user text not null, at int not null, yes int not null, note text not null, primary key (site, digest, user));
+CREATE TABLE asked (site text primary key, digest text not null, user text not null, at int not null, note text not null);
+CREATE TABLE made (id text primary key, user text not null) without rowid;
+CREATE TABLE option (key text primary key, value text not null);
+CREATE TABLE passkeys (id text primary key, user text not null, label text not null, key text not null, origin text not null, count int not null, made int not null, used int);
+CREATE TABLE record (id integer primary key, at int, user text, address text, site text, what text, args text, status int);
+CREATE TABLE second (site text primary key, needs text not null);
+CREATE TABLE sessions (hash text primary key, user text, kind text, id text, label text, made int, used int, until int) without rowid;
+CREATE TABLE users (name text primary key, password text, rights text, made int, factor text, company text, seen int) without rowid;
+INSERT INTO "users" VALUES('anna','c79f20967576e53931c042b587153c87:a00aac66abca16b46349efe25c27eadf8b57f0ce7a835910f9ac1c4c6ed8bef17de8a528b9abc7eaa37dfdf3734e8669188c74ba605b5a5e333af7355595b46a','{"*": "everything"}',1798041463,NULL,NULL,NULL);
+CREATE INDEX record_site on record (site, id);
+CREATE UNIQUE INDEX users_company on users (company) where company is not null;
+COMMIT;

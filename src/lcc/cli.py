@@ -402,7 +402,7 @@ def _parser() -> argparse.ArgumentParser:
     n.add_argument("--router", default="router", help="its name")
     n.add_argument("--address", default="192.168.1.1/24", help="its address from then on, with the size of the network")
     n.add_argument("--wifi", metavar="SSID", help="a first Wi-Fi; its password is made up and printed")
-    n.add_argument("--country", default="DE", help="two letters; decides which channels are allowed")
+    n.add_argument("--country", help="two letters; decides which channels are allowed, so a Wi-Fi needs it")
     n.add_argument("--zone", default="UTC", help="like Europe/Berlin")
     n.add_argument("--password-stdin", action="store_true")
     n.set_defaults(func=cmd_new)

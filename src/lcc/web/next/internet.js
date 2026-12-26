@@ -9,6 +9,7 @@ import {
   Pick,
   Secret,
   Switch,
+  api,
   edit,
   editSection,
   gateway,
@@ -16,6 +17,7 @@ import {
   item,
   save,
   store,
+  useEffect,
   useSaver,
   useState,
   whoName,
@@ -25,22 +27,12 @@ import { checkMac } from "./place.js";
 import { toInt } from "./net.js";
 import { tr } from "./lang.js";
 
-export const ZONES = {
-  "Europe/Berlin": "CET-1CEST,M3.5.0,M10.5.0/3",
-  "Europe/London": "GMT0BST,M3.5.0/1,M10.5.0",
-  "Europe/Lisbon": "WET0WEST,M3.5.0/1,M10.5.0",
-  "Europe/Helsinki": "EET-2EEST,M3.5.0/3,M10.5.0/4",
-  "Europe/Istanbul": "<+03>-3",
-  "America/New_York": "EST5EDT,M3.2.0,M11.1.0",
-  "America/Chicago": "CST6CDT,M3.2.0,M11.1.0",
-  "America/Denver": "MST7MDT,M3.2.0,M11.1.0",
-  "America/Los_Angeles": "PST8PDT,M3.2.0,M11.1.0",
-  "Asia/Kolkata": "IST-5:30",
-  "Asia/Tokyo": "JST-9",
-  "Australia/Sydney": "AEST-10AEDT,M10.1.0,M4.1.0/3",
-  UTC: "UTC",
-};
-
+// Every time zone the controller knows: {name: how OpenWrt writes it}.
+export function useZones() {
+  const [z, setZ] = useState({ UTC: "UTC" });
+  useEffect(() => void api("GET", "zones").then(setZ, () => {}), []);
+  return z;
+}
 export const ip = (v) => {
   if (toInt(v) === null) throw new Error(tr("An address like 192.168.1.1."));
   return v;

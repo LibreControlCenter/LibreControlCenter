@@ -68,12 +68,22 @@ done
 [ "$(jsonfilter -i $CONF -e '@.blocking')" = true ] && TOPICS="$TOPICS -t $P/set/block/+"
 [ -n "$TOPICS" ] || exec sleep 2147483647
 
+# One that listened before and was not ended with its script would do everything twice.
+for p in $(pidof mosquitto_sub); do
+	tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -qF -- "--will-topic $P/commands " && kill "$p"
+done
+
+IN=/var/run/lcc-command.$$
+mkfifo -m 600 "$IN" || exit 1
 # shellcheck disable=SC2086
 mosquitto_sub -q 1 -v $TOPICS \
-	--will-topic "$P/commands" --will-payload offline --will-retain |
+	--will-topic "$P/commands" --will-payload offline --will-retain > "$IN" &
+SUB=$!
+trap 'kill $SUB 2>/dev/null; rm -f "$IN"' EXIT
+trap 'exit 0' TERM INT
 while read -r topic payload; do
 	case "$topic" in
 	"$PREFIX/all/set/"*) toggle "${topic##*/}" "$payload" ;;
 	"$P/set/block/"*) block "${topic##*/}" "$payload" ;;
 	esac
-done
+done < "$IN"

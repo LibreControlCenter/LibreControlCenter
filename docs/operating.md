@@ -132,7 +132,7 @@ site like any other: look the changes over and apply them.
 - A router that is not there yet: choose "Not here yet". The site gets the ports
   lan1 to lan4 and wan, and can be prepared. Once the router is on the cable,
   its page has "Set it up", which also takes over the ports it really has.
-- Without the page: `lcc new sites office --ssh-key keys/devices --host 192.168.1.1 --wifi Office`.
+- Without the page: `lcc new sites office --ssh-key keys/devices --host 192.168.1.1 --wifi Office --country GB`.
 
 ## Monitoring
 

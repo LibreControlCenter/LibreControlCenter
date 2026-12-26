@@ -116,7 +116,7 @@ class Broker:
     """As much of an MQTT broker as our own programs need: it takes what they
     send and keeps it in `got`, topic by topic."""
     def __init__(self) -> None:
-        self.port, self.got, self.order = free_port(), {}, []
+        self.port, self.got, self.order, self.listen = free_port(), {}, [], []
         self.sock = socket.create_server(("127.0.0.1", self.port))
         threading.Thread(target=self._serve, daemon=True).start()
 
@@ -151,12 +151,22 @@ class Broker:
                     self.order.append(topic)
                 elif kind == 8:
                     c.sendall(b"\x90\x03" + body[:2] + b"\x01")
+                    self.listen.append(c)
                 elif kind == 12:
                     c.sendall(b"\xd0\x00")
         except (OSError, IndexError):
             pass
         finally:
             c.close()
+
+    def send(self, topic: str, word: str) -> None:
+        """To everybody who listens to anything."""
+        what = len(topic).to_bytes(2) + topic.encode() + word.encode()
+        for c in list(self.listen):
+            try:
+                c.sendall(b"\x30" + bytes([len(what)]) + what)       # shorter than 128 bytes
+            except OSError:
+                self.listen.remove(c)
 
     def close(self) -> None:
         self.sock.close()
