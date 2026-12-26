@@ -1,12 +1,14 @@
 # The parts of tools/gate.sh that the quick checks leave out: every control on
 # every page, the images for both kinds of processor, and the failures on a
 # virtual router, shared among eight machines (tests/conftest.py). A release still
-# has to pass tools/gate.sh as a whole.
+# has to pass tools/gate.sh as a whole. A change to nothing but text leaves them out.
 name: whole
 on:
   pull_request:
+    paths-ignore: &text ["*.md", "docs/**"]
   push:
     branches: [main]
+    paths-ignore: *text
   workflow_dispatch:
 permissions:
   contents: read
