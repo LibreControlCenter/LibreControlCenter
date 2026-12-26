@@ -4,7 +4,7 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
-## 0.8.1 (not released)
+## 0.8.1 (2026-12-26)
 
 Closes several ways in. Update soon if you have access points, if you use the add-on without
 accounts, if you start `lcc serve` on your own computer without accounts, or if several
