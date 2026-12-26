@@ -57,7 +57,7 @@ def fetch(sites: Path, repo: str, branch: str | None, keys: Path) -> None:
         return
     if sites.exists() and any(sites.iterdir()):
         raise RuntimeError(f"{sites} is no copy of {repo}, and it is not empty")
-    r = subprocess.run(["git", "clone", "-q", *(["--branch", branch] if branch else []), "--", repo, str(sites)], capture_output=True, text=True,
+    r = subprocess.run(["git", "clone", "-q", "-c", "core.symlinks=false", *(["--branch", branch] if branch else []), "--", repo, str(sites)], capture_output=True, text=True,
                        timeout=300, stdin=subprocess.DEVNULL)
     if r.returncode:
         raise RuntimeError(f"{repo} cannot be fetched: {r.stderr.strip()}\nLet this key read and write there: {(keys / 'git.pub').read_text().strip()}")

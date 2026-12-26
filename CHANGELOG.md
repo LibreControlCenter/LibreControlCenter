@@ -6,10 +6,13 @@ sites; the way back is in `docs/operating.md`, "A new version".
 
 ## 0.8.1 (not released)
 
-Closes three ways in. Update soon if you have access points, if you use the add-on without
-accounts, or if you start `lcc serve` on your own computer without accounts.
+Closes several ways in. Update soon if you have access points, if you use the add-on without
+accounts, if you start `lcc serve` on your own computer without accounts, or if several
+people can push to your git server.
 
-Before you update: without accounts the add-on needs Home Assistant's Supervisor from 2026.10.4
+Before you update: the add-on's `api_token` is for everyday things from now on, and for saying
+that a finding is fine; a program that does more with it needs `api_token_role: everything`.
+Without accounts the add-on needs Home Assistant's Supervisor from 2026.10.4
 on. And if you run `lcc serve` without accounts behind a proxy, make an account or use
 `--token-file` first: under any name but `localhost` it is closed otherwise.
 
@@ -24,6 +27,19 @@ on. And if you run `lcc serve` without accounts behind a proxy, make an account 
   `localhost` now, and refuses what comes from another page. `lcc start` was not affected.
 - In the add-on without accounts, everybody with a login at Home Assistant could do everything
   if its Supervisor was older than 2026.10.2. Now only its administrators get in.
+- With `--git-push`, whoever may push to the git server could write another name onto a commit
+  and so be their own second person. They could also say that the devices have a commit
+  already, and then it went onto them with the next apply, whoever made that, without a second
+  person and beyond the rights of an everyday account. Now the controller keeps its own book of who changed what
+  and what it put onto which device. What came from elsewhere needs two people who agree.
+  Changes that wait from before the update count as from elsewhere, once.
+- A link in the repository of the sites is not followed any more.
+- Home Assistant's read-only login on the router (`rpcd_user`) could read the passwords of the
+  Wi-Fis and the keys of the VPN. It cannot any more. An integration that shows the Wi-Fi
+  settings with it shows less now.
+- `--token-role` says what the token of `--token-file` may do.
+- What is wrong in a site file is said without the value, which may be a password: it could
+  stand in the log. And a new `secrets.yml` is closed to others from its first moment.
 
 ## 0.8.0 (2026-12-26)
 

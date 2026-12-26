@@ -465,8 +465,9 @@ that may do everything there.
   reason. That is an alert, and it stands in the log and in the record.
 - An apply at a set time needs the yes when it is set, and still when its time comes.
 - What acts at once does not wait: a pause, a ban, a login, a restart, new firmware.
-- Changes that somebody pushed to the git server count as theirs if the name
-  there is the name of an account. Otherwise one yes is enough, whoever gives it.
+- Anybody can write any name onto a commit. So of what somebody pushed to the git
+  server nobody knows whose it is, and two people have to agree to it. The same
+  goes for what another controller put onto the devices.
 - Whoever runs the computer of the controller, or makes its accounts, can get
   around this. The rule can only be lifted by them, and that is told as well.
 

@@ -533,3 +533,13 @@ def test_a_rule_may_not_take_the_name_of_a_section_of_ours(tmp_path):
     with pytest.raises(ValueError, match="lan_iot: this name is already taken by a forwarding"):
         to_uci([{"type": "forwarding", "name": "lan_iot"}, {"type": "rule", "name": "lan_iot"}])
     assert to_uci([{"type": "rule"}, {"type": "rule"}]).count("config rule\n") == 2
+
+
+def test_what_home_assistant_reads_on_the_router_has_no_password_in_it():
+    """`network.wireless status` answers with the keys of the Wi-Fis, and so does LuCI's list of them."""
+    import json
+    from lcc import render as r
+    ctx = type("C", (), {"site": type("S", (), {"integrations": type("I", (), {"homeassistant": type("H", (), {"rpcd_user": "ha"})})})})
+    may = json.loads(r.acl_json(ctx))["ha"]
+    assert "write" not in may and "network.wireless" not in may["read"]["ubus"] and "getWirelessDevices" not in may["read"]["ubus"]["luci-rpc"]
+    assert not {"network", "wireless", "rpcd", "lcc", "ddns"} & set(may["read"]["uci"]) and "file" not in may["read"]["ubus"]

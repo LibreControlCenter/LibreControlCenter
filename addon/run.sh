@@ -28,7 +28,7 @@ export GIT_SSH_COMMAND="ssh -i /data/ssh/git -o UserKnownHostsFile=$KNOWN -o Str
 REPO=/data/repo
 if [ -n "$(opt repo)" ]; then
 	if [ ! -d "$REPO/.git" ]; then
-		timeout 300 git clone -q --branch "$(opt branch)" "$(opt repo)" "$REPO" \
+		timeout 300 git clone -q -c core.symlinks=false --branch "$(opt branch)" "$(opt repo)" "$REPO" \
 			|| { echo "lcc: cloning $(opt repo) failed; is the git key a deploy key with write access?"; sleep 60; exit 1; }
 	else
 		timeout 30 git -C "$REPO" pull -q --ff-only || echo "lcc: git pull failed, serving the local copy"
@@ -50,7 +50,8 @@ set -- serve "$SITES" --ingress --listen 0.0.0.0:8740 --ssh-key /data/ssh/device
 rm -f /data/api-token
 if [ -n "$(opt api_token)" ]; then
 	(umask 077; opt api_token > /data/api-token)
-	set -- "$@" --token-file /data/api-token
+	role=$(opt api_token_role)
+	set -- "$@" --token-file /data/api-token --token-role "${role:-home}"
 fi
 if [ -n "$VAULT" ]; then
 	exec lcc --vault-password-file "$VAULT" "$@"

@@ -44,7 +44,7 @@ export function useAnswer() {
 /** For the bar at the bottom: [what it says, what the button says]. */
 export function heldWords(a) {
   if (a.may && a.said.every((x) => x.user !== store.me.name))
-    return [tr`${list(a.authors, tr("and"))} changed this`, tr("Look")];
+    return [a.authors.length ? tr`${list(a.authors, tr("and"))} changed this` : tr("Changed elsewhere"), tr("Look")];
   if (a.said.some((x) => !x.yes))
     return [
       tr`${list(
@@ -96,6 +96,7 @@ export function Agree() {
           ${a.asked.note ? `: ${a.asked.note}` : "."}
         </p>`
       )}
+      ${a.foreign && html`<p class="hint">Some of it came over the git server, so two people have to agree.</p>`}
       ${said.length > 0 && html`<ul class="said">${said}</ul>`}
       ${a.may && (
         html`

@@ -490,6 +490,7 @@ export default {
   "Change {0} port {1}": "{0}, Port {1} ändern",
   "Change {0} to {1}": "{0} in {1} ändern",
   "Change {0} {1}": "{0} {1} ändern",
+  "Changed elsewhere": "Woanders geändert",
   "Changed in two places": "An zwei Stellen geändert",
   "Changed past the controller": "An der Steuerung vorbei geändert",
   "Changed. Signed out everywhere else": "Geändert. Überall sonst abgemeldet",
@@ -1782,6 +1783,8 @@ export default {
     "Nur Kleinbuchstaben, Ziffern und _, am Anfang ein Buchstabe.",
   "Some lines need one if there is only a modem in front, 7 at Telekom.":
     "Manche Anschlüsse brauchen eins, wenn nur ein Modem davor ist, bei der Telekom 7.",
+  "Some of it came over the git server, so two people have to agree.":
+    "Etwas davon kam über den Git-Server, deshalb müssen zwei Personen zustimmen.",
   "Some old devices only join when they are off.": "Manche alten Geräte treten nur bei, wenn sie aus sind.",
   "some ports": "manche Ports",
   "Some providers expect that of the device that was connected first.":

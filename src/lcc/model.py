@@ -36,7 +36,7 @@ KEY = re.compile(rb"[^\x00-\x1f]{8,63}|[0-9a-fA-F]{64}")
 
 
 class Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)      # it may be a password, and errors end up in logs
 
 
 # What a person calls a thing; never used on a device.

@@ -1591,6 +1591,9 @@ def mqtt_options(c: Ctx) -> str:
 
 
 def acl_json(c: Ctx) -> str:
+    """Nothing that answers with a password: `network.wireless status` and
+    `luci-rpc getWirelessDevices` have the ones of the Wi-Fis in them, and the
+    settings `network` and `wireless` those and the keys of the VPN."""
     ha = c.site.integrations.homeassistant
     return _json({ha.rpcd_user: {
         "description": "Home Assistant (ha-openwrt): nur lesen",
@@ -1599,17 +1602,16 @@ def acl_json(c: Ctx) -> str:
                 "system": ["info", "board"],
                 "network.interface": ["dump", "status"],
                 "network.device": ["status"],
-                "network.wireless": ["status"],
                 "iwinfo": ["devices", "info", "assoclist"],
                 "dhcp": ["ipv4leases", "ipv6leases"],
                 "hostapd.*": ["get_clients", "get_status"],
                 "luci-rpc": ["getHostHints", "getDHCPLeases", "getNetworkDevices",
-                             "getWirelessDevices", "getBoardJSON"],
+                             "getBoardJSON"],
                 "service": ["list"],
                 "rc": ["list"],
                 "uci": ["get"],
             },
-            "uci": ["dhcp", "network", "wireless", "system"],
+            "uci": ["dhcp", "system"],
         },
     }})
 

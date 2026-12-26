@@ -120,9 +120,9 @@ def put_whole(path: Path, raw: bytes, private: bool = False) -> None:
         with os.fdopen(fd, "wb") as f:
             f.write(raw)
         try:
-            tmp.chmod(path.stat().st_mode & 0o777)
+            tmp.chmod(0o600 if private or path.name == "secrets.yml" else path.stat().st_mode & 0o777)
         except FileNotFoundError:
-            tmp.chmod(0o600 if private or path.name == "secrets.yml" else 0o644)
+            tmp.chmod(0o644)
         tmp.replace(path)
     except BaseException:
         tmp.unlink(missing_ok=True)
@@ -186,9 +186,7 @@ def edit_site(directory: str | Path, change, vault_password_file: str | None = N
     text = dump_site(doc)
     secrets = load_secrets(Path(directory) / "secrets.yml", vault_password_file)
     site = Site.model_validate(_resolve(_yaml().load(text), secrets))
-    tmp = path.with_suffix(".yml.tmp")
-    tmp.write_text(text)
-    tmp.replace(path)
+    put_whole(path, text.encode())
     return site
 
 
@@ -213,7 +211,4 @@ def write_secrets(directory: str | Path, change, vault_password_file: str | None
     secrets = load_secrets(path, vault_password_file)
     change(secrets)
     raw = pack_secrets(secrets, encrypted or (not path.exists() and bool(vault_password_file or os.environ.get("LCC_VAULT_PASSWORD_FILE"))), vault_password_file)
-    tmp = path.with_suffix(".yml.tmp")
-    tmp.write_bytes(raw)
-    tmp.chmod(0o600)
-    tmp.replace(path)
+    put_whole(path, raw, private=True)
