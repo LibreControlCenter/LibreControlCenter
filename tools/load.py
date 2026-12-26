@@ -101,7 +101,7 @@ def main() -> int:
             whole(name)
             took.append(time.perf_counter() - b)
         ctl.monitor.poll_site = timed
-        with TestClient(app) as c:
+        with TestClient(app, "http://localhost") as c:
             while len(took) < a.sites:
                 time.sleep(.1)
             print(f"{a.sites} sites, {a.sites * (a.aps + 1)} devices, {a.sites * a.clients} clients")

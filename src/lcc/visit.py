@@ -28,15 +28,14 @@ SINCE = (2026, 10, 4)
 AGAIN = 60                               # seconds until an older Supervisor is asked anew
 
 
-def foreign(request: Request) -> str | None:
-    """Why this is not somebody at this computer."""
+def at_this_computer(request: Request) -> None:
+    """Raises for whoever is not."""
     host = request.headers.get("host", "").lower()
     if re.sub(r":\d+\Z", "", host) not in HERE:
-        return "Without accounts the page only answers at localhost. Make an account first to reach it under another name."
+        raise PermissionError("Without accounts the page only answers at localhost. Make an account first to reach it under another name.")
     origin = request.headers.get("origin")
     if request.headers.get("sec-fetch-site") in ("cross-site", "same-site") or origin is not None and urlsplit(origin).netloc.lower() != host:
-        return "This came from another web page, and was refused."
-    return None
+        raise PermissionError("This came from another web page, and was refused.")
 
 
 class Supervisor:
@@ -63,10 +62,9 @@ def version() -> tuple[int, ...]:
     return tuple(map(int, m.groups())) if m else ()
 
 
-def no_admin(request: Request, supervisor: Supervisor) -> str | None:
-    """Why Home Assistant's login is not enough."""
+def administrator(request: Request, supervisor: Supervisor) -> None:
+    """Raises for any other login at Home Assistant."""
     if not supervisor.says_groups():
-        return "Home Assistant does not say who is an administrator. Update its Supervisor to 2026.10.4 or newer."
+        raise PermissionError("Home Assistant does not say who is an administrator. Update its Supervisor to 2026.10.4 or newer.")
     if "system-admin" not in [g.strip() for g in request.headers.get("x-remote-user-groups", "").split(",")]:
-        return "Until there are accounts, only administrators of Home Assistant get in here."
-    return None
+        raise PermissionError("Until there are accounts, only administrators of Home Assistant get in here.")

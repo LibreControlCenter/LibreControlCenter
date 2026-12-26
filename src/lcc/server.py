@@ -842,9 +842,12 @@ def create_app(cfg: Config) -> FastAPI:
     async def answer(request: Request, call_next):
         if not request.url.path.startswith("/api/"):
             return await call_next(request)          # the UI's files hold no site data
-        user = await run_in_threadpool(_user, ctl, request)
+        try:
+            user, why = await run_in_threadpool(_user, ctl, request), None
+        except PermissionError as e:
+            user, why = None, str(e)
         if user is None and access.ROUTES.get(f"{request.method} {request.url.path}") != access.OPEN:
-            if why := await run_in_threadpool(_why_not, ctl, request):
+            if why:
                 return JSONResponse({"detail": why}, status_code=403)
             return JSONResponse({"detail": "not authorised", "accounts": ctl.accounts.used()}, status_code=401)
         request.state.user = user or access.Person("", {})
@@ -1365,6 +1368,7 @@ def _describe(o: dict) -> str:
 
 
 def _user(ctl: Controller, request: Request) -> access.Person | None:
+    """Raises where no login would be needed, but not like this."""
     cfg, acc = ctl.cfg, ctl.accounts
     given = request.headers.get("authorization", "").removeprefix("Bearer ")
     if cfg.token and hmac.compare_digest(given.encode(), cfg.token.encode()):
@@ -1378,23 +1382,12 @@ def _user(ctl: Controller, request: Request) -> access.Person | None:
         if accounts:                                       # known by the name nobody can change for themselves
             who = acc.person(name) if name and not acc.is_company(name) else None
             return who and access.Person(who, who.rights, login=name)
-        if visit.no_admin(request, ctl.supervisor):
-            return None
+        visit.administrator(request, ctl.supervisor)
         return access.anybody(said("x-remote-user-display-name") or name or "Home Assistant user", name or None)
-    return access.anybody("local") if _anybody_here(ctl, accounts) and not visit.foreign(request) else None
-
-
-def _anybody_here(ctl: Controller, accounts: bool) -> bool:
-    return ctl.cfg.loopback and not (accounts or ctl.cfg.token or ctl.cfg.ingress)
-
-
-def _why_not(ctl: Controller, request: Request) -> str | None:
-    """For whoever would have been let in without a login, but not like this."""
-    if accounts := ctl.accounts.used():
+    if not cfg.loopback or accounts or cfg.token or cfg.ingress:
         return None
-    if ctl.cfg.ingress and request.client and request.client.host == INGRESS_PROXY:
-        return visit.no_admin(request, ctl.supervisor)
-    return visit.foreign(request) if _anybody_here(ctl, accounts) else None
+    visit.at_this_computer(request)
+    return access.anybody("local")
 
 
 def _note(ctl: Controller, request: Request, status: int) -> None:
