@@ -1,9 +1,11 @@
 """What a site, a download, a device or somebody at the Wi-Fi may not do to a router
 or to this controller, and that it stays that way."""
 import copy
+import http.client
 import io
 import json
 import re
+import socket
 import subprocess
 import threading
 import time
@@ -298,6 +300,81 @@ def test_noise_from_outside_hides_nothing_inside():
 def test_a_rule_for_a_user_takes_no_device_that_is_no_address():
     s = N(firewall=N(rules=[N(id="r", users=["ben"])]))
     assert signed_in.told(s, {"clients": [{"mac": "x }; flush ruleset", "login": {"name": "ben", "kind": "login"}}]}, {"r": {}}) == ""
+
+
+# --- connections that say nothing ------------------------------------------------------------
+
+@pytest.fixture
+def served(monkeypatch):
+    import uvicorn
+    from lcc import tls
+    monkeypatch.setattr(tls, "QUIET", 1)
+    monkeypatch.setattr(tls, "EACH", 5)
+    monkeypatch.setattr(tls, "ALL", 12)
+
+    async def app(scope, receive, send):
+        if scope["type"] == "http":
+            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-length", b"2")]})
+            await send({"type": "http.response.body", "body": b"ok"})
+    servers = []
+
+    def serve(*trusted):
+        config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error")
+        server = uvicorn.Server(config)
+        config.load()
+        config.http_protocol_class = tls.patient(config.http_protocol_class, trusted)
+        threading.Thread(target=server.run, daemon=True).start()
+        while not server.started:
+            time.sleep(0.02)
+        servers.append(server)
+        return server.servers[0].sockets[0].getsockname()[1]
+    yield serve
+    for s in servers:
+        s.should_exit = True
+
+
+def idle(port, n):
+    out = [socket.create_connection(("127.0.0.1", port)) for _ in range(n)]
+    time.sleep(0.3)
+    return out
+
+
+def closed(s):
+    s.settimeout(0.05)
+    try:
+        return s.recv(1) == b""
+    except TimeoutError:
+        return False
+    except ConnectionError:
+        return True
+
+
+def asks(port):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    c.request("GET", "/")
+    return c, c.getresponse().read()
+
+
+def test_one_address_cannot_hold_all_connections(served):
+    port = served()
+    some = idle(port, 9)
+    assert sum(map(closed, some)) == 4
+    # Who said nothing is out after a while, and somebody else gets in.
+    time.sleep(1.2)
+    assert all(map(closed, some)) and asks(port)[1] == b"ok"
+
+
+def test_a_proxy_may_hold_more_but_not_without_end(served):
+    port = served("127.0.0.1")
+    assert sum(map(closed, idle(port, 15))) == 3
+
+
+def test_who_has_asked_for_something_may_stay(served):
+    port = served()
+    c, said = asks(port)
+    time.sleep(1.3)
+    c.request("GET", "/")
+    assert said == c.getresponse().read() == b"ok"
 
 
 # --- accounts -------------------------------------------------------------------------------

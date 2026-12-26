@@ -107,11 +107,63 @@ class Fresh:
         threading.Thread(target=go, name="certificate", daemon=True).start()
 
 
+EACH = 100                     # connections from one address at a time; a browser opens six
+ALL = 1000
+QUIET = 30                     # seconds until somebody has to have asked for something
+
+
+def patient(protocol: type, trusted: tuple[str, ...], files: int = 65536) -> type:
+    """Connections that say nothing. Each is an open file here, and without one left the
+    controller answers nobody and does not get to the devices either."""
+    from .access import whence
+    here: dict[str, int] = {}
+
+    class Patient(protocol):
+        whose = ""
+
+        def connection_made(self, transport: Any) -> None:
+            super().connection_made(transport)
+            ip = (transport.get_extra_info("peername") or ("",))[0]
+            self.whose = whence(ip)
+            here[self.whose] = here.get(self.whose, 0) + 1
+            if sum(here.values()) > min(ALL, files // 2) or here[self.whose] > EACH and ip not in trusted:
+                transport.abort()
+            else:
+                self.late = self.loop.call_later(QUIET, self.nothing)
+
+        def nothing(self) -> None:
+            if self.cycle is None and not self.transport.is_closing():      # not one request yet
+                self.transport.abort()
+
+        def connection_lost(self, exc: Exception | None) -> None:
+            here[self.whose] -= 1
+            if not here[self.whose]:
+                del here[self.whose]
+            if late := getattr(self, "late", None):
+                late.cancel()
+            super().connection_lost(exc)
+    return Patient
+
+
+def more_files() -> int:
+    """How many this program may have open. Many systems say 1024 unless it asks for more."""
+    import resource
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    most = 65536 if hard == resource.RLIM_INFINITY else min(hard, 65536)
+    if soft != resource.RLIM_INFINITY and soft < most:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (most, hard))
+        return most
+    return 65536 if soft == resource.RLIM_INFINITY else soft
+
+
 def run(app: Any, host: str, port: int, cert: str | None, key: str | None, renew: Callable[[], Any] | None = None) -> int:
     import uvicorn
+    from .server import INGRESS_PROXY
+    files = more_files()
     config = uvicorn.Config(app, host=host, port=port, log_level="info", ssl_certfile=cert, ssl_keyfile=key)
     server = uvicorn.Server(config)
     config.load()
+    config.http_protocol_class = patient(config.http_protocol_class, ("127.0.0.1", "::1", INGRESS_PROXY), files)
     if config.ssl and cert and key:
         config.ssl.minimum_version = ssl.TLSVersion.TLSv1_2
         Fresh(config.ssl, cert, key, renew).watch()

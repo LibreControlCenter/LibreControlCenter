@@ -52,7 +52,7 @@ docker compose -f deploy/compose.yaml logs          # the first account and its 
 
 Then open https://localhost:8740 and connect a router that is fresh from the box with OpenWrt; the page asks for the first site. Without a container, `lcc start FOLDER` does the same. [docs/operating.md](docs/operating.md) goes on from there.
 
-In Home Assistant, add `https://github.com/LibreControlCenter/LibreControlCenter` as a repository in the add-on store and install LibreControlCenter from there. It starts with a made-up site, so you can look around before it touches a router.
+In Home Assistant, add `https://github.com/LibreControlCenter/LibreControlCenter` as a repository in the add-on store and install LibreControlCenter from there. It starts with a made-up site, so you can look around before it touches a router. Whoever is an administrator in Home Assistant can then do everything on the network; for a company, run it on a machine of its own ([SECURITY.md](SECURITY.md)).
 
 ## On the command line
 

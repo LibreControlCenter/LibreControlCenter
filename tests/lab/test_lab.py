@@ -3157,3 +3157,34 @@ def test_a_rule_by_a_list(home):
     assert j["state"] == "ok" and until(lambda: not ok()), j["log"][-1500:]
     left = r.ssh("ls /etc/lcc; nft -t list table inet fw4 | grep 'list_\\|lcc_bad'; true")
     assert "list_bad" not in left and "sets" not in left, left
+
+
+def test_home_assistants_login_reads_no_password(home):
+    """Whatever that login may ask the router, no answer has a password or a key in it, and the settings with them it does not get."""
+    from lcc.stolen import crypt
+    home.api("PUT", "/secrets/rpcd_password_hash", {"value": crypt("lab-reads-only")})
+    home.api("POST", "/vpn", {"endpoint": f"{vm.LAN}.1", "port": 51820})
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
+    r = home.router
+    call = lambda what, how, args=None: r.ssh(f"ubus call {what} {how} '{json.dumps(args or {})}' 2>&1", check=False)      # noqa: E731
+    sid = json.loads(call("session", "login", {"username": "homeassistant", "password": "lab-reads-only"}))["ubus_rpc_session"]
+    mine = {"ubus_rpc_session": sid}
+    assert "NTP" in call("uci", "get", mine | {"config": "system"}).upper()
+    kept = r.ssh("uci show wireless; uci show network; uci show rpcd; cat /etc/lcc/mqtt/mosquitto_pub /etc/shadow", check=False)
+    secret = {m[1].strip("'") for m in re.finditer(r"(?:key|password|secret|sae_password|private_key)='([^']+)'", kept)} | set(re.findall(r"^-P (\S+)", kept, re.M)) | set(re.findall(r"\$6\$\S{20,}?(?=[:'])", kept))
+    secret -= {"$p$root"}
+    assert len(secret) >= 5, secret
+    for config in ("wireless", "network", "rpcd", "lcc", "dropbear", "ddns"):
+        said = call("uci", "get", mine | {"config": config})
+        assert re.search("(?i)denied", said) and not said.startswith("{"), (config, said[:200])
+    assert re.search("(?i)denied", call("uci", "set", mine | {"config": "system", "section": "@system[0]", "values": {"hostname": "x"}}))
+    may = json.loads(r.ssh("cat $(grep -l 'ha-openwrt' /usr/share/rpcd/acl.d/*)"))
+    asked = 0
+    for name, hows in next(iter(may.values()))["read"]["ubus"].items():
+        for obj in r.ssh(f"ubus list '{name}'", check=False).split():
+            for how in hows:
+                said = call(obj, how, mine if obj == "uci" else None)
+                asked += said.startswith("{")
+                assert not [x for x in secret if x in said], (obj, how)
+    assert asked >= 8, asked

@@ -62,6 +62,9 @@ again. And if you run `lcc serve` without accounts behind a proxy, make an accou
 - The monthly report runs no scripts, whatever stands in it. Accounts that may only look no
   longer get the findings by way of the API.
 - A link with a token in it no longer replaces the login of whoever opens it.
+- Connections that say nothing can no longer use up what the controller has open at a time.
+  Until now one device in the network could keep everybody out that way, and the controller
+  from its devices.
 - What the images are built from is fixed by its checksums.
 
 ## 0.8.0 (2026-12-26)
