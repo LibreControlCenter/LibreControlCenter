@@ -80,6 +80,9 @@ NEW = {
         "dns.special[].allowed": "blocked names for some",
         "dns.special[].open": "nothing blocked for some",
     },
+    "0.8.1": {
+        "integrations.homeassistant.mqtt_tls": "MQTT with encryption",
+    },
 }
 # The steps of accounts.db and of a site's database that a version has.
 DATABASES = {"0.4.0": (1, 1), "0.4.1": (1, 1), "0.4.2": (1, 1), "0.4.3": (1, 1), "0.5.0": (2, 1), "0.5.1": (2, 1), "0.5.2": (2, 1), "0.5.4": (2, 1), "0.5.5": (2, 1), "0.5.6": (2, 1), "0.7.0": (2, 2), "0.8.0": (2, 3), "0.8.1": (3, 3)}

@@ -223,7 +223,7 @@ for (let obj in conn.list() ?? []) {
 	if (want.logins && match(obj, /^hostapd\.[A-Za-z0-9_.-]+$/)) {
 		let cli = `hostapd_cli -p /var/run/hostapd -i ${substr(obj, 8)}`, mac = null, twice = false;
 		let part = (line) => {
-			let kv = match(line, /^(keyid|dot1xAuthSessionUserName|vlan_id)=(.+)$/);
+			let kv = match(line, /^(keyid|dot1xAuthSessionUserName|vlan_id)=(.*)$/);
 			if (mac && kv)
 				login[mac][kv[1]] ??= kv[2];
 		};
@@ -251,7 +251,7 @@ for (let obj in conn.list() ?? []) {
 		// password of its own, whatever that name looks like.
 		let came = c.authorized ? login[lc(mac)] : null;
 		push(stations, { mac: lc(mac), signal: sig, rx: c.bytes?.rx, tx: c.bytes?.tx, authorized: !!c.authorized,
-			key: came?.dot1xAuthSessionUserName ? null : came?.keyid, user: came?.dot1xAuthSessionUserName, vlan: +(came?.vlan_id ?? 0) || null });
+			key: came?.dot1xAuthSessionUserName != null ? null : came?.keyid, user: came?.dot1xAuthSessionUserName, vlan: +(came?.vlan_id ?? 0) || null });
 	}
 	push(out.wifi, {
 		iface: substr(obj, 8), ssid: st.ssid, bssid: st.bssid, freq: st.freq, channel: st.channel,

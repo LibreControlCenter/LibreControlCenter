@@ -1,11 +1,12 @@
 """What a site, a download, a device or somebody at the Wi-Fi may not do to a router
 or to this controller, and that it stays that way."""
+import asyncio
 import copy
-import http.client
 import io
 import json
 import re
 import socket
+import ssl
 import subprocess
 import threading
 import time
@@ -249,6 +250,24 @@ printf('%J', {name});
 
 
 @pytest.mark.skipif(not UCODE, reason="needs the lab's OpenWrt")
+def test_a_name_that_begins_with_a_line_break(tmp_path):
+    """Somebody else's RADIUS server leaves the name as the device said it."""
+    text = (ROOT / "src/lcc/monitor.uc").read_text()
+    a, b = text.index("\t\tlet cli = `hostapd_cli"), text.index("\t// hostapd's keys")
+    c = text[text.index("\t\tlet came = "):text.index("\t\tpush(stations,")]
+    gives = text[text.index("key: came?."):text.index(" });", text.index("key: came?."))]
+    said = ucode(tmp_path, f"""'use strict';
+function output(cmd) {{ return "02:00:00:00:00:01\\nflags=[AUTHORIZED]\\ndot1xAuthSessionUserName=\\ndot1xAuthSessionUserName=ada\\nkeyid=p1\\n"; }}
+let login = {{}}, obj = 'hostapd.x'; if (true) {{
+{text[a:b]}
+let c = {{ authorized: true }}, mac = '02:00:00:00:00:01';
+{c}
+printf('%J', {{ {gives} }});
+""")
+    assert not said["key"] and not said["user"]
+
+
+@pytest.mark.skipif(not UCODE, reason="needs the lab's OpenWrt")
 def test_nobody_gets_the_place_of_another_one_with_a_made_up_station(tmp_path):
     """Whoever knocks at a Wi-Fi with user names could say that a device has somebody's password."""
     text = (ROOT / "src/lcc/files/lcc-moves.uc").read_text()
@@ -304,77 +323,110 @@ def test_a_rule_for_a_user_takes_no_device_that_is_no_address():
 
 # --- connections that say nothing ------------------------------------------------------------
 
-@pytest.fixture
-def served(monkeypatch):
+@pytest.fixture(params=["http", "https"])
+def served(request, monkeypatch, tmp_path):
     import uvicorn
     from lcc import tls
-    monkeypatch.setattr(tls, "QUIET", 1)
-    monkeypatch.setattr(tls, "EACH", 5)
-    monkeypatch.setattr(tls, "ALL", 12)
+    for name, value in (("QUIET", 0.9), ("EACH", 5), ("ALL", 12)):
+        monkeypatch.setattr(tls, name, value)
 
     async def app(scope, receive, send):
-        if scope["type"] == "http":
-            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-length", b"2")]})
-            await send({"type": "http.response.body", "body": b"ok"})
-    servers = []
+        if scope["type"] != "http":
+            return
+        while (await receive()).get("more_body"):
+            pass
+        if scope["path"] == "/slow":
+            await asyncio.sleep(2.5)
+        said = b"x" * 40_000_000 if scope["path"] == "/much" else b"ok"
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-length", str(len(said)).encode())]})
+        await send({"type": "http.response.body", "body": said})
+    files = (None, None)
+    if request.param == "https":
+        files = tmp_path / "cert.pem", tmp_path / "key.pem"
+        tls.own(*files, "localhost")
+    config = uvicorn.Config(app, log_level="error", ssl_certfile=files[0], ssl_keyfile=files[1])
+    server, doors = uvicorn.Server(config), tls.doors("127.0.0.1", 0, ("127.0.0.1",), 1000)
+    config.load()
+    config.http_protocol_class = tls.patient(config.http_protocol_class)
+    t = threading.Thread(target=server.run, kwargs={"sockets": doors}, daemon=True)
+    t.start()
+    while not server.started:
+        time.sleep(0.02)
+    yield N(port=doors[0].getsockname()[1], tls=request.param == "https", here=doors[0].here or {}, door=doors[0])
+    server.should_exit = server.force_exit = True
+    t.join(5)
 
-    def serve(*trusted):
-        config = uvicorn.Config(app, host="127.0.0.1", port=0, log_level="error")
-        server = uvicorn.Server(config)
-        config.load()
-        config.http_protocol_class = tls.patient(config.http_protocol_class, trusted)
-        threading.Thread(target=server.run, daemon=True).start()
-        while not server.started:
-            time.sleep(0.02)
-        servers.append(server)
-        return server.servers[0].sockets[0].getsockname()[1]
-    yield serve
-    for s in servers:
-        s.should_exit = True
+
+def comes(served, whose="127.0.0.2", encrypted=True):
+    s = socket.create_connection(("127.0.0.1", served.port), source_address=(whose, 0), timeout=3)
+    return ssl._create_unverified_context().wrap_socket(s) if served.tls and encrypted else s
 
 
-def idle(port, n):
-    out = [socket.create_connection(("127.0.0.1", port)) for _ in range(n)]
-    time.sleep(0.3)
-    return out
-
-
-def closed(s):
-    s.settimeout(0.05)
+def closed(s, within=0.05):
+    s.settimeout(within)
     try:
         return s.recv(1) == b""
-    except TimeoutError:
+    except (TimeoutError, ssl.SSLWantReadError):
         return False
-    except ConnectionError:
+    except OSError:
         return True
 
 
-def asks(port):
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
-    c.request("GET", "/")
-    return c, c.getresponse().read()
+def asks(s, path="/"):
+    s.sendall(f"GET {path} HTTP/1.1\r\nHost: x\r\n\r\n".encode())
+    return whole(s)
+
+
+def whole(s):
+    s.settimeout(5)
+    got = b""
+    while not got.endswith(b"\r\n\r\nok") and (more := s.recv(1000)):
+        got += more
+    return got
 
 
 def test_one_address_cannot_hold_all_connections(served):
-    port = served()
-    some = idle(port, 9)
-    assert sum(map(closed, some)) == 4
-    # Who said nothing is out after a while, and somebody else gets in.
-    time.sleep(1.2)
-    assert all(map(closed, some)) and asks(port)[1] == b"ok"
+    """Counted as they come, also those that do not even begin with the encryption."""
+    some = [comes(served, encrypted=False) for _ in range(9)]
+    time.sleep(0.3)
+    assert [closed(s) for s in some] == [False] * 5 + [True] * 4
+    assert asks(comes(served, "127.0.0.3")).endswith(b"ok")
+    for s in some:
+        s.close()
+    time.sleep(0.3)
+    assert "127.0.0.2" not in served.door.here and asks(comes(served)).endswith(b"ok")
 
 
-def test_a_proxy_may_hold_more_but_not_without_end(served):
-    port = served("127.0.0.1")
-    assert sum(map(closed, idle(port, 15))) == 3
+def test_many_addresses_do_not_keep_a_proxy_out(served):
+    some = [comes(served, f"127.0.1.{i // 4 + 1}", encrypted=False) for i in range(20)]
+    time.sleep(0.3)
+    assert sum(served.door.here.values()) == 12 and len(some) == 20
+    assert asks(comes(served, "127.0.0.1")).endswith(b"ok")
 
 
-def test_who_has_asked_for_something_may_stay(served):
-    port = served()
-    c, said = asks(port)
-    time.sleep(1.3)
-    c.request("GET", "/")
-    assert said == c.getresponse().read() == b"ok"
+@pytest.mark.parametrize("says", [b"", b"GET / HT", b"POST /api/login HTTP/1.1\r\nHost: x\r\nContent-Length: 50\r\n\r\n{", b"GET / HTTP/1.1\r\nHost: x\r\n\r\nG"],
+                         ids=["nothing", "half a question", "a body that does not come", "the next question"])
+def test_who_does_not_go_on_makes_room(served, says):
+    s = comes(served)
+    if says:
+        s.sendall(says)
+    if says.endswith(b"G"):
+        assert whole(s).endswith(b"ok")
+    assert not closed(s) and closed(s, 3)
+
+
+def test_who_does_not_take_the_answer_makes_room(served):
+    s = comes(served)
+    s.sendall(b"GET /much HTTP/1.1\r\nHost: x\r\n\r\n")
+    end = time.time() + 6
+    while served.door.here and time.time() < end:
+        time.sleep(0.1)
+    assert not served.door.here
+
+
+def test_who_waits_for_an_answer_or_asks_again_stays(served):
+    s = comes(served)
+    assert asks(s, "/slow").endswith(b"ok") and asks(s).endswith(b"ok")
 
 
 # --- accounts -------------------------------------------------------------------------------

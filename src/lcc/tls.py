@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime
 import ipaddress
 import logging
+import socket
 import ssl
 import threading
 from collections.abc import Callable
@@ -109,38 +110,100 @@ class Fresh:
 
 EACH = 100                     # connections from one address at a time; a browser opens six
 ALL = 1000
-QUIET = 30                     # seconds until somebody has to have asked for something
+QUIET = 30                     # seconds until somebody has to go on
 
 
-def patient(protocol: type, trusted: tuple[str, ...], files: int = 65536) -> type:
-    """Connections that say nothing. Each is an open file here, and without one left the
-    controller answers nobody and does not get to the devices either."""
-    from .access import whence
-    here: dict[str, int] = {}
+class Door(socket.socket):
+    """Where they come in. Each connection is an open file here, and without one left
+    the controller answers nobody and does not get to the devices either. So they are
+    counted before anything is said, also before the encryption."""
+    each, most, trusted, here = EACH, ALL, frozenset(), None
 
+    def accept(self) -> tuple[socket.socket, Any]:
+        from .access import whence
+        self.here = {} if self.here is None else self.here
+        fd, addr = self._accept()
+        conn = Guest(self.family, self.type, self.proto, fileno=fd)
+        if addr[0] not in self.trusted:
+            whose = whence(addr[0])
+            if self.here.get(whose, 0) >= self.each or sum(self.here.values()) >= self.most:
+                conn.close()
+                raise ConnectionAbortedError       # and on to the next one
+            self.here[whose] = self.here.get(whose, 0) + 1
+            conn.gone = lambda: self._gone(whose)
+        return conn, addr
+
+    def _gone(self, whose: str) -> None:
+        self.here[whose] -= 1
+        if not self.here[whose]:
+            del self.here[whose]
+
+
+class Guest(socket.socket):
+    gone: Callable[[], None] | None = None
+
+    def close(self) -> None:
+        super().close()
+        gone, self.gone = self.gone, None
+        if gone:
+            gone()
+
+
+def doors(host: str, port: int, trusted: tuple[str, ...], files: int) -> list[socket.socket]:
+    out = []
+    for family, kind, proto, _, addr in dict.fromkeys(socket.getaddrinfo(host or None, port, type=socket.SOCK_STREAM, flags=socket.AI_PASSIVE)):
+        s = Door(family, kind, proto)
+        s.trusted, s.each, s.most = frozenset(trusted), EACH, min(ALL, files // 2)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if family == socket.AF_INET6:
+            s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+        try:
+            s.bind(addr)
+        except OSError:
+            for x in (s, *out):
+                x.close()
+            raise
+        s.setblocking(False)
+        out.append(s)
+    return out
+
+
+def patient(protocol: type) -> type:
+    """Whoever is in and does not go on makes room: with a question that is not asked
+    to its end, or an answer that is not taken."""
     class Patient(protocol):
-        whose = ""
-
         def connection_made(self, transport: Any) -> None:
             super().connection_made(transport)
-            ip = (transport.get_extra_info("peername") or ("",))[0]
-            self.whose = whence(ip)
-            here[self.whose] = here.get(self.whose, 0) + 1
-            if sum(here.values()) > min(ALL, files // 2) or here[self.whose] > EACH and ip not in trusted:
-                transport.abort()
-            else:
-                self.late = self.loop.call_later(QUIET, self.nothing)
+            self.waits = self.heard = self.taken = self.loop.time()
+            self.left = 0
+            self.look = self.loop.call_later(QUIET / 3, self.looks)
 
-        def nothing(self) -> None:
-            if self.cycle is None and not self.transport.is_closing():      # not one request yet
+        def data_received(self, data: bytes) -> None:
+            self.heard = self.loop.time()
+            super().data_received(data)
+
+        def on_response_complete(self) -> None:
+            self.waits = self.loop.time()
+            super().on_response_complete()
+
+        def looks(self) -> None:
+            now, left, c = self.loop.time(), self.transport.get_write_buffer_size(), self.cycle
+            if left != self.left or not left:
+                self.left, self.taken = left, now
+            if left:                                     # an answer on its way
+                since = self.taken
+                self.waits = self.heard = now
+            elif c is None or c.response_complete:       # the next question
+                since = self.waits
+            else:                                        # the rest of this one, or we are at work
+                since = self.heard if c.more_body else now
+            if now - since > QUIET:
                 self.transport.abort()
+            else:
+                self.look = self.loop.call_later(QUIET / 3, self.looks)
 
         def connection_lost(self, exc: Exception | None) -> None:
-            here[self.whose] -= 1
-            if not here[self.whose]:
-                del here[self.whose]
-            if late := getattr(self, "late", None):
-                late.cancel()
+            self.look.cancel()
             super().connection_lost(exc)
     return Patient
 
@@ -159,16 +222,22 @@ def more_files() -> int:
 def run(app: Any, host: str, port: int, cert: str | None, key: str | None, renew: Callable[[], Any] | None = None) -> int:
     import uvicorn
     from .server import INGRESS_PROXY
-    files = more_files()
-    config = uvicorn.Config(app, host=host, port=port, log_level="info", ssl_certfile=cert, ssl_keyfile=key)
+    try:
+        listen = doors(host, port, ("127.0.0.1", "::1", INGRESS_PROXY), more_files())
+    except OSError as e:
+        log.error("cannot listen at %s, port %s: %s", host, port, e)
+        return 3
+    config = uvicorn.Config(app, host=host, port=port, log_level="info", ssl_certfile=cert, ssl_keyfile=key, timeout_graceful_shutdown=8)
     server = uvicorn.Server(config)
     config.load()
-    config.http_protocol_class = patient(config.http_protocol_class, ("127.0.0.1", "::1", INGRESS_PROXY), files)
+    config.http_protocol_class = patient(config.http_protocol_class)
     if config.ssl and cert and key:
         config.ssl.minimum_version = ssl.TLSVersion.TLSv1_2
         Fresh(config.ssl, cert, key, renew).watch()
+    for s in listen:
+        logging.getLogger("uvicorn.error").info("Listening at %s, port %s, %s", *s.getsockname()[:2], "https" if cert else "http")
     try:
-        server.run()
+        server.run(sockets=listen)
     except KeyboardInterrupt:
         pass
     return 0 if server.started else 3
