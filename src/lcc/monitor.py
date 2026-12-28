@@ -482,6 +482,7 @@ def _wan(site: Site, states: dict[str, DeviceState]) -> dict | None:
             "up": bool(iface.get("up")) and st.error is None,
             "online": (st.snap.get("internet") or {}).get("online") if st.error is None else None,
             "ms": (st.snap.get("internet") or {}).get("ms") if st.error is None else None,
+            "names": (st.snap.get("asks") or {}).get("ok") if st.error is None else None, "mended": (st.snap.get("asks") or {}).get("mended"),
             "uptime": iface.get("uptime"), "speed": port.get("speed") if (port.get("speed") or -1) > 0 else None,
             "down_bps": _netdev_rate(st, dev, "rx"), "up_bps": _netdev_rate(st, dev, "tx")}
 

@@ -2664,6 +2664,31 @@ pidof avahi-daemon >/dev/null && echo mdns; ip link show vpn >/dev/null 2>&1 && 
 nslookup ads.example 127.0.0.1 2>&1 | grep -qE 'Address.*0\\.0\\.0\\.0|NXDOMAIN' && nslookup -type=a ads.example 127.0.0.1 2>&1 | grep -q 'can.t find\\|NXDOMAIN\\|0.0.0.0' && [ -s "$(uci -q get dhcp.@dnsmasq[0].serversfile)" ] && echo ads"""
 
 
+# What helps with encrypted DNS hangs: the package's own `restart` leaves it as it is, ours does not.
+HANGS = """/etc/init.d/lcc-asks stop; sleep 1
+now() { pidof https-dns-proxy | tr ' ' '\\n' | sort | tr '\\n' ' '; }
+found() { nslookup -type=ns -timeout=3 -retry=1 org 127.0.0.1 2>/dev/null | grep -q 'nameserver = '; }
+for i in $(seq 20); do found && { echo found before; break; }; sleep 1; done
+was=$(now); kill -STOP $was; found || echo hangs
+/etc/init.d/https-dns-proxy restart >/dev/null 2>&1; sleep 2; found || echo restart does not help
+EVERY=2 /etc/lcc/asks.sh & p=$!
+for i in $(seq 45); do grep -q '"ok": true, "mended": 1' /var/run/lcc-asks && { echo mended; break; }; sleep 1; done
+found && echo found after; [ "$(now)" != "$was" ] && echo others
+kill $p; cat /var/run/lcc-asks; logread | grep 'lcc-asks'; /etc/init.d/lcc-asks start"""
+
+
+def test_encrypted_dns_that_hangs(home):
+    """The line answers, the helper does not: the router starts it again and has written down how it was."""
+    home.api("PUT", "/sections/dns", (home.api("GET", "").get("dns") or {}) | {"https": ["https://dns.quad9.net/dns-query", "https://cloudflare-dns.com/dns-query"]})
+    home.api("PUT", "/sections/alerts", {"probe": ["10.77.10.1"]})           # nobody outside answers a ping in here
+    j = home.apply()
+    assert j["state"] == "ok", j["log"][-1500:]
+    said = home.router.ssh(HANGS, 150, check=False)
+    lines = said.splitlines()
+    assert {"found before", "hangs", "restart does not help", "mended", "found after", "others"} <= set(lines), said
+    assert "the helper at port 5401 does not answer" in said and "State: T" in said, said
+
+
 # The lists are two days old: fetched again, and left alone once they are new.
 AGED = """/etc/init.d/lcc-lists running && echo runs
 aged() { find /tmp/banIP-backup /var/run/adblock-fast -type f -exec touch -d "@$(($(date +%s) - 172800))" {} +; }

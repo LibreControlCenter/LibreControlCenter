@@ -442,6 +442,10 @@ if (length(want.wg)) {
 if (fs.access('/var/run/lcc-lines'))
 	out.lines = json(read('/var/run/lcc-lines') || 'null');
 
+// Whether names on the internet are found, and how often that had to be mended (lcc-asks).
+if (fs.access('/var/run/lcc-asks'))
+	try { out.asks = json(read('/var/run/lcc-asks')); } catch (e) {}
+
 if (length(want.probe)) {
 	out.internet = { online: false };
 	for (let a in want.probe) {

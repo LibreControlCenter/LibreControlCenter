@@ -125,9 +125,13 @@ WRONG = {"snort": "Nobody looks for known attacks: {why}", "packets": "Not every
 RIGHT = {"connections": "Every connection is looked at again", "names": "Dangerous names are looked for again", "all names": "Every name that is looked up is looked at again", "snort": "Known attacks are looked for again", "packets": "Every packet is looked at for known attacks again", "rules": "The rules for known attacks are new again", "own rules": "The rules of your own key for known attacks are in use"}
 
 
+def _many(why: str) -> str:
+    return "they are not there" if why == "it is not there" else why.replace("it is ", "they are ", 1)
+
+
 def watch(site: Site, store: Store, found: list[dict], turned: Callable[[str, bool | None], tuple[str, float] | None], event: Callable[..., Any], now: float) -> None:
     """Told once when it has been wrong for a while, and once when it is over."""
-    seen = set()
+    seen, lists = set(), {}
     for d in found:
         if not d["tell"]:
             continue
@@ -136,17 +140,30 @@ def watch(site: Site, store: Store, found: list[dict], turned: Callable[[str, bo
         if not got:
             continue
         bad, name = got[0] == "bad", d["id"].partition(":")[2]
+        if d["id"].startswith("list:"):                       # told together, further down
+            lists.setdefault((got[0], d["why"] if bad else ""), []).append((name, got[1]))
+            continue
         if d["id"].startswith("apps:"):
             text = (f"What {name} is not to reach may be open: {d['why']}" if bad else f"What {name} is not to reach is blocked again") if name != "first" else \
                 f"The order of the apps on a full line does not hold: {d['why']}" if bad else "The order of the apps on a full line holds again"
         elif d["id"].startswith("apart:"):
             text = f"{name} cannot keep apart what is plugged in at {d['why']}" if bad else f"{name} keeps apart what is plugged in again"
         elif name:
-            what = f"list {name} for rules of the firewall" if d["id"].startswith("addresses:") else f"blocklist {name}"
-            text = f"The {what} does not work: {d['why']}" if bad else f"The {what} works again"
+            text = f"The list {name} for rules of the firewall does not work: {d['why']}" if bad else f"The list {name} for rules of the firewall works again"
         else:
             text = WRONG[d["id"]].format(why=d["why"]) if bad else RIGHT[d["id"]]
         event("blind", text, got[0], detector=d["id"], at=got[1] if bad else now)
+    # After a start without internet all of them are missing at once: that is one thing to tell.
+    whole = sum(d["id"].startswith("list:") for d in found)
+    for (state, why), some in lists.items():
+        names, bad = ", ".join(n for n, _ in some), state == "bad"
+        if len(some) == 1:
+            text = f"The blocklist {names} does not work: {why}" if bad else f"The blocklist {names} works again"
+        elif len(some) == whole:
+            text = f"None of the {whole} blocklists works: {_many(why)}" if bad else f"All {whole} blocklists work again"
+        else:
+            text = f"{len(some)} blocklists do not work ({names}): {_many(why)}" if bad else f"{len(some)} blocklists work again ({names})"
+        event("blind", text, state, detector=",".join(f"list:{n}" for n, _ in some), at=min(t for _, t in some) if bad else now)
     # What is switched off is not blind any more, and nobody has to hear that it works again.
     for key, in store._all("select key from notes where key like 'state:blind:%' and value like 'bad%'"):
         if key not in seen and not key.startswith("state:blind:way:"):

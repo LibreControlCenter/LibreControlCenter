@@ -3,20 +3,71 @@
 # use only while they are new, and neither banIP nor adblock-fast fetches them
 # again by itself. What could not be fetched stays as it was, and an hour later
 # it is tried again.
+#
+# One that is not there at all does not wait that long: after a power cut the
+# router is often up before the line, and then all of them are missing.
+KEPT=/tmp/banIP-backup ADS=/var/run/adblock-fast/dnsmasq.servers
 
 # older <what> <minutes>: nothing there is newer than that.
 older() { [ -z "$(find "$1" -type f -mmin "-$2" 2>/dev/null | head -n 1)" ]; }
 say() { logger -t lcc-lists -p daemon.info "$1"; }
 
+# Nothing can be fetched while names are not found.
+online() { nslookup -type=a downloads.openwrt.org 127.0.0.1 >/dev/null 2>&1; }
+busy() { [ -d /var/run/banIP/banIP.lock ] || ! grep -q '"status": *"active"' /var/run/banIP/banIP.runtime.json 2>/dev/null; }
+
+# How many of the lists are here, and how many are not.
+count() {
+	here=0 gone=0
+	for f in $(uci -q get banip.global.ban_feed); do
+		if [ -n "$(find "$KEPT" -name "banIP.${f}[.-]*" 2>/dev/null)" ]; then here=$((here + 1)); else gone=$((gone + 1)); fi
+	done
+}
+
 look() {
-	if /etc/init.d/banip enabled 2>/dev/null && older /tmp/banIP-backup 1440; then
+	if /etc/init.d/banip enabled 2>/dev/null && older "$KEPT" 1440; then
 		say "fetches the blocklists again"
 		/etc/init.d/banip reload
 	fi
-	if /etc/init.d/adblock-fast enabled 2>/dev/null && older /var/run/adblock-fast/dnsmasq.servers 1440; then
+	if /etc/init.d/adblock-fast enabled 2>/dev/null && older "$ADS" 1440; then
 		say "fetches the ad lists again"
 		/etc/init.d/adblock-fast dl > /dev/null 2>&1
 	fi
 }
 
-while sleep "${EVERY:-3600}"; do look; done
+# After 1, 2, 4 minutes and so on, as soon as the line is there. All of them
+# missing is tried every five minutes. A single one may be gone for good, and
+# each try fetches the others as well: that comes down to once a day.
+bwait=1 bnext=1 await=1 anext=1
+missing() {
+	if /etc/init.d/banip enabled 2>/dev/null; then
+		count
+		most=1440
+		[ $here -gt 0 ] || most=5
+		if [ $gone -eq 0 ]; then bwait=1 bnext=$((minute + 1))
+		elif [ "$minute" -ge "$bnext" ] && ! busy && online; then
+			say "fetches the blocklists again, $gone of $((here + gone)) are missing"
+			/etc/init.d/banip reload
+			bwait=$((bwait * 2))
+			[ $bwait -le $most ] || bwait=$most
+			bnext=$((minute + bwait))
+		fi
+	fi
+	if /etc/init.d/adblock-fast enabled 2>/dev/null; then
+		if [ -s "$ADS" ]; then await=1 anext=$((minute + 1))
+		elif [ "$minute" -ge "$anext" ] && online; then
+			say "fetches the ad lists again, they are missing"
+			/etc/init.d/adblock-fast dl > /dev/null 2>&1
+			await=$((await * 2))
+			[ $await -le 5 ] || await=5
+			anext=$((minute + await))
+		fi
+	fi
+}
+
+EVERY=${EVERY:-3600} minute=0
+step=$((EVERY < 60 ? EVERY : 60))
+while sleep "$step"; do
+	minute=$((minute + 1))
+	if [ $((minute % (EVERY / step))) -eq 0 ]; then look; else missing; fi
+done
