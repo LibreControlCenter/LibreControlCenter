@@ -4,7 +4,7 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
-## Not released yet
+## 0.8.3 (2026-12-28)
 
 After the update there are changes to apply to the router. No Wi-Fi restarts for them.
 
