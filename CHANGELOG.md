@@ -4,6 +4,20 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
+## Not released yet
+
+After the update there are changes to apply to the router. No Wi-Fi restarts for them.
+
+- After the internet was gone for some minutes, names could stay unfound on a router with
+  encrypted DNS until somebody restarted it: hardly anything worked, while LibreControlCenter
+  said that the internet was there. Now the router looks every 20 seconds whether names are
+  found. If they are not although the line answers, it writes down how its helpers for encrypted
+  DNS are, starts them again after a minute, and you are told.
+- Blocklists and ad lists that are not there at all, as after a power cut when the router is up
+  before the line, are fetched a minute after the internet is there, and then every five
+  minutes at the latest until they are here. Before it took an hour.
+- Several blocklists that do not work for the same reason are one message.
+
 ## 0.8.2 (2026-12-26)
 
 After the update there are changes to apply to the router: the lines its firewall writes, and

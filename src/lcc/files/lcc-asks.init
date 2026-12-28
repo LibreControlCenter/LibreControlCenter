@@ -1,0 +1,11 @@
+#!/bin/sh /etc/rc.common
+# Managed by LibreControlCenter.
+START=98
+USE_PROCD=1
+
+start_service() {
+	procd_open_instance
+	procd_set_param command /etc/lcc/asks.sh
+	procd_set_param respawn 3600 60 0
+	procd_close_instance
+}

@@ -129,6 +129,7 @@ class Watch:
             state, since = turned
             event("line", "The internet is gone" + ("" if wan["up"] else ": the line itself is down") if state == "bad" else
                   f"The internet is back after {lasted(now - since)}", state, at=since if state == "bad" else now)
+        self._names(site, store, wan, now, event)
         # Of two lines: the one that is not used may be dead for months, and is missed when it is needed.
         for name, called in (("wan", "first"), ("wan2", "second")):
             ok = ((wan or {}).get("lines") or {}).get(name)
@@ -185,6 +186,26 @@ class Watch:
             if (turned := self._state(store, site.id, "full:" + name, full, now)):
                 event("load", f"The storage of {name} is " + ("almost full" if turned[0] == "bad" else "fine again"), turned[0], name)
         return out
+
+    def _names(self, site: Site, store: Store, wan: dict | None, now: float, event: Callable) -> None:
+        """A line that answers, and names that are not found: for everybody in the house that is no internet either."""
+        on = wan and wan["reachable"] and wan["up"] and wan.get("online") is not False
+        ok = wan.get("names") if wan and on else None
+        # Counted by the router from its start on, so a smaller number is new as well.
+        mended, knew = (wan or {}).get("mended"), int(store.note("mended") or 0)
+        again = bool(mended) and mended != knew
+        if turned := self._state(store, site.id, "names", None if ok is None else not ok, now):
+            state, since = turned
+            if state == "bad":
+                event("line", "The internet is there, but no names are found, so hardly anything works", "bad", at=since)
+            else:
+                event("line", f"Names on the internet are found again after {lasted(now - since)}" + (". The router started encrypted DNS again" if again else ""), "good")
+        elif again and ok and not (store.note("state:names") or "").startswith("bad"):
+            event("line", "For a moment no names on the internet were found. The router started encrypted DNS again, and it works", "info")
+        elif again:
+            return                               # told with the end of it, at the next look
+        if mended is not None and mended != knew:
+            store.note("mended", str(mended))
 
     def _ways(self, site: Site, store: Store, now: float, event: Callable) -> None:
         """Whether the messages themselves get through. What does not is told on the other way, if there is one."""

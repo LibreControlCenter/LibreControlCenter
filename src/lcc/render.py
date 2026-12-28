@@ -1528,6 +1528,11 @@ def lines(c: Ctx) -> str:
         f"share {c.dev.wan2.share}\n" if c.dev.wan2.share else "")
 
 
+def asks(c: Ctx) -> str:
+    """For lcc-asks: whom a ping goes to, and where the helpers for encrypted DNS listen."""
+    return f"# {MANAGED}\n" + "".join(f"probe {a}\n" for a in c.site.alerts.probe) + "".join(f"port {DOH + i}\n" for i in range(1, len(c.site.dns.https) + 1))
+
+
 def avahi(c: Ctx) -> str:
     ifaces = ",".join(f"br-lan.{c.site.network(n).vlan}" for n in c.site.mdns_reflector)
     nets = ", ".join(c.site.mdns_reflector)
@@ -1644,7 +1649,7 @@ SERVICES = {f"/etc/init.d/{NS}-bridge": f"/etc/rc.d/S99{NS}-bridge", f"/etc/init
             f"/etc/init.d/{NS}-moves": f"/etc/rc.d/S18{NS}-moves", f"/etc/init.d/{NS}-hours": f"/etc/rc.d/S18{NS}-hours", f"/etc/init.d/{NS}-lines": f"/etc/rc.d/S21{NS}-lines",
             f"/etc/init.d/{NS}-dial": f"/etc/rc.d/S22{NS}-dial", f"/etc/init.d/{NS}-ports": f"/etc/rc.d/S97{NS}-ports",
             f"/etc/init.d/{NS}-welcome": f"/etc/rc.d/S95{NS}-welcome", f"/etc/init.d/{NS}-stand": f"/etc/rc.d/S98{NS}-stand",
-            f"/etc/init.d/{NS}-intrusion": f"/etc/rc.d/S96{NS}-intrusion", f"/etc/init.d/{NS}-lists": f"/etc/rc.d/S97{NS}-lists",
+            f"/etc/init.d/{NS}-intrusion": f"/etc/rc.d/S96{NS}-intrusion", f"/etc/init.d/{NS}-lists": f"/etc/rc.d/S97{NS}-lists", f"/etc/init.d/{NS}-asks": f"/etc/rc.d/S98{NS}-asks",
             f"/etc/init.d/{NS}-names": f"/etc/rc.d/S18{NS}-names", f"/etc/init.d/{NS}-apps": f"/etc/rc.d/S18{NS}-apps"}
 
 
@@ -1714,7 +1719,7 @@ def own_list(c: Ctx, files: list[File]) -> str:
                                             f"/etc/{NS}/ports.json", f"/etc/{NS}/ports.uc", f"/etc/init.d/{NS}-ports",
                                             f"/etc/{NS}/welcome.json", f"/etc/{NS}/welcome.uc", f"/etc/init.d/{NS}-welcome",
                                             f"/usr/lib/sqm/{NS}.qos", *(f"/etc/{NS}/intrusion{x}" for x in ("", ".sh", ".lua", ".caps")), f"/etc/init.d/{NS}-intrusion",
-                                            f"/etc/{NS}/lists.sh", f"/etc/init.d/{NS}-lists", f"/etc/{NS}/names.sh", f"/etc/init.d/{NS}-names",
+                                            f"/etc/{NS}/lists.sh", f"/etc/init.d/{NS}-lists", f"/etc/{NS}/asks", f"/etc/{NS}/asks.sh", f"/etc/init.d/{NS}-asks", f"/etc/{NS}/names.sh", f"/etc/init.d/{NS}-names",
                                             f"/etc/{NS}/guard.nft", ALONE, ALONE_ARP, f"/etc/{NS}/decoy.nft", f"/etc/{NS}/names.nft", f"/etc/{NS}/sets", f"/etc/{NS}/sets.sh", f"/etc/{NS}/apps", f"/etc/{NS}/apps.sh", f"/etc/init.d/{NS}-apps", COUNTS, f"/etc/{NS}/stand.sh", f"/etc/init.d/{NS}-stand", f"/etc/hotplug.d/iface/90-{NS}-here"}
     out = [f"file {f.dest}" for f in files if f.dest in mine or f.dest.startswith((f"/etc/{NS}/uci.d/", f"/etc/{NS}/spare/"))]
     pk = c.site.packages.get(c.dev.role)
@@ -1812,7 +1817,7 @@ def packages(site: Site, role: str) -> tuple[list[str], list[str]]:
 # --- all files of a device -----------------------------------------------------
 
 ORDER = ["own", "sysctl", "system", "dropbear", "network", "credentials", "radius", "wireless", "ports", "hours", "apps", "moves", "dhcp", "firewall", "cut", "lines", "dial", "welcome",
-         "adblock-fast", "rpcd", "avahi", "banip", "sqm", "bridge", "intrusion", "lists", "names", "stand"]      # what lcc-reload restarts, one after the other
+         "adblock-fast", "rpcd", "avahi", "banip", "sqm", "bridge", "intrusion", "lists", "asks", "names", "stand"]      # what lcc-reload restarts, one after the other
 
 
 def _words(files: list[File]) -> str:
@@ -1927,6 +1932,8 @@ def _files(site: Site, device: str, facts: dict | None = None, standing: bool = 
         if site.threat_blocking.enabled or site.ad_blocking.enabled:
             files += [File(f"/etc/{NS}/lists.sh", _static(f"{NS}-lists"), ["lists"], "0755"),
                       File(f"/etc/init.d/{NS}-lists", _static(f"{NS}-lists.init"), ["lists"], "0755")]
+        files += [File(f"/etc/{NS}/asks", asks(c), ["asks"]), File(f"/etc/{NS}/asks.sh", _static(f"{NS}-asks"), ["asks"], "0755"),
+                  File(f"/etc/init.d/{NS}-asks", _static(f"{NS}-asks.init"), ["asks"], "0755")]
         if site.notes_names:
             files += [File(f"/etc/{NS}/names.sh", _static(f"{NS}-names"), ["names"], "0755"),
                       File(f"/etc/init.d/{NS}-names", _static(f"{NS}-names.init"), ["names"], "0755")]

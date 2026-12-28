@@ -1,0 +1,78 @@
+#!/bin/sh
+# Managed by LibreControlCenter.
+# Are names on the internet found? A line that answers a ping is of no use when
+# they are not. With encrypted DNS all of it goes through helpers
+# (https-dns-proxy), and one that hangs after the line was gone hangs until
+# somebody restarts the router. So they are started again here, and before that
+# it goes into the log how they were: afterwards nobody can tell any more.
+#
+# /etc/lcc/asks:       probe <address>      port <of a helper>
+# /var/run/lcc-asks:   {"ok": true, "mended": 0}      ok: null while the line does not answer
+C=${C:-/etc/lcc/asks} STATE=${STATE:-/var/run/lcc-asks}
+EVERY=${EVERY:-20}   # seconds between two looks
+BAD=3                # looks in a row until something is done
+MOST=90              # and at most so many looks between two tries
+
+probes=$(sed -n 's/^probe //p' "$C") ports=$(sed -n 's/^port //p' "$C")
+say() { logger -t lcc-asks -p "daemon.$1" "$2"; }
+
+# dnsmasq keeps no answer of this kind, so it has to ask. That there is none is an answer, too.
+found() { nslookup -type=ns "-port=$1" -timeout=3 -retry=1 org 127.0.0.1 2>/dev/null | grep -qE 'nameserver = |NXDOMAIN|No answer'; }
+
+line() {
+	[ "$probes" ] || return 0
+	for a in $probes; do ping -c 1 -W 2 "$a" >/dev/null 2>&1 && return 0; done
+	return 1
+}
+
+helpers() { pidof https-dns-proxy; }
+
+# How they are, for whoever looks for the cause.
+note() {
+	for p in $ports; do
+		if found "$p"; then say info "the helper at port $p answers"; else say info "the helper at port $p does not answer"; fi
+	done
+	for p in $(helpers); do
+		say info "helper $p: $(grep -E '^(State|VmRSS|Threads)' "/proc/$p/status" | tr -s '\t\n ' ' ') open files: $(find "/proc/$p/fd" -type l 2>/dev/null | grep -c .)"
+	done
+	netstat -tunp 2>/dev/null | grep https-dns | head -n 12 | while read -r l; do say info "helper's connection: $l"; done
+}
+
+# Its start script leaves one that runs as it is, also for `restart`.
+again() {
+	say warn "names on the internet are not found although the line answers, encrypted DNS is started again"
+	note
+	# shellcheck disable=SC2046
+	kill -9 $(helpers) 2>/dev/null
+	sleep 6
+	[ "$(helpers | wc -w)" -ge "$(echo "$ports" | wc -w)" ] || /etc/init.d/https-dns-proxy start >/dev/null 2>&1
+}
+
+tell() {
+	s="{\"ok\": $1, \"mended\": $mended}"
+	[ "$s" = "$(cat "$STATE" 2>/dev/null)" ] || { echo "$s" > "$STATE.new"; mv "$STATE.new" "$STATE"; }
+}
+
+n=0 next=$BAD gap=$BAD tried='' mended=0
+look() {
+	if found 53; then
+		[ -z "$tried" ] || { mended=$((mended + 1)); say info "names on the internet are found again"; }
+		n=0 next=$BAD gap=$BAD tried=''
+		tell true
+	elif ! line; then
+		# Nothing to be done here, and it counts from the start when it is back.
+		n=0 next=$BAD gap=$BAD
+		tell null
+	else
+		n=$((n + 1))
+		[ $n -lt $BAD ] || tell false
+		if [ "$ports" ] && [ $n -ge $next ]; then
+			again
+			tried=1 gap=$((gap * 2))
+			[ $gap -le $MOST ] || gap=$MOST
+			next=$((n + gap))
+		fi
+	fi
+}
+
+while :; do look; sleep "$EVERY"; done
