@@ -261,22 +261,24 @@ def test_paused_nobody_gets_in_and_resumed_it_is_the_same_one(house, kind):
     new(api, kind=kind, name="ben", **more)                                    # somebody else, who notices nothing
     anna = new(api, kind=kind, name="anna", **more)
     before, url = dict(lists), f"{S}/credentials/{anna['id']}"
-    was = store.credentials()[1]
+    stored = lambda: next(c for c in store.credentials() if c["name"] == "anna")                      # noqa: E731
+    said = lambda: next(c for c in api.get(f"{S}/credentials").json() if c["name"] == "anna")           # noqa: E731
+    was = stored()
     inside = lambda: any(x.startswith(("key ", "user ", "+users ")) and (anna["id"] in x or "anna" in x) for t in (lists["gw"], lists["ap-hall"]) for x in t.splitlines())  # noqa: E731
     assert inside()
 
     r = api.patch(url, json={"paused": True}).json()
     assert r["paused"] > 0 and r["failed"] == {} and not inside() and "was paused" in store.events()[0]["text"]
     assert all(f"off {anna['id']}\n" in lists[d] for d in ("gw", "ap-hall")) and (kind == "certificate" or was["key"] not in lists["gw"] + lists["ap-hall"])
-    assert "key" not in (g := api.get(f"{S}/credentials").json()[1]) and g["paused"] == r["paused"]
+    assert "key" not in (g := said()) and g["paused"] == r["paused"]
     if kind == "certificate":                                                  # it is still a good one, so the server has to be told
         assert crl_of(store) == {int(was["serial"], 16)} and store.revoked() == []
     api.patch(url, json={"paused": True, "name": None})
-    assert api.get(f"{S}/credentials").json()[1]["paused"] == r["paused"]      # since when does not move
+    assert said()["paused"] == r["paused"]      # since when does not move
     assert len([e for e in store.events() if "was paused" in e["text"]]) == 1
 
     assert api.patch(url, json={"paused": False}).json()["paused"] == 0
-    assert store.credentials()[1] == was and "was resumed" in store.events()[0]["text"]
+    assert stored() == was and "was resumed" in store.events()[0]["text"]
     part = lambda t: [x for x in t.splitlines() if not x.startswith("+ca.pem")]                    # noqa: E731
     assert {d: part(t) for d, t in lists.items()} == {d: part(t) for d, t in before.items()}
     if kind == "certificate":
