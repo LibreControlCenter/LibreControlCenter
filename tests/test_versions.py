@@ -172,6 +172,18 @@ def test_every_setting_that_is_new_is_known_as_new(v043):
     assert len(older.ACCOUNTS_BACK) == len(ACCOUNTS) - 1 and len(older.SITE_BACK) == len(STEPS) - 1
 
 
+def test_a_paused_login_does_not_get_in_with_an_older_version(tmp_path):
+    path = tmp_path / "home.db"
+    s = Store(path)
+    for cid, serial, at in (("p1", "", 5), ("c1", "ab", 5), ("p2", "", 0)):
+        s.put_credential({"id": cid, "kind": "password", "name": cid, "made": 1, "serial": serial, "client": "phone", "paused": at})
+    s.db.close()
+    versions.back(path, 3, STEPS, older.SITE_BACK)
+    db = sqlite3.connect(path)
+    assert [r[0] for r in db.execute("select id from credentials")] == ["p2"] == [r[0] for r in db.execute("select id from owners")]
+    assert [r[0] for r in db.execute("select serial from revoked")] == ["ab"] and not db.execute("select 1 from sqlite_master where name = 'paused'").fetchone()
+
+
 def controller(tmp_path):
     sites, data = tmp_path / "sites", tmp_path / "data"
     here = Path(__file__).parent / "versions/0.4.3"

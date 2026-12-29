@@ -71,7 +71,7 @@ class Devices:
         self.out: dict[tuple[str, str], tuple[str, float]] = {}      # (site, mac) → paused, kicked or let in, until when
         self.used_up: dict[tuple[str, str], float] = {}              # (site, mac) → out until, its time is used up
         self.switched: dict[tuple[str, str], bool] = {}                # (site, switch) → on
-        self.no_more: set[str] = set()                                # logins that were revoked
+        self.no_more: set[str] = set()                                # logins that were revoked or paused
         for d in sorted(p.parent for p in folder.glob("*/site.yml")):
             site = load_site(d)
             facts = load_facts(d)
@@ -125,8 +125,8 @@ class Devices:
             elif do != "ban":
                 self.out[site, m] = (do, time.time() + 60 if do == "kick" else 9e12 if do == "allow" else until)
 
-    def revoked(self, site: str, cid: str) -> None:
-        self.no_more.add(cid)
+    def revoked(self, site: str, cid: str, out: bool = True) -> None:
+        (self.no_more.add if out else self.no_more.discard)(cid)
 
     def state(self, site: Site) -> dict:
         now = time.time()

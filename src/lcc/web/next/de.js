@@ -2110,6 +2110,22 @@ export default {
   "Users and certificates are kept there.": "Benutzer und Zertifikate liegen dort.",
   "Using this page": "Diese Seite benutzen",
   "Valid for": "Gültig für",
+  "Resume": "Fortsetzen",
+  "Resume, valid for": "Fortsetzen, gültig für",
+  "{0} is resumed": "{0} gilt wieder",
+  "{0} is paused": "{0} ist pausiert",
+  "{0} paused": "{0} pausiert",
+  "paused since {0}": "pausiert seit {0}",
+  "ran out, paused since {0}": "abgelaufen, pausiert seit {0}",
+  "Now {0}. Then it is paused.": "Jetzt {0}. Danach wird er pausiert.",
+  "Nobody gets in with it now. The password is kept: devices that know it are back once it is resumed.":
+    "Damit kommt jetzt niemand rein. Das Passwort bleibt: Geräte, die es kennen, sind nach dem Fortsetzen wieder da.",
+  "Nobody gets in with it now. The certificate is kept and works again once it is resumed.":
+    "Damit kommt jetzt niemand rein. Das Zertifikat bleibt und gilt nach dem Fortsetzen wieder.",
+  "Disconnected at once, and in again with the same password when you resume it.":
+    "Sofort getrennt, und nach dem Fortsetzen mit demselben Passwort wieder drin.",
+  "Disconnected at once, and in again with the same certificate when you resume it.":
+    "Sofort getrennt, und nach dem Fortsetzen mit demselben Zertifikat wieder drin.",
   "Valid for, counted from now": "Gültig für, ab jetzt gerechnet",
   "Value": "Wert",
   "Values": "Werte",

@@ -510,8 +510,8 @@ two minutes. It does not go together with the Home Assistant add-on.
   or only the line between them, and two that both change things are worse than
   none for an hour.
 - After taking over from one that was silent, it reads the Wi-Fi logins back from
-  the devices, so that what was handed out or revoked in the last moments stays
-  so (somebody new is called "Unknown" until you give them a name again). Changes
+  the devices, so that what was handed out, paused or revoked in the last moments
+  stays so (somebody new is called "Unknown" until you give them a name again). Changes
   on several sites that were under way stay stopped until somebody goes on with
   them. What else was applied after the last copy shows as "Changed past the
   controller".
@@ -688,7 +688,8 @@ on the page and apply that, while the newer version still runs: only it can clea
 the devices what it put there. The second one takes the databases back; what was
 counted and recorded since the update stays, and how each file was before is
 beside it. Second factors, passkeys and company logins are lost on the way to 0.4.3, which
-has none of them: whoever had one gets in with the password alone, or not at all. The way back leads
+has none of them: whoever had one gets in with the password alone, or not at all. A version
+that cannot pause a login would let everybody paused in again, so those are revoked on the way. The way back leads
 to 0.4.0 at most; for anything older, use the backup.
 
 Try a new version on one site before the others: `lcc plan` with the new version

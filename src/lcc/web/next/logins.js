@@ -75,9 +75,25 @@ export function endWords(t) {
       ? tr`until ${d.toLocaleDateString(loc, { weekday: "long" })}, ${h}`
       : tr`until ${d.toLocaleDateString(loc, { day: "numeric", month: "long", ...(days > 300 ? { year: "numeric" } : {}) })}`;
 }
+const ranOut = (g) => g.until > 0 && g.until * 1000 <= Date.now();
+const pausedWords = (g) => {
+  const d = new Date(g.paused * 1000),
+    day = d.toLocaleDateString(loc, {
+      day: "numeric",
+      month: "long",
+      ...(d.getFullYear() !== new Date().getFullYear() ? { year: "numeric" } : {}),
+    });
+  return ranOut(g) ? tr`ran out, paused since ${day}` : tr`paused since ${day}`;
+};
 export const loginWords = (w) => {
-  const l = loginsOf(w);
-  return !l.length ? tr("none yet") : l.length < 5 ? l.map((x) => x.name).join(", ") : `${l.length}`;
+  const l = loginsOf(w),
+    on = l.filter((x) => !x.paused),
+    off = l.length - on.length;
+  return !l.length
+    ? tr("none yet")
+    : [on.length && (on.length < 5 ? on.map((x) => x.name).join(", ") : `${on.length}`), off && tr`${off} paused`]
+        .filter(Boolean)
+        .join(", ");
 };
 const trouble = (failed, out) =>
   Object.entries(failed || {})
@@ -206,24 +222,46 @@ function One({ g, fresh, onMade, onNews, vlans }) {
     cert = g.kind === "certificate";
   useEffect(() => {
     if (fresh) setGot(fresh);
-    else s.run(async () => setGot(await api("POST", url + "/show")));
-  }, [g.id, g.name, fresh]);
+    else if (!g.paused) s.run(async () => setGot(await api("POST", url + "/show")));
+  }, [g.id, g.name, g.paused, fresh]);
   const change = async (body) => {
     const r = await api("PATCH", url, body);
     await again();
-    onNews(trouble(r.failed));
+    onNews(trouble(r.failed, body.paused));
+    return r;
+  };
+  const resume = async (more) => {
+    const r = await change({ paused: false, ...more });
+    if (!Object.keys(r.failed).length) toast(tr`${r.name} is resumed`);
   };
   return (
     html`<div class="opt-in">
-      ${got && html`<${Handover} got=${got} />`}
+      ${g.paused > 0 && (
+        html`<p class="strong">
+          ${cert
+            ? tr("Nobody gets in with it now. The certificate is kept and works again once it is resumed.")
+            : tr("Nobody gets in with it now. The password is kept: devices that know it are back once it is resumed.")}
+        </p>`
+      )}
+      ${g.paused > 0 &&
+        (ranOut(g) ? (
+          html`<${Choice} label="Resume, valid for" value=${null} options=${VALID} onSave=${(m) => resume({ minutes: m })} />`
+        ) : (
+          html`<button type="button" class="btn go wide" disabled=${s.busy} onClick=${() => s.run(() => resume({}))}>
+            Resume
+          </button>`
+        ))}
+      ${got && (!g.paused || got.p12) && html`<${Handover} got=${got} />`}
       <${Err} onReset=${s.clear}>${s.error}<//>
-      <${Choice}
-        label="Valid for, counted from now"
-        value=${g.until ? null : 0}
-        options=${VALID}
-        onSave=${(m) => change({ minutes: m })}
-        hint=${g.until ? tr`Now ${endWords(g.until)}.` : ""}
-      />
+      ${!(g.paused && ranOut(g)) && (
+        html`<${Choice}
+          label="Valid for, counted from now"
+          value=${g.until ? null : 0}
+          options=${VALID}
+          onSave=${(m) => change({ minutes: m })}
+          hint=${g.until ? tr`Now ${endWords(g.until)}. Then it is paused.` : ""}
+        />`
+      )}
       ${(vlans || g.network) && (
         html`<${Choice}
           label="Network"
@@ -269,6 +307,28 @@ function One({ g, fresh, onMade, onNews, vlans }) {
           await again();
         }}
       />
+      ${!g.paused && (
+        html`<div class="f">
+          <button
+            type="button"
+            class="btn"
+            disabled=${s.busy}
+            onClick=${() =>
+              s.run(async () => {
+                const r = await change({ paused: true });
+                if (!Object.keys(r.failed).length) toast(tr`${r.name} is paused`);
+              })
+            }
+          >
+            Pause
+          </button>
+          <p class="hint">
+            ${cert
+              ? tr("Disconnected at once, and in again with the same certificate when you resume it.")
+              : tr("Disconnected at once, and in again with the same password when you resume it.")}
+          </p>
+        </div>`
+      )}
       <${Remove}
         label="Revoke"
         sure=${tr`${g.name} is disconnected at once and cannot join again. Nobody else notices.`}
@@ -413,7 +473,7 @@ export function Logins({ w, first, name = "", minutes }) {
     [made, setMade] = useState({}),
     live = store.live,
     sig = loginsOf(w)
-      .map((g) => `${g.id}${g.name}${g.until}${g.network}`)
+      .map((g) => `${g.id}${g.name}${g.until}${g.network}${g.paused}`)
       .join();
   const [got, err] = useApi("credentials", [turn, sig]),
     list = (got || []).filter(fits(w)),
@@ -455,7 +515,7 @@ export function Logins({ w, first, name = "", minutes }) {
           html`<div key=${g.id}>
             <button
               type="button"
-              class=${"opt-row" + (open === g.id ? " on" : "")}
+              class=${"opt-row" + (open === g.id ? " on" : "") + (g.paused ? " off" : "")}
               aria-expanded=${open === g.id}
               onClick=${() => setOpen(open === g.id ? null : g.id)}
             >
@@ -471,8 +531,7 @@ export function Logins({ w, first, name = "", minutes }) {
                             ${netName(g.network)}
                           </i>`
                         ),
-                        endWords(g.until),
-                        seen(g),
+                        ...(g.paused ? [pausedWords(g)] : [endWords(g.until), seen(g)]),
                       ]
                         .filter(Boolean)
                         .flatMap((x, i) => (i ? [", ", x] : [x]))}

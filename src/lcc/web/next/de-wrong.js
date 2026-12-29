@@ -191,7 +191,8 @@ export const WRONG = [
   ["a password, a login or a certificate", "ein Passwort, ein Zugang oder ein Zertifikat"],
   ["this Wi-Fi has no individual passwords at the moment", "dieses WLAN hat gerade keine eigenen Passwörter"],
   ["this Wi-Fi does not have individual passwords", "dieses WLAN hat keine eigenen Passwörter"],
-  ["{0} are the most; revoke one first", "mehr als {0} gehen nicht; sperre zuerst einen"],
+  ["{0} are the most; pause or revoke one first", "mehr als {0} gehen nicht; pausiere oder widerrufe zuerst einen"],
+  ["its time is over; say how long it is valid from now on", "seine Zeit ist um; sag, wie lange er ab jetzt gilt"],
   [
     "a certificate is made out to its name; revoke it and make another",
     "ein Zertifikat ist auf seinen Namen ausgestellt; sperre es und mache ein neues",

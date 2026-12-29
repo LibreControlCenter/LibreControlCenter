@@ -250,6 +250,32 @@ def test_a_password_of_ones_own(phone):
     assert "Clara" not in [g["name"] for g in phone.api("/credentials")]
 
 
+def test_a_login_is_paused_and_resumed(phone):
+    clara = lambda: next(g for g in phone.api("/credentials") if g["id"] == "p1clara")                 # noqa: E731
+    here = lambda: "Galaxy-Tab" in json.dumps(phone.api("/live")["clients"])                           # noqa: E731
+    row = phone.page.locator(".opt-row", has_text="Clara")
+    phone.open("#/wifi?logins:visitors:p1clara")
+    word = phone.page.locator(".opt-in .pass").inner_text()
+    phone.tap("Pause")
+    phone.wait(900)
+    phone.app.state.controller.monitor.poll_site("demo")
+    assert clara()["paused"] and "paused since" in row.inner_text() and not phone.page.locator(".opt-in .qr").count() and not here()
+    phone.tap("Resume")
+    phone.wait(900)
+    phone.app.state.controller.monitor.poll_site("demo")
+    assert not clara()["paused"] and phone.page.locator(".opt-in .pass").inner_text() == word and here()
+
+    # Its time is over: it says for how long before it goes on.
+    store = phone.app.state.controller.store("demo")
+    store.put_credential(next(c for c in store.credentials() if c["id"] == "p1clara") | {"until": int(time.time()) - 60, "paused": int(time.time()) - 60})
+    phone.app.state.controller.monitor.poll_site("demo")
+    phone.open("#/wifi?logins:visitors:p1clara")
+    assert "ran out, paused since" in row.inner_text() and not phone.page.get_by_role("button", name="Resume").count()
+    phone.page.get_by_role("group", name="Resume, valid for").get_by_role("button", name="3 days").tap()
+    phone.wait(900)
+    assert not clara()["paused"] and clara()["until"] > time.time() + 200000
+
+
 OUTSIDE = """() => [...document.querySelectorAll(".elsewhere, .pane, .opt-in, .sheet")].map((e) => {
   const copy = e.cloneNode(true); copy.querySelectorAll("option, .qr, .pass").forEach((x) => x.remove()); return copy.textContent; }).join(" ")"""
 
@@ -326,6 +352,15 @@ def test_a_certificate(phone):
         phone.tap("Certificate with its key", exact=False)
     assert got.value.suggested_filename == "dora.p12" and got.value.path().stat().st_size > 1500
     assert next(c for c in phone.api("/credentials") if c["name"] == "dora")["kind"] == "certificate"
+    # A new one for a login that is paused can be saved too: there is no second time.
+    phone.tap("Pause")
+    phone.wait(900)
+    phone.open(f"#/security?users:{next(c for c in phone.api('/credentials') if c['name'] == 'dora')['id']}")
+    assert not phone.page.get_by_text("Save it now").count() and phone.page.get_by_role("button", name="Resume").count()
+    phone.tap("Issue a new certificate")
+    phone.tap("Issue a new certificate")
+    phone.page.get_by_text("Save it now").wait_for()
+    assert next(c for c in phone.api("/credentials") if c["name"] == "dora")["paused"]
 
 
 def test_from_a_password_to_certificates(phone):
