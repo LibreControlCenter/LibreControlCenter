@@ -4,7 +4,7 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
-## 0.9.0 (2026-12-29)
+## 0.9.0 (2026-12-30)
 
 Before you update: a login for the Wi-Fi whose time is over is paused from now on.
 Before it was deleted. Going back to an older version revokes the paused ones, because
