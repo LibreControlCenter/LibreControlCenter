@@ -1,5 +1,5 @@
 name: LibreControlCenter
-version: "0.9.0"
+version: "0.9.1"
 slug: librecontrolcenter
 description: Controller for OpenWrt networks
 url: https://github.com/LibreControlCenter/LibreControlCenter

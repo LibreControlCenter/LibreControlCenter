@@ -4,6 +4,14 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
+## 0.9.1 (2026-12-31)
+
+There is nothing to apply after the update.
+
+- With a key from snort.org you were told "Nobody looks for new attacks: its rules are 3 days
+  old" when snort.org had simply published nothing new for three days, as over Christmas.
+  Now it goes by when the rules were last fetched. If that fails for three days, you are still told.
+
 ## 0.9.0 (2026-12-30)
 
 Before you update: a login for the Wi-Fi whose time is over is paused from now on.

@@ -120,7 +120,7 @@ class Monitor:
         weakref.finalize(self, shutil.rmtree, self._control, True)          # with it, or when the program ends
         self._poll = poll or (lambda site, name: ssh_poll(site, name, ssh, self._control, log=self._read.get((site.id, name), -1)))
         self._read: dict[tuple[str, str], int] = {}    # (site, device) → the last line of its log that is here
-        self.refused: Callable[[Site], str | None] = lambda site: None      # why it does not have the rules of its own key
+        self.rules: Callable[[Site, dict], None] = lambda site, i: None     # what the controller knows about the rules of its own key
         self.flows = flows.Flows()
         self.lists: Lists | None = None                 # addresses for rules of the firewall
         self.apps: Apps | None = None                   # names of apps, for the DNS
@@ -176,7 +176,7 @@ class Monitor:
             r["flows_read"] = connected[site.gateway.name]["flows"] is not None
         for r in results.values():
             if isinstance(r, dict) and r.get("intrusion"):
-                r["intrusion"]["refused"] = self.refused(site)
+                self.rules(site, r["intrusion"])
             if isinstance(r, dict) and self.lists and r.get("sets") is not None:
                 r["address_lists"] = self.lists.state(site, r["sets"])
             if isinstance(r, dict) and self.apps and r.get("apps") is not None:

@@ -154,6 +154,15 @@ class Signatures:
         """Why the router of this site may not have the rules of its key, or only old ones."""
         return self.packs.why.get(site.intrusion.key or "") or self.refused.get(site.id)
 
+    def state(self, site: Site, i: dict) -> None:
+        """What only the controller knows about the ones on the router. It gets them when they
+        change, and snort.org has weeks without anything new: as old as they are is when they
+        were last asked for, not when the router got them."""
+        i["refused"] = self.said(site)
+        got = self._ready.get((site.intrusion.key or "", version(str(i.get("version") or ""))))
+        if got and i.get("set") in ("security", "balanced") and i.get("own") == got[1]:
+            i["since"] = got[0]
+
     def renew(self, key: str, now: float) -> None:
         if self.packs.renew(key, now):
             with self._lock:
