@@ -85,7 +85,7 @@ NEW = {
     },
 }
 # The steps of accounts.db and of a site's database that a version has.
-DATABASES = {"0.4.0": (1, 1), "0.4.1": (1, 1), "0.4.2": (1, 1), "0.4.3": (1, 1), "0.5.0": (2, 1), "0.5.1": (2, 1), "0.5.2": (2, 1), "0.5.4": (2, 1), "0.5.5": (2, 1), "0.5.6": (2, 1), "0.7.0": (2, 2), "0.8.0": (2, 3), "0.8.1": (3, 3), "0.8.2": (3, 3), "0.8.3": (3, 3)}
+DATABASES = {"0.4.0": (1, 1), "0.4.1": (1, 1), "0.4.2": (1, 1), "0.4.3": (1, 1), "0.5.0": (2, 1), "0.5.1": (2, 1), "0.5.2": (2, 1), "0.5.4": (2, 1), "0.5.5": (2, 1), "0.5.6": (2, 1), "0.7.0": (2, 2), "0.8.0": (2, 3), "0.8.1": (3, 3), "0.8.2": (3, 3), "0.8.3": (3, 3), "0.9.0": (3, 4)}
 
 
 def number(version: str) -> tuple[int, ...]:
@@ -162,6 +162,8 @@ def look(sites: Path, data: Path, version: str, load: Any) -> tuple[list[str], l
                     lost += [f"{n} cannot sign in with a passkey" for (n,) in db.execute("select distinct user from passkeys order by user")]
                     lost += [f"{n} cannot sign in with the company's login" for (n,) in db.execute("select name from users where company is not null order by name")]
                     lost += ["nobody has to agree to changes any more"] if db.execute("select 1 from second").fetchone() else []
+                if steps is SITE and to < 4 <= have:
+                    lost += [f"{n} is paused, which the older version does not know: revoked there" for (n,) in db.execute("select name from credentials where id in (select id from paused) order by name")]
         finally:
             db.close()
     return first, lost, todo

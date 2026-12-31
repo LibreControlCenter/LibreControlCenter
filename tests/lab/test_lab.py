@@ -2174,7 +2174,8 @@ def test_wifi_hours_wait_for_a_clock_that_is_set(home):
 def test_logins_of_ones_own(home, which):
     """A password, a user and a certificate, each only for one person: they let
     in, into the network they were given, also without the controller and with
-    the clock a router has after a power cut, and not any more once revoked."""
+    the clock a router has after a power cut, not while paused, and not any more
+    once revoked."""
     from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat, pkcs12
     r = home.router
     new = lambda **k: home.api("POST", "/credentials", k)  # noqa: E731
@@ -2204,6 +2205,15 @@ def test_logins_of_ones_own(home, which):
     r.ssh("/etc/init.d/sysntpd stop; date -s @$(find /etc -type f -exec date -r {} +%s \\; | sort -n | tail -1); for s in radiusd dnsmasq; do /etc/init.d/$s restart; done; sleep 3", check=False)
     all_in("after a power cut")
     home.serve()
+    turn = lambda paused: [home.api("PATCH", f"/credentials/{x['id']}", {"paused": paused})["failed"] for x in (phone, user, cert)]     # noqa: E731
+    assert not any(turn(True))
+    time.sleep(5)
+    for x, _ in who:
+        if x is not heater:
+            assert not home.probe(**x)["join"], ("paused", x["ssid"], x["how"])
+    assert not any(turn(False))
+    time.sleep(5)
+    all_in("resumed, with what they had")
     for x in (phone, user, cert):
         assert not home.api("DELETE", f"/credentials/{x['id']}")["failed"]
     time.sleep(5)

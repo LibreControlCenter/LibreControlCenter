@@ -236,12 +236,111 @@ def test_running_out_and_no_waiting(house):
     assert "allow 02:00:00:00:00:99 " in house.state.lists["cut"] and "98" not in house.state.lists["cut"]
     assert [bool(x["seen"]) for x in store.credentials()] == [True, False, False]
     credentials.settle(ctl, "s", site, {"clients": []}, {}, time.time() + 3700)
-    assert [g["name"] for g in store.credentials()] == ["Ben"] and len(store.revoked()) == 1 and c["id"]
-    assert "run out" in store.events()[0]["text"]
+    assert {g["name"]: bool(g["paused"]) for g in store.credentials()} == {"Anna": True, "Ben": False, "scanner": True} and not store.revoked() and c["id"]
+    assert "has run out and is paused" in store.events()[0]["text"]
+    many = len(store.events())
+    credentials.settle(ctl, "s", site, {"clients": []}, {}, time.time() + 7200)
+    assert len(store.events()) == many                                         # said once
+    for x in store.credentials():
+        if x["name"] != "Ben":
+            store.drop_credential(x["id"])
     credentials.applied(ctl, "s", edit_site(ctl.site_dir("s"), ppsk_off), ["gw"])
     assert [g["name"] for g in store.credentials()] == ["Ben"]                 # switched off, so still there
     credentials.applied(ctl, "s", edit_site(ctl.site_dir("s"), lambda d: d["wifi"].update(wlans=[w for w in d["wifi"]["wlans"] if w["id"] != "visitors"])), ["gw"])
     assert store.credentials() == []                                           # they go with their Wi-Fi
+
+
+def crl_of(store):
+    return {r.serial_number for r in x509.load_pem_x509_crl(store.note("crl").encode())}
+
+
+@pytest.mark.parametrize("kind", ["password", "login", "certificate"])
+def test_paused_nobody_gets_in_and_resumed_it_is_the_same_one(house, kind):
+    api, lists, store = TestClient(house), house.state.lists, house.state.controller.store("s")
+    more = {"wlan": "visitors"} if kind == "password" else {}
+    new(api, kind=kind, name="ben", **more)                                    # somebody else, who notices nothing
+    anna = new(api, kind=kind, name="anna", **more)
+    before, url = dict(lists), f"{S}/credentials/{anna['id']}"
+    stored = lambda: next(c for c in store.credentials() if c["name"] == "anna")                      # noqa: E731
+    said = lambda: next(c for c in api.get(f"{S}/credentials").json() if c["name"] == "anna")           # noqa: E731
+    was = stored()
+    inside = lambda: any(x.startswith(("key ", "user ", "+users ")) and (anna["id"] in x or "anna" in x) for t in (lists["gw"], lists["ap-hall"]) for x in t.splitlines())  # noqa: E731
+    assert inside()
+
+    r = api.patch(url, json={"paused": True}).json()
+    assert r["paused"] > 0 and r["failed"] == {} and not inside() and "was paused" in store.events()[0]["text"]
+    assert all(f"off {anna['id']}\n" in lists[d] for d in ("gw", "ap-hall")) and (kind == "certificate" or was["key"] not in lists["gw"] + lists["ap-hall"])
+    assert "key" not in (g := said()) and g["paused"] == r["paused"]
+    if kind == "certificate":                                                  # it is still a good one, so the server has to be told
+        assert crl_of(store) == {int(was["serial"], 16)} and store.revoked() == []
+    api.patch(url, json={"paused": True, "name": None})
+    assert said()["paused"] == r["paused"]      # since when does not move
+    assert len([e for e in store.events() if "was paused" in e["text"]]) == 1
+
+    assert api.patch(url, json={"paused": False}).json()["paused"] == 0
+    assert stored() == was and "was resumed" in store.events()[0]["text"]
+    part = lambda t: [x for x in t.splitlines() if not x.startswith("+ca.pem")]                    # noqa: E731
+    assert {d: part(t) for d, t in lists.items()} == {d: part(t) for d, t in before.items()}
+    if kind == "certificate":
+        assert crl_of(store) == set()
+    api.patch(url, json={"paused": True})
+    api.delete(url)
+    assert f"off {anna['id']}" not in lists["gw"] and len(store.credentials()) == 1
+    if kind == "certificate":                                                  # and revoked it stays
+        assert crl_of(store) == {int(was["serial"], 16)}
+
+
+def test_resumed_after_its_time(house):
+    ctl, api = house.state.controller, TestClient(house)
+    a = new(api, kind="password", wlan="visitors", name="Anna", minutes=60)
+    url, store = f"{S}/credentials/{a['id']}", ctl.store("s")
+    store.put_credential(store.credentials()[0] | {"until": int(time.time()) - 5})
+    credentials.settle(ctl, "s", load_site(ctl.site_dir("s")), {"clients": []}, {}, time.time())
+    r = api.patch(url, json={"paused": False})
+    assert r.status_code == 422 and "its time is over" in r.text and store.credentials()[0]["paused"]
+    assert api.patch(url, json={"paused": False, "minutes": 60}).json()["until"] > time.time() and a["password"] in house.state.lists["gw"]
+    api.patch(url, json={"paused": True})
+    assert api.patch(url, json={"minutes": 0}).json()["paused"]                # another end is not a yes
+    assert api.post(url + "/renew", json={}).json()["password"] not in house.state.lists["gw"]
+
+
+def test_paused_ones_do_not_count(house, monkeypatch):
+    monkeypatch.setitem(credentials.MOST, "password", 1)
+    api = TestClient(house)
+    a = new(api, kind="password", wlan="visitors", name="Anna")
+    assert "pause or revoke one" in new(api, kind="password", wlan="visitors", name="Ben").text
+    api.patch(f"{S}/credentials/{a['id']}", json={"paused": True})
+    assert new(api, kind="password", wlan="visitors", name="Ben")["name"] == "Ben"
+    assert api.patch(f"{S}/credentials/{a['id']}", json={"paused": False}).status_code == 422
+
+
+def test_paused_for_a_controller_that_takes_over(house):
+    """What the first one did last only the devices know. Paused is not revoked,
+    and what is paused here is not let in by a device that was away."""
+    api, lists, first = TestClient(house), house.state.lists, house.state.controller.store("s")
+    site = load_site(house.state.controller.site_dir("s"))
+    ids = {n: new(api, kind="password", wlan="visitors", name=n)["id"] for n in ("Anna", "Ben", "Clara")}
+    second = Store()
+    for c in first.credentials():
+        second.put_credential(c | ({"paused": 7} if c["name"] == "Clara" else {}))
+    api.patch(f"{S}/credentials/{ids['Anna']}", json={"paused": True})
+    api.delete(f"{S}/credentials/{ids['Ben']}")
+    assert credentials.learn(second, site, {d: lists[d] for d in ("gw", "ap-hall")}) == (1, 1)
+    got = {c["name"]: c["paused"] for c in second.credentials()}
+    assert set(got) == {"Anna", "Clara"} and got["Anna"] > 7 and got["Clara"] == 7
+    assert credentials.learn(second, site, {d: lists[d] for d in ("gw", "ap-hall")}) == (0, 0)
+
+
+def test_paused_in_a_backup(house):
+    api, store, other, old = TestClient(house), house.state.controller.store("s"), Store(), Store()
+    a = new(api, kind="password", wlan="visitors", name="Anna")
+    api.patch(f"{S}/credentials/{a['id']}", json={"paused": True})
+    got = credentials.pack(store)
+    assert credentials.unpack(other, got) and other.credentials() == store.credentials() and other.credentials()[0]["paused"]
+    was = {**got, "list": [{k: v for k, v in c.items() if k != "paused"} for c in got["list"]]}       # from before there was a pause
+    assert credentials.unpack(old, was) and old.credentials()[0]["paused"] == 0
+    with pytest.raises(ValueError):
+        credentials.unpack(Store(), {**got, "list": [got["list"][0] | {"paused": "no"}]})
 
 
 def test_whose_login_it_came_with():

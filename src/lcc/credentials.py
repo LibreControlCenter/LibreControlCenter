@@ -7,7 +7,8 @@
   Its private key is made for it once, handed over, and never kept.
 
 The last two count in every Wi-Fi that asks the site's own RADIUS server.
-Each can end by itself and can lead to a network of its own.
+Each can end by itself and can lead to a network of its own. One whose time
+is over is paused: it lets nobody in, and is as it was once it is resumed.
 
 They live in the controller's store, never in the site: going back to an
 earlier state must not let somebody in again. Every device that needs them
@@ -38,7 +39,7 @@ PUSH = f"[ -x {SH} ] || {{ echo 'not there yet'; exit 9; }}; {SH} take"
 KINDS = {"password": "password", "login": "login", "certificate": "certificate"}
 # Nothing that looks like something else when read out or typed in.
 LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"
-MOST = {"password": 200, "login": 2000, "certificate": 2000}      # hostapd tries every password
+MOST = {"password": 200, "login": 2000, "certificate": 2000}      # hostapd tries every password. Paused ones are not on the devices and do not count
 NAME = re.compile(r"^[^\x00-\x1f\x7f]{1,40}\Z")
 PASSWORD = re.compile(r"^[\x21-\x7e]([\x20-\x7e]{6,61}[\x21-\x7e])\Z")
 CERT_DAYS = 1825                       # the end somebody asks for is kept by the RADIUS server
@@ -91,7 +92,8 @@ def _server(store: Any, site: Site, ca: dict[str, str]) -> str:
 def _crl(store: Any, ca: dict[str, str]) -> str:
     """The same text as long as nobody else is revoked, or every poll would
     find another list."""
-    revoked = store.revoked()
+    # A paused certificate is still a good one, so its server has to be told.
+    revoked = sorted({**{c["serial"]: c["paused"] for c in store.credentials() if c["serial"] and c["paused"]}, **dict(store.revoked())}.items())
     mark = digest(ca["cert"] + repr(revoked))
     if store.note("crl_of") != mark:
         store.note("crl", pki.crl(ca, revoked))
@@ -130,7 +132,10 @@ def _mark(u: dict) -> str:
 
 def listing(site: Site, device: str, creds: list[dict], store: Any = None) -> str:
     """What this device should have in /etc/lcc/credentials. Somebody whose
-    time is over is still in it until the next poll takes them out."""
+    time is over is still in it until the next poll takes them out. Of the
+    paused ones it has only the number, for a controller that takes over."""
+    off = [f"off {c['id']}" for c in creds if c.get("paused")] if needs(site, device) else []
+    creds = [c for c in creds if not c.get("paused")]
     # Somebody whose network is gone does not end up in another one.
     creds = [c for c in creds if not c["network"] or network_of(site, c)]
     ppsk = {w.id: w for w in ppsk_wlans(site, device)}
@@ -147,7 +152,7 @@ def listing(site: Site, device: str, creds: list[dict], store: Any = None) -> st
         ca = authority(store, site)
         for name, text in (("ca.pem", ca["cert"] + _crl(store, ca)), ("server.pem", _server(store, site, ca)), ("users", _users(site, users))):
             out += [f"+{name} {line}" for line in text.splitlines()]
-    return "".join(f"{x}\n" for x in out)
+    return "".join(f"{x}\n" for x in out + off)
 
 
 def digest(text: str) -> str:
@@ -218,7 +223,8 @@ def learned(ctl: Any, name: str, site: Site) -> bool:
 
 def learn(store: Any, site: Site, lists: dict[str, str]) -> tuple[int, int]:
     """The lists of the devices into the store: how many are new or changed,
-    and how many are gone."""
+    and how many are gone. What is paused here stays so, whatever they say: it
+    may have been paused while one of them was away."""
     have, here, new, now = {c["id"]: c for c in store.credentials()}, set(), 0, int(time.time())
     nets = {n.vlan: n for n in site.networks}
     where = lambda vlan: {"network": nets[vlan].name, "vlan": vlan} if vlan in nets else {}         # noqa: E731
@@ -228,6 +234,13 @@ def learn(store: Any, site: Site, lists: dict[str, str]) -> tuple[int, int]:
             words[m[1]] = re.sub(r"\\(.)", r"\1", m[2])
         for line in text.splitlines():
             kind, _, rest = line.partition(" ")
+            if kind == "off":
+                here.add(rest)
+                if (was := have.get(rest)) and not was["paused"]:
+                    have[rest] = was | {"paused": now}
+                    store.put_credential(have[rest])
+                    new += 1
+                continue
             if kind == "key":
                 wlan, until, vlan, cid, key = rest.split(" ", 4)
                 it = {"kind": "password", "wlan": wlan, "key": key}
@@ -246,12 +259,13 @@ def learn(store: Any, site: Site, lists: dict[str, str]) -> tuple[int, int]:
                 store.put_credential({"id": cid, "name": name, "made": now, "until": int(until)} | it | where(int(vlan)))
                 new += 1
             elif was["key"] != it.get("key", was["key"]) or was["until"] != int(until):
-                store.put_credential(was | it | {"until": int(until)})
+                have[cid] = was | it | {"until": int(until)}
+                store.put_credential(have[cid])
                 new += 1
     _learn_moves(store, site, lists, now)
     # Gone is what every device that has a say does not have.
     said = {c["id"] for dev in lists for c in _on(site, dev, list(have.values()))}
-    gone = [c for i, c in have.items() if i in said and i not in here]
+    gone = [c for i, c in have.items() if i in said and i not in here and not c["paused"]]
     for c in gone:
         drop(store, c, now)
     return new, len(gone)
@@ -288,10 +302,11 @@ def settle(ctl: Any, name: str, site: Site, seen: dict, snaps: dict[str, dict], 
     store = ctl.store(name)
     if not learned(ctl, name, site):
         return
-    for c in store.credentials():
-        if c["until"] and c["until"] <= now:
-            drop(store, c, now)
-            store.event("applied", f"The {KINDS[c['kind']]} of {c['name']} has run out", "info")
+    with ctl.credentials_lock:             # somebody may be giving it more time right now
+        for c in store.credentials():
+            if c["until"] and c["until"] <= now and not c["paused"]:
+                store.put_credential(c | {"paused": int(now)})
+                store.event("applied", f"The {KINDS[c['kind']]} of {c['name']} has run out and is paused", "info")
     here = {c["login"]["id"] for c in seen["clients"] if (c.get("login") or {}).get("id")}
     if here:
         store.credentials_here(now, here)
@@ -338,7 +353,7 @@ def _sound(c: Any) -> bool:
     try:
         return (c["kind"] in KINDS and bool(re.fullmatch(r"[a-z][0-9a-f]{1,32}", c["id"])) and bool((NAME if c["kind"] == "password" else USER).match(c["name"])) and c["name"] != "DEFAULT"
                 and (c["key"] == "" if c["kind"] == "certificate" else bool(PASSWORD.match(c["key"]))) and bool(re.fullmatch(r"[a-z0-9_]{0,64}", c["wlan"]))
-                and bool(re.fullmatch(r"[0-9a-f]{0,64}", c["serial"])) and all(type(c[k]) is int and c[k] >= 0 for k in ("vlan", "until", "made", "seen"))
+                and bool(re.fullmatch(r"[0-9a-f]{0,64}", c["serial"])) and all(type(c[k]) is int and c[k] >= 0 for k in ("vlan", "until", "made", "seen")) and type(c.get("paused", 0)) is int and c.get("paused", 0) >= 0
                 and all(re.fullmatch(r"[\w. -]{0,64}", c.get(k) or "") for k in ("network", "client")))
     except (KeyError, TypeError, AttributeError):
         return False
@@ -446,6 +461,10 @@ def add(app: FastAPI, ctl: Any) -> None:
     def certificate(site: str, s: Site, name: str) -> dict:
         return pki.issue(authority(ctl.store(site), s), name, dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=CERT_DAYS))
 
+    def room(site: str, kind: str) -> None:
+        if sum(c["kind"] == kind and not c["paused"] for c in ctl.store(site).credentials()) >= MOST[kind]:
+            raise ValueError(f"{MOST[kind]} are the most; pause or revoke one first")
+
     def until(minutes: int) -> int:
         return int(time.time()) + minutes * 60 if minutes else 0
 
@@ -475,8 +494,7 @@ def add(app: FastAPI, ctl: Any) -> None:
             raise ValueError("this site has no RADIUS server")
         with ctl.credentials_lock:
             name = named(site, kind, name)
-            if sum(c["kind"] == kind for c in store.credentials()) >= MOST[kind]:
-                raise ValueError(f"{MOST[kind]} are the most; revoke one first")
+            room(site, kind)
             if kind == "certificate":
                 made = certificate(site, s, name)
             c = {"id": kind[0] + secrets.token_hex(4), "kind": kind, "wlan": wlan if kind == "password" else "", "name": name, **where(s, network),
@@ -508,11 +526,12 @@ def add(app: FastAPI, ctl: Any) -> None:
         return shown(site, s, c, made) | {"failed": send(ctl, site, s)}
 
     @app.patch("/api/sites/{site}/credentials/{cid}")
-    def change(site: str, cid: str, name: str | None = Body(None), minutes: int | None = Body(None, ge=0, le=5256000),
-               network: str | None = Body(None), client: str | None = Body(None)) -> dict:
+    def change(site: str, cid: str, request: Request, name: str | None = Body(None), minutes: int | None = Body(None, ge=0, le=5256000),
+               network: str | None = Body(None), client: str | None = Body(None), paused: bool | None = Body(None)) -> dict:
         """`minutes` counts from now; `network` "" is the Wi-Fi's own;
-        `client` whose password it is, "" nobody's in particular."""
-        s = load(site)
+        `client` whose password it is, "" nobody's in particular; `paused` it
+        lets nobody in until it is resumed, with the same password."""
+        s, turned = load(site), False
         with ctl.credentials_lock:
             c = find(site, cid)
             if name is not None and name.strip() != c["name"]:
@@ -521,6 +540,12 @@ def add(app: FastAPI, ctl: Any) -> None:
                 c["name"] = named(site, c["kind"], name, cid)
             if minutes is not None:
                 c["until"] = until(minutes)
+            if paused is not None and paused != bool(c["paused"]):
+                if not paused:
+                    if c["until"] and c["until"] <= time.time():
+                        raise ValueError("its time is over; say how long it is valid from now on")
+                    room(site, c["kind"])
+                c["paused"], turned = int(time.time()) if paused else 0, True
             if network is not None:
                 c |= where(s, network)
             if client is not None:
@@ -530,7 +555,15 @@ def add(app: FastAPI, ctl: Any) -> None:
                 # Said once, it stays: the next poll does not guess again.
                 ctl.store(site).note(f"crowd:{cid}", "" if client else "1")
             ctl.store(site).put_credential(c)
-        return {k: c[k] for k in ("id", "name", "until", "network", "client")} | {"failed": send(ctl, site, s)}
+        if turned:
+            said = f"The {KINDS[c['kind']]} of {c['name']} was paused" if paused else f"The {KINDS[c['kind']]} of {c['name']} was resumed"
+            ctl.store(site).event("applied", said, "info", user=request.state.user)
+            if ctl.sim:
+                ctl.sim.revoked(site, cid, bool(paused))
+        failed = send(ctl, site, s)
+        if turned:
+            ctl.monitor.look_again(site)
+        return {k: c[k] for k in ("id", "name", "until", "network", "client", "paused")} | {"failed": failed}
 
     @app.delete("/api/sites/{site}/credentials/{cid}")
     def revoke(site: str, cid: str, request: Request) -> dict:

@@ -51,8 +51,14 @@ MOVES = """
 create table owners (id text primary key, client text not null) without rowid;
 create table learned (mac text primary key, client text not null, how text not null, at int not null, last int not null, says text not null) without rowid;
 """
-STEPS = [SCHEMA, FINDINGS, MOVES]                 # see db.py: only ever added to
-BACK = ["drop table findings;", "drop table learned; drop table owners;"]      # what takes each step after the first away again
+PAUSED = """
+create table paused (id text primary key, at int not null) without rowid;
+"""
+STEPS = [SCHEMA, FINDINGS, MOVES, PAUSED]                 # see db.py: only ever added to
+BACK = ["drop table findings;", "drop table learned; drop table owners;",
+        # An older version knows no pause and would let them in, so there they are revoked.
+        "insert or ignore into revoked select serial, cast(strftime('%s', 'now') as int) from credentials where serial != '' and id in (select id from paused); "
+        "delete from owners where id in (select id from paused); delete from credentials where id in (select id from paused); drop table paused;"]      # what takes each step after the first away again
 
 
 class Store:
@@ -153,9 +159,10 @@ class Store:
     COLS = ("id", "kind", "wlan", "name", "key", "network", "vlan", "until", "made", "seen", "serial")
 
     def credentials(self) -> list[dict]:
-        """`client`: the known client it is for, if somebody said so."""
-        whose = dict(self._all("select id, client from owners"))
-        return [dict(zip(self.COLS, r)) | {"client": whose.get(r[0], "")} for r in self._all(f"select {', '.join(self.COLS)} from credentials order by made, name")]
+        """`client`: the known client it is for, if somebody said so.
+        `paused`: since when it lets nobody in, 0 while it does."""
+        whose, paused = dict(self._all("select id, client from owners")), dict(self._all("select id, at from paused"))
+        return [dict(zip(self.COLS, r)) | {"client": whose.get(r[0], ""), "paused": paused.get(r[0], 0)} for r in self._all(f"select {', '.join(self.COLS)} from credentials order by made, name")]
 
     def put_credential(self, c: dict) -> None:
         with self.lock, self.db:
@@ -165,11 +172,16 @@ class Store:
                 self.db.execute("replace into owners values (?, ?)", (c["id"], c["client"]))
             else:
                 self.db.execute("delete from owners where id = ?", (c["id"],))
+            if c.get("paused"):
+                self.db.execute("replace into paused values (?, ?)", (c["id"], int(c["paused"])))
+            else:
+                self.db.execute("delete from paused where id = ?", (c["id"],))
 
     def drop_credential(self, cid: str) -> None:
         with self.lock, self.db:
             self.db.execute("delete from credentials where id = ?", (cid,))
             self.db.execute("delete from owners where id = ?", (cid,))
+            self.db.execute("delete from paused where id = ?", (cid,))
 
     def credentials_here(self, now: float, ids: Iterable[str]) -> None:
         with self.lock, self.db:

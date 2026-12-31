@@ -4,6 +4,19 @@ Every release, the newest first. "Before you update" names what somebody has to
 know or do. Coming from any release since 0.3.0 is tried with its databases and
 sites; the way back is in `docs/operating.md`, "A new version".
 
+## 0.9.0 (2026-12-30)
+
+Before you update: a login for the Wi-Fi whose time is over is paused from now on.
+Before it was deleted. Going back to an older version revokes the paused ones, because
+it would let them in again.
+
+- Every login for the Wi-Fi can be paused: individual passwords, users and certificates.
+  Whoever has it is disconnected at once and cannot join. Resumed, it is the same one
+  as before, and devices that know it are back by themselves. Pause is where Revoke is, and in
+  the API it is `PATCH /api/sites/{site}/credentials/{id}` with `{"paused": true}`.
+- A login that ran out can be resumed for as long as you say.
+- Paused logins do not count towards the most a Wi-Fi can have.
+
 ## 0.8.3 (2026-12-28)
 
 After the update there are changes to apply to the router. No Wi-Fi restarts for them.
