@@ -146,7 +146,7 @@ class Controller:
                                daily=self.daily, onward=self.pass_on, settle=self.after_poll, moved=self.moved)
         self.supervisor = visit.Supervisor()
         self.signatures = signatures.Signatures(None if cfg.demo else self.data)
-        self.monitor.refused = self.signatures.said
+        self.monitor.rules = self.signatures.state
         self.lists = self.monitor.lists = lists.Lists(None if cfg.demo else self.data)
         self.apps = self.monitor.apps = apps.Apps(None if cfg.demo else self.data)
         self.names = self.monitor.names = names.Names(None if cfg.demo else self.data)

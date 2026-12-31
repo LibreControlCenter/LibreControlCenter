@@ -158,6 +158,35 @@ def test_to_the_router(root, tmp_path, monkeypatch):
     assert s.said(site) == "they did not arrive whole"
 
 
+def test_nothing_new_is_not_old(root, tmp_path):
+    """snort.org had nothing new for eight days, and on the third day it said that nobody looks for new attacks."""
+    files(root, change=ours())
+    site, day, start = load_site(root / "s"), 86400, int(time.time())
+    works = [True]
+
+    def get(key):
+        if not works[0]:
+            raise RuntimeError("snort.org answers 503")
+        return signatures.read(io.BytesIO(pack()))
+    s = signatures.Signatures(tmp_path, get)
+    s.renew(KEY, start)
+    at, digest, _ = s.of(KEY, (3, 13, 3, 0))
+
+    def rules(now, **more):
+        s.renew(KEY, now)
+        s.of(KEY, (3, 13, 3, 0))
+        i = {"runs": True, "rules": 9000, "set": "security", "version": "3.13.3.0", "own": digest, "since": at} | more
+        s.state(site, i)
+        return {d["id"]: d["why"] for d in health.detectors(site, {"system": {"uptime": 9 * day}, "intrusion": i}, now) if d["ok"] is False}.get("rules")
+    # Asked every day, and always the same ones: the router got them on the first day only.
+    assert [rules(start + n * day) for n in range(9)] == [None] * 9
+    # The router has others than the controller, or uses the free ones: then it goes by what the router says.
+    assert rules(start + 8 * day, own="another") == rules(start + 8 * day, set="free") == "its rules are 8 days old"
+    # Nothing can be fetched any more: that is told.
+    works[0] = False
+    assert rules(start + 10 * day) is None and rules(start + 11 * day) == "its rules are 3 days old"
+
+
 def script(root, tmp_path, do, given=b"", **more):
     """The router's own script, with this folder for its files, and as much memory as is said."""
     f = files(root, change=ours(**more))
